@@ -1,42 +1,78 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Bookmark,
+  Check,
   ChevronDown,
   ChevronUp,
+  Download,
+  Edit3,
+  Eye,
+  Gift,
   Heart,
+  Loader2,
   MessageCircle,
   Music,
   Pause,
   Play,
   Plus,
+  Radio,
   Search,
   Send,
   Share2,
+  Trash2,
+  UserCheck,
+  UserMinus,
+  UserPlus,
+  Users,
+  Volume2,
+  VolumeX,
   X,
-  Check,
-  Radio,
-  Gift,
 } from 'lucide-react';
 import DOMPurify from 'dompurify';
-import { HomeFeedTab, VideoPost } from '../types/nexora';
-import { NexoraAvatarCrest } from './NexoraLogo';
-import { getCountryByCode } from '../data/countriesAndPayments';
+import {
+  CreatorDirectoryItem,
+  HomeFeedTab,
+  LiveRoomSummary,
+  StoryItem,
+  UserRole,
+  VideoPost,
+} from '../types/nexora';
+import { NexoraAvatarCrest, VerifiedBadge } from './NexoraLogo';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface HomeFeedViewProps {
   videos: VideoPost[];
+  liveRooms: LiveRoomSummary[];
+  stories?: StoryItem[];
+  people?: CreatorDirectoryItem[];
   mode: 'home' | 'friends';
   activeFeedTab: HomeFeedTab;
+  currentUserHandle: string;
+  currentUserRole: UserRole;
+  currentUserAvatar?: string;
+  isAuthenticated: boolean;
   focusedVideoId?: string | null;
   onConsumeFocusedVideo?: () => void;
   onChangeFeedTab: (tab: HomeFeedTab) => void;
   onToggleLike: (videoId: string) => void;
   onToggleBookmark: (videoId: string) => void;
   onToggleFollow: (videoId: string) => void;
+  onToggleFollowHandle?: (handle: string, followed: boolean) => void;
+  onToggleFriendHandle?: (handle: string, isFriend: boolean) => void;
+  onStartChatWithPerson?: (person: CreatorDirectoryItem) => void;
   onAddComment: (videoId: string, text: string) => void;
+  onDeleteComment: (videoId: string, commentId: string) => void;
+  onEditVideo: (videoId: string, description: string, musicTitle: string) => Promise<void> | void;
+  onDeleteVideo: (videoId: string) => Promise<void> | void;
   onShareVideo: (videoId: string) => void;
   onOpenProfile: () => void;
+  onOpenStory?: (storyId: string) => void;
+  onAddStoryClick?: () => void;
   onOpenLiveGift: () => void;
+  onJoinLiveRoom: (room: LiveRoomSummary) => void;
+  onStartLiveClick: () => void;
+  onRequireAuth: () => void;
   onViewVideo?: (videoId: string) => void;
 }
 
@@ -61,35 +97,96 @@ function formatCompactCount(num: number): string {
 
 export function HomeFeedView({
   videos,
+  liveRooms,
+  stories = [],
+  people = [],
   mode,
   activeFeedTab,
+  currentUserHandle,
+  currentUserRole,
+  currentUserAvatar,
+  isAuthenticated,
   focusedVideoId,
   onConsumeFocusedVideo,
   onChangeFeedTab,
   onToggleLike,
   onToggleBookmark,
   onToggleFollow,
+  onToggleFollowHandle,
+  onToggleFriendHandle,
+  onStartChatWithPerson,
   onAddComment,
+  onDeleteComment,
+  onEditVideo,
+  onDeleteVideo,
   onShareVideo,
   onOpenProfile,
+  onOpenStory,
+  onAddStoryClick,
   onOpenLiveGift,
+  onJoinLiveRoom,
+  onStartLiveClick,
+  onRequireAuth,
   onViewVideo,
 }: HomeFeedViewProps) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [friendsSubView, setFriendsSubView] = useState<'videos' | 'people'>('videos');
+  const [peopleFilter, setPeopleFilter] = useState<'all' | 'friends' | 'following'>('all');
+  const [peopleSearch, setPeopleSearch] = useState('');
   const [commentDrawerVideoId, setCommentDrawerVideoId] = useState<string | null>(
     null
   );
   const [commentInput, setCommentInput] = useState('');
   const [pausedIds, setPausedIds] = useState<Record<string, boolean>>({});
+  const [mutedVideos, setMutedVideos] = useState(true);
+  const [bufferingIds, setBufferingIds] = useState<Record<string, boolean>>({});
+  const [videoErrorIds, setVideoErrorIds] = useState<Record<string, boolean>>({});
+  const [progressById, setProgressById] = useState<Record<string, number>>({});
   const [shareToast, setShareToast] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+
+  // Triple-tap heart bursts
+  const [heartBursts, setHeartBursts] = useState<
+    Array<{ id: number; videoId: string; x: number; y: number }>
+  >([]);
+  const tapStateRef = useRef<{
+    videoId: string;
+    count: number;
+    timer: number | null;
+  }>({ videoId: '', count: 0, timer: null });
+
+  // Edit & Delete confirmation states
+  const [editingVideo, setEditingVideo] = useState<VideoPost | null>(null);
+  const [editDesc, setEditDesc] = useState('');
+  const [editMusic, setEditMusic] = useState('');
+  const [confirmDeleteVideo, setConfirmDeleteVideo] = useState<VideoPost | null>(null);
+  const [confirmDeleteComment, setConfirmDeleteComment] = useState<{
+    videoId: string;
+    commentId: string;
+  } | null>(null);
+  const [busyAction, setBusyAction] = useState(false);
 
   const filteredVideos = useMemo(() => {
     let list = videos;
     if (mode === 'friends') {
-      list = videos.filter((v) => v.isFriendPost || v.isFollowed);
+      const friendHandles = new Set(
+        people.filter((p) => p.isFriend || p.isFollowing).map((p) => p.handle.toLowerCase())
+      );
+      list = videos.filter(
+        (v) =>
+          v.isFriendPost ||
+          v.isFollowed ||
+          friendHandles.has(v.authorHandle.toLowerCase())
+      );
+    } else if (activeFeedTab === 'Suivis') {
+      const followedHandles = new Set(
+        people.filter((p) => p.isFollowing).map((p) => p.handle.toLowerCase())
+      );
+      list = videos.filter(
+        (v) => v.isFollowed || followedHandles.has(v.authorHandle.toLowerCase())
+      );
     } else {
       const catMatch = videos.filter((v) =>
         v.categories.includes(activeFeedTab)
@@ -108,7 +205,30 @@ export function HomeFeedView({
       );
     }
     return list;
-  }, [videos, mode, activeFeedTab, searchQuery]);
+  }, [videos, people, mode, activeFeedTab, searchQuery]);
+
+  const filteredPeople = useMemo(() => {
+    const q = peopleSearch.trim().toLowerCase();
+    return people.filter((p) => {
+      if (peopleFilter === 'friends' && !p.isFriend) return false;
+      if (peopleFilter === 'following' && !p.isFollowing) return false;
+      if (!q) return true;
+      return (
+        p.displayName.toLowerCase().includes(q) ||
+        p.handle.toLowerCase().includes(q) ||
+        (p.bio || '').toLowerCase().includes(q)
+      );
+    });
+  }, [people, peopleFilter, peopleSearch]);
+
+  const friendsCount = useMemo(
+    () => people.filter((p) => p.isFriend).length,
+    [people]
+  );
+  const followingPeopleCount = useMemo(
+    () => people.filter((p) => p.isFollowing).length,
+    [people]
+  );
 
   const currentVideo =
     filteredVideos[Math.min(activeIndex, Math.max(0, filteredVideos.length - 1))] ??
@@ -116,16 +236,47 @@ export function HomeFeedView({
 
   const commentVideo = videos.find((v) => v.id === commentDrawerVideoId);
 
+  const uniqueStoryAuthors = useMemo(() => {
+    const map = new Map<string, StoryItem>();
+    for (const s of stories) {
+      const key = s.authorHandle.toLowerCase();
+      if (!map.has(key)) map.set(key, s);
+    }
+    return Array.from(map.values());
+  }, [stories]);
+
+  // Real view counting: wait ~1.2s of watching the active video before registering a view
+  useEffect(() => {
+    if (!currentVideo || !onViewVideo) return;
+    const vidId = currentVideo.id;
+    const timer = window.setTimeout(() => {
+      onViewVideo(vidId);
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [currentVideo?.id, onViewVideo]);
+
+  const canManageVideo = (video: VideoPost): boolean => {
+    if (!isAuthenticated) return false;
+    if (currentUserRole === 'owner') return true;
+    return video.authorHandle.toLowerCase() === currentUserHandle.toLowerCase();
+  };
+
+  const canDeleteComment = (video: VideoPost, commentAuthorHandle: string): boolean => {
+    if (!isAuthenticated) return false;
+    if (currentUserRole === 'owner') return true;
+    const me = currentUserHandle.toLowerCase();
+    return (
+      commentAuthorHandle.toLowerCase() === me ||
+      video.authorHandle.toLowerCase() === me
+    );
+  };
+
   const handleScroll = () => {
     const el = scrollContainerRef.current;
     if (!el || el.clientHeight === 0) return;
     const idx = Math.round(el.scrollTop / el.clientHeight);
     if (idx !== activeIndex) {
       setActiveIndex(idx);
-      const vid = filteredVideos[idx];
-      if (vid && onViewVideo) {
-        onViewVideo(vid.id);
-      }
     }
   };
 
@@ -156,6 +307,112 @@ export function HomeFeedView({
     setPausedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
+  // Triple-tap (3 taps) to Like + 1 tap to Play/Pause
+  const handleSurfaceTap = (
+    e: React.MouseEvent<HTMLDivElement>,
+    video: VideoPost
+  ) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX ? e.clientX - rect.left : rect.width / 2;
+    const y = e.clientY ? e.clientY - rect.top : rect.height / 2;
+
+    const state = tapStateRef.current;
+    if (state.timer !== null) {
+      window.clearTimeout(state.timer);
+      state.timer = null;
+    }
+
+    if (state.videoId !== video.id) {
+      state.videoId = video.id;
+      state.count = 1;
+    } else {
+      state.count += 1;
+    }
+
+    if (state.count >= 3) {
+      state.count = 0;
+      const burstId = Date.now() + Math.random();
+      setHeartBursts((prev) => [...prev, { id: burstId, videoId: video.id, x, y }]);
+      window.setTimeout(() => {
+        setHeartBursts((prev) => prev.filter((b) => b.id !== burstId));
+      }, 780);
+      if (!video.isLiked) {
+        onToggleLike(video.id);
+      }
+      setShareToast('J’aime ajouté !');
+      setTimeout(() => setShareToast(null), 1400);
+      return;
+    }
+
+    const capturedCount = state.count;
+    state.timer = window.setTimeout(() => {
+      if (tapStateRef.current.videoId === video.id && capturedCount === 1) {
+        togglePlay(video.id);
+      }
+      tapStateRef.current.count = 0;
+      tapStateRef.current.timer = null;
+    }, 280);
+  };
+
+  const triggerDownloadVideo = async (video: VideoPost) => {
+    setShareToast('Téléchargement lancé...');
+    setTimeout(() => setShareToast(null), 2400);
+
+    // Local blob or dataUrl media
+    if (video.videoDataUrl) {
+      const a = document.createElement('a');
+      a.href = video.videoDataUrl;
+      a.download = `nexora-${video.id}.webm`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      return;
+    }
+
+    // Server-hosted video, image, or SVG -> dedicated attachment endpoint
+    if (video.videoUrl || video.imageUrl || video.svgMarkup) {
+      const a = document.createElement('a');
+      a.href = `/api/feed/${encodeURIComponent(video.id)}/download`;
+      a.download = `nexora-${video.id}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      return;
+    }
+
+    // Text-only card fallback -> generate crisp PNG card to download
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 720;
+      canvas.height = 1280;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#0D0D12';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#FE2C55';
+        ctx.font = 'bold 42px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('NEXORA', 360, 140);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = 'bold 46px sans-serif';
+        ctx.fillText(
+          (video.textOverlay || video.description).slice(0, 42),
+          360,
+          640
+        );
+        const url = canvas.toDataURL('image/png');
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `nexora-${video.id}.png`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+    } catch {
+      setShareToast('Téléchargement indisponible sur cet appareil.');
+    }
+  };
+
   const triggerShare = async (videoId: string) => {
     onShareVideo(videoId);
     const shareUrl = `${window.location.origin}/?video=${encodeURIComponent(videoId)}`;
@@ -184,6 +441,10 @@ export function HomeFeedView({
 
   const submitComment = (e: React.FormEvent, targetVideoId: string) => {
     e.preventDefault();
+    if (!isAuthenticated) {
+      onRequireAuth();
+      return;
+    }
     if (!commentInput.trim()) return;
     onAddComment(targetVideoId, commentInput.trim());
     setCommentInput('');
@@ -193,12 +454,39 @@ export function HomeFeedView({
     <div className="relative w-full h-[calc(100dvh-64px)] bg-black text-white flex overflow-hidden">
       {/* Main Vertical Snap-Scroll Video Viewport */}
       <div className="relative flex-1 h-full flex items-center justify-center bg-black">
-        {/* Top Overlay Bar: Exact placement LIVE | Communauté | Paris | Suivis | Pour toi + Loupe */}
-        <header className="absolute top-0 left-0 right-0 z-30 bg-gradient-to-b from-black/80 via-black/35 to-transparent pt-3 pb-5 px-3 sm:px-6">
+        {/* Top Overlay Bar: LIVE | Communauté | Paris | Suivis | Pour toi + Loupe */}
+        <header className="absolute top-0 left-0 right-0 z-30 bg-gradient-to-b from-black/85 via-black/40 to-transparent pt-[max(0.75rem,env(safe-area-inset-top))] pb-5 px-3 sm:px-6">
           <div className="max-w-lg mx-auto flex items-center justify-between gap-2">
             {mode === 'friends' ? (
-              <div className="flex-1 text-center text-base font-display font-bold tracking-tight">
-                Amis · Activité
+              <div className="flex-1 flex items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setFriendsSubView('videos')}
+                  className={`px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                    friendsSubView === 'videos'
+                      ? 'bg-white text-black'
+                      : 'bg-white/10 text-white/80 hover:bg-white/20'
+                  }`}
+                >
+                  Vidéos
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFriendsSubView('people')}
+                  className={`px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    friendsSubView === 'people'
+                      ? 'bg-white text-black'
+                      : 'bg-white/10 text-white/80 hover:bg-white/20'
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>Amis &amp; Suivre</span>
+                  {friendsCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-[#FE2C55] text-white text-[10px] leading-none">
+                      {friendsCount}
+                    </span>
+                  )}
+                </button>
               </div>
             ) : (
               <div className="flex-1 flex items-center justify-between sm:justify-center sm:gap-4 overflow-x-auto no-scrollbar">
@@ -224,6 +512,11 @@ export function HomeFeedView({
                           <Radio className="w-3.5 h-3.5 text-[#FE2C55]" />
                         )}
                         {tab}
+                        {tab === 'LIVE' && liveRooms.length > 0 && (
+                          <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-[#FE2C55] text-[10px] font-bold leading-none">
+                            {liveRooms.length}
+                          </span>
+                        )}
                       </span>
                       {isActive && (
                         <span className="absolute left-1/2 -translate-x-1/2 bottom-0.5 w-6 h-[2.5px] rounded-full bg-white" />
@@ -257,63 +550,402 @@ export function HomeFeedView({
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Rechercher un créateur, #football, un son..."
                 autoFocus
-                className="w-full h-10 px-4 rounded-xl bg-black/80 border border-white/20 text-sm text-white placeholder:text-white/50 focus:outline-none focus:border-[#FE2C55]"
+                className="w-full h-10 px-4 rounded-xl bg-black/80 border border-white/20 text-base sm:text-sm text-white placeholder:text-white/50 focus:outline-none focus:border-[#FE2C55]"
               />
+            </div>
+          )}
+
+          {/* Stories 24h bar in Amis mode */}
+          {mode === 'friends' && (onAddStoryClick || uniqueStoryAuthors.length > 0) && (
+            <div className="max-w-lg mx-auto mt-2.5 flex items-center gap-3 overflow-x-auto no-scrollbar pb-1">
+              {onAddStoryClick && (
+                <button
+                  type="button"
+                  onClick={onAddStoryClick}
+                  className="flex flex-col items-center gap-1 shrink-0 cursor-pointer"
+                >
+                  <div className="relative w-12 h-12 rounded-full border-2 border-dashed border-[#25F4EE] p-0.5 bg-neutral-900 flex items-center justify-center overflow-hidden">
+                    {currentUserAvatar ? (
+                      <img
+                        src={currentUserAvatar}
+                        alt="Ma story"
+                        className="w-full h-full rounded-full object-cover opacity-80"
+                      />
+                    ) : (
+                      <NexoraAvatarCrest size={40} />
+                    )}
+                    <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#FE2C55] text-white flex items-center justify-center">
+                      <Plus className="w-3 h-3" strokeWidth={3} />
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-semibold text-white/90 max-w-[58px] truncate">
+                    Votre story
+                  </span>
+                </button>
+              )}
+
+              {uniqueStoryAuthors.map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => onOpenStory?.(st.id)}
+                  className="flex flex-col items-center gap-1 shrink-0 cursor-pointer"
+                >
+                  <div className="w-12 h-12 rounded-full p-[2px] bg-gradient-to-tr from-[#25F4EE] via-[#FE2C55] to-amber-400">
+                    <div className="w-full h-full rounded-full bg-black border border-black overflow-hidden flex items-center justify-center">
+                      {st.authorAvatar || st.imageUrl ? (
+                        <img
+                          src={st.authorAvatar || st.imageUrl}
+                          alt={st.authorName}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <span className="font-display font-bold text-xs text-white">
+                          {st.authorName.slice(0, 2).toUpperCase()}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-semibold text-white/90 max-w-[62px] truncate">
+                    {st.authorName}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Real active WebSocket LIVE rooms strip when on LIVE tab */}
+          {activeFeedTab === 'LIVE' && mode === 'home' && (
+            <div className="max-w-lg mx-auto mt-2 flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+              <button
+                type="button"
+                onClick={onStartLiveClick}
+                className="h-9 px-3 rounded-xl bg-[#FE2C55] hover:bg-[#e8244b] text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer shadow"
+              >
+                <Radio className="w-3.5 h-3.5" />
+                <span>Lancer un LIVE</span>
+              </button>
+
+              {liveRooms.map((room) => (
+                <button
+                  key={room.roomId}
+                  type="button"
+                  onClick={() => onJoinLiveRoom(room)}
+                  className="h-9 px-3 rounded-xl bg-neutral-900/95 border border-[#25F4EE]/50 hover:border-white text-xs text-white inline-flex items-center gap-2 shrink-0 cursor-pointer"
+                >
+                  <span className="w-2 h-2 rounded-full bg-[#FE2C55] animate-pulse" />
+                  <span className="font-bold truncate max-w-[110px] inline-flex items-center gap-1">
+                    <span className="truncate">{room.hostName}</span>
+                    {(room.hostVerified || room.hostHandle === '@nexora') && (
+                      <VerifiedBadge size={12} />
+                    )}
+                  </span>
+                  <span className="text-[11px] text-[#25F4EE] font-mono-num inline-flex items-center gap-0.5">
+                    <Eye className="w-3 h-3" />
+                    {room.viewerCount}
+                  </span>
+                </button>
+              ))}
             </div>
           )}
         </header>
 
-        {/* Share toast */}
+        {/* Share / Action toast */}
         {shareToast && (
-          <div className="absolute top-16 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-xl bg-neutral-900/95 border border-white/15 text-xs font-semibold text-white shadow-lg">
+          <div className="absolute top-20 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-xl bg-neutral-900/95 border border-white/15 text-xs font-semibold text-white shadow-lg pointer-events-none">
             {shareToast}
           </div>
         )}
 
-        {/* Snap-Scroll Video Feed */}
+        {/* Amis & Suivre Directory Panel OR Snap-Scroll Video Feed */}
+        {mode === 'friends' && friendsSubView === 'people' ? (
+          <div className="w-full max-w-lg h-full overflow-y-auto pt-36 pb-24 px-4 space-y-4 bg-black">
+            <div className="space-y-3">
+              <div className="relative">
+                <Search className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={peopleSearch}
+                  onChange={(e) => setPeopleSearch(e.target.value)}
+                  placeholder="Rechercher un ami ou @identifiant..."
+                  className="w-full h-10 pl-10 pr-4 rounded-xl bg-neutral-900 border border-neutral-800 text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-[#25F4EE]"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-neutral-900 border border-neutral-800">
+                <button
+                  type="button"
+                  onClick={() => setPeopleFilter('all')}
+                  className={`h-9 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                    peopleFilter === 'all'
+                      ? 'bg-white text-black'
+                      : 'text-neutral-400 hover:text-white'
+                  }`}
+                >
+                  Découvrir ({people.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPeopleFilter('friends')}
+                  className={`h-9 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                    peopleFilter === 'friends'
+                      ? 'bg-[#25F4EE] text-black'
+                      : 'text-neutral-400 hover:text-white'
+                  }`}
+                >
+                  Amis ({friendsCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPeopleFilter('following')}
+                  className={`h-9 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                    peopleFilter === 'following'
+                      ? 'bg-[#FE2C55] text-white'
+                      : 'text-neutral-400 hover:text-white'
+                  }`}
+                >
+                  Suivis ({followingPeopleCount})
+                </button>
+              </div>
+            </div>
+
+            {filteredPeople.length === 0 ? (
+              <div className="py-12 text-center space-y-2">
+                <Users className="w-9 h-9 text-neutral-600 mx-auto" />
+                <p className="text-sm font-semibold text-white">
+                  {peopleFilter === 'friends'
+                    ? 'Aucun ami ajouté pour le moment'
+                    : peopleFilter === 'following'
+                      ? 'Vous ne suivez encore personne'
+                      : 'Aucun créateur trouvé'}
+                </p>
+                {peopleFilter !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() => setPeopleFilter('all')}
+                    className="mt-2 px-4 py-2 rounded-xl bg-[#FE2C55] text-white text-xs font-bold cursor-pointer"
+                  >
+                    Découvrir des personnes
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {filteredPeople.map((person) => (
+                  <div
+                    key={person.handle}
+                    className="p-3.5 rounded-2xl bg-neutral-900/90 border border-neutral-800 flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-11 h-11 rounded-full overflow-hidden bg-black border border-neutral-700 flex items-center justify-center shrink-0">
+                        {person.avatarUrl ? (
+                          <img
+                            src={person.avatarUrl}
+                            alt={person.displayName}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : person.isOwner ? (
+                          <NexoraAvatarCrest size={42} />
+                        ) : (
+                          <span className="font-display font-bold text-xs text-white">
+                            {person.displayName.slice(0, 2).toUpperCase()}
+                          </span>
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1 min-w-0">
+                          <span className="font-display font-bold text-sm text-white truncate">
+                            {person.displayName}
+                          </span>
+                          {person.isVerified && <VerifiedBadge size={14} />}
+                        </div>
+                        <div className="text-[11px] text-neutral-400 truncate">
+                          {person.handle} · {formatCompactCount(person.followersCount)} abonnés
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onToggleFollowHandle?.(person.handle, !person.isFollowing)
+                        }
+                        className={`h-8 px-2.5 rounded-lg text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                          person.isFollowing
+                            ? 'bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border border-neutral-700'
+                            : 'bg-[#FE2C55] hover:bg-[#e8244b] text-white'
+                        }`}
+                      >
+                        {person.isFollowing ? (
+                          <>
+                            <UserMinus className="w-3.5 h-3.5" />
+                            <span>Se désabonner</span>
+                          </>
+                        ) : (
+                          <>
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Suivre</span>
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onToggleFriendHandle?.(person.handle, !person.isFriend)
+                        }
+                        aria-label={
+                          person.isFriend ? 'Retirer des amis' : 'Ajouter en ami'
+                        }
+                        className={`h-8 px-2.5 rounded-lg text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                          person.isFriend
+                            ? 'bg-[#25F4EE]/20 text-[#25F4EE] border border-[#25F4EE]/40'
+                            : 'bg-neutral-800 hover:bg-neutral-700 text-white'
+                        }`}
+                      >
+                        {person.isFriend ? (
+                          <>
+                            <UserCheck className="w-3.5 h-3.5" />
+                            <span>Ami</span>
+                          </>
+                        ) : (
+                          <>
+                            <UserPlus className="w-3.5 h-3.5" />
+                            <span>Ami</span>
+                          </>
+                        )}
+                      </button>
+
+                      {onStartChatWithPerson && (person.isFriend || person.isFollowing) && (
+                        <button
+                          type="button"
+                          onClick={() => onStartChatWithPerson(person)}
+                          aria-label={`Envoyer un message à ${person.displayName}`}
+                          className="w-8 h-8 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-white flex items-center justify-center cursor-pointer"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
         <div
           ref={scrollContainerRef}
           onScroll={handleScroll}
           className="w-full max-w-[460px] h-full overflow-y-scroll snap-y snap-mandatory no-scrollbar bg-black"
         >
           {filteredVideos.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center p-8 text-center">
-              <p className="text-base font-semibold text-white">
-                Aucune vidéo trouvée
-              </p>
-              <p className="text-xs text-neutral-400 mt-1">
-                Essayez un autre mot-clé ou revenez à Pour toi.
-              </p>
+            <div className="h-full flex flex-col items-center justify-center p-6 pt-28 text-center space-y-4 overflow-y-auto">
+              <div>
+                <p className="text-base font-semibold text-white">
+                  {activeFeedTab === 'Suivis' && mode === 'home'
+                    ? 'Aucun abonnement pour le moment'
+                    : 'Aucune vidéo trouvée'}
+                </p>
+                <p className="text-xs text-neutral-400 mt-1">
+                  {activeFeedTab === 'Suivis' && mode === 'home'
+                    ? 'Suivez des créateurs ou ajoutez des amis pour voir leurs vidéos ici.'
+                    : 'Essayez un autre mot-clé ou suivez de nouveaux créateurs.'}
+                </p>
+              </div>
+
+              {people.length > 0 && (
+                <div className="w-full max-w-sm space-y-2 text-left">
+                  {people.slice(0, 4).map((person) => (
+                    <div
+                      key={person.handle}
+                      className="p-3 rounded-xl bg-neutral-900 border border-neutral-800 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-white truncate inline-flex items-center gap-1">
+                          <span className="truncate">{person.displayName}</span>
+                          {person.isVerified && <VerifiedBadge size={12} />}
+                        </div>
+                        <div className="text-[11px] text-neutral-400 truncate">
+                          {person.handle}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onToggleFollowHandle?.(person.handle, !person.isFollowing)
+                          }
+                          className={`h-7 px-2.5 rounded-lg text-[11px] font-bold cursor-pointer ${
+                            person.isFollowing
+                              ? 'bg-neutral-800 text-neutral-300'
+                              : 'bg-[#FE2C55] text-white'
+                          }`}
+                        >
+                          {person.isFollowing ? 'Se désabonner' : 'Suivre'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onToggleFriendHandle?.(person.handle, !person.isFriend)
+                          }
+                          className={`h-7 px-2.5 rounded-lg text-[11px] font-bold cursor-pointer ${
+                            person.isFriend
+                              ? 'bg-[#25F4EE]/20 text-[#25F4EE]'
+                              : 'bg-neutral-800 text-white'
+                          }`}
+                        >
+                          {person.isFriend ? 'Ami ✓' : '+ Ami'}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
                   setSearchQuery('');
-                  onChangeFeedTab('Pour toi');
+                  if (mode === 'friends') {
+                    setFriendsSubView('people');
+                  } else {
+                    onChangeFeedTab('Pour toi');
+                  }
                 }}
-                className="mt-4 px-4 py-2 rounded-xl bg-[#FE2C55] text-white text-xs font-semibold cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-[#FE2C55] text-white text-xs font-semibold cursor-pointer"
               >
-                Voir Pour toi
+                {mode === 'friends' ? 'Trouver des amis' : 'Voir Pour toi'}
               </button>
             </div>
           ) : (
             filteredVideos.map((video, idx) => {
               const isPaused = !!pausedIds[video.id];
               const isCurrentSlide = idx === activeIndex;
-              const country = getCountryByCode(video.countryCode);
+              const shouldRenderMedia = Math.abs(idx - activeIndex) <= 1;
+              const videoSrc = video.videoUrl || video.videoDataUrl;
+              const isOwner = canManageVideo(video);
+              const progressPct = progressById[video.id] ?? (isPaused ? 30 : 65);
+              const slideBursts = heartBursts.filter((b) => b.videoId === video.id);
+              const authorStory = stories.find(
+                (s) => s.authorHandle.toLowerCase() === video.authorHandle.toLowerCase()
+              );
 
               return (
                 <article
                   key={video.id}
                   className="relative w-full h-full snap-start snap-always overflow-hidden bg-neutral-950 select-none"
                 >
-                  {/* Visual media surface (tap to play/pause) */}
+                  {/* Visual media surface (1 tap = pause/play, 3 taps = J'aime) */}
                   <div
-                    onClick={() => togglePlay(video.id)}
+                    onClick={(e) => handleSurfaceTap(e, video)}
                     className="absolute inset-0 cursor-pointer flex items-center justify-center"
                   >
-                    {video.videoDataUrl ? (
+                    {!shouldRenderMedia ? (
+                      <div className="w-full h-full bg-neutral-950" />
+                    ) : videoSrc && !videoErrorIds[video.id] ? (
                       <video
-                        src={video.videoDataUrl}
+                        src={videoSrc}
                         ref={(el) => {
                           if (!el) return;
                           if ((!isCurrentSlide || isPaused) && !el.paused) {
@@ -324,8 +956,29 @@ export function HomeFeedView({
                         }}
                         autoPlay={isCurrentSlide}
                         loop
-                        muted
+                        muted={mutedVideos}
                         playsInline
+                        preload="metadata"
+                        style={{ filter: video.filterCss }}
+                        onWaiting={() =>
+                          setBufferingIds((prev) => ({ ...prev, [video.id]: true }))
+                        }
+                        onCanPlay={() =>
+                          setBufferingIds((prev) => ({ ...prev, [video.id]: false }))
+                        }
+                        onPlaying={() =>
+                          setBufferingIds((prev) => ({ ...prev, [video.id]: false }))
+                        }
+                        onTimeUpdate={(e) => {
+                          const el = e.currentTarget;
+                          if (el.duration > 0) {
+                            const pct = Math.min(100, (el.currentTime / el.duration) * 100);
+                            setProgressById((prev) => ({ ...prev, [video.id]: pct }));
+                          }
+                        }}
+                        onError={() =>
+                          setVideoErrorIds((prev) => ({ ...prev, [video.id]: true }))
+                        }
                         className="w-full h-full object-cover"
                       />
                     ) : video.svgMarkup ? (
@@ -341,7 +994,10 @@ export function HomeFeedView({
                       <img
                         src={video.imageUrl}
                         alt={video.description}
+                        loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
+                        style={{ filter: video.filterCss }}
                         className={`w-full h-full object-cover transition-transform duration-700 ${
                           isPaused ? 'scale-100' : 'scale-[1.03]'
                         }`}
@@ -362,6 +1018,24 @@ export function HomeFeedView({
                     {/* Contrast scrim for text legibility */}
                     <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-black/40 pointer-events-none" />
 
+                    {/* Triple-Tap Heart Bursts */}
+                    {slideBursts.map((b) => (
+                      <div
+                        key={b.id}
+                        style={{ left: b.x, top: b.y }}
+                        className="absolute z-30 pointer-events-none animate-heart-burst"
+                      >
+                        <Heart className="w-20 h-20 text-[#FE2C55] fill-[#FE2C55] drop-shadow-2xl" />
+                      </div>
+                    ))}
+
+                    {/* Buffering Spinner */}
+                    {bufferingIds[video.id] && !isPaused && (
+                      <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                        <Loader2 className="w-10 h-10 text-white animate-spin" />
+                      </div>
+                    )}
+
                     {/* Play/Pause indicator */}
                     {isPaused && (
                       <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
@@ -372,9 +1046,62 @@ export function HomeFeedView({
                     )}
                   </div>
 
+                  {/* Sound Unmute Button for real video playback */}
+                  {videoSrc && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setMutedVideos((m) => !m);
+                      }}
+                      aria-label={mutedVideos ? 'Activer le son' : 'Couper le son'}
+                      className="absolute top-20 right-3 z-20 w-9 h-9 rounded-full bg-black/60 border border-white/20 flex items-center justify-center text-white cursor-pointer"
+                    >
+                      {mutedVideos ? (
+                        <VolumeX className="w-4 h-4" />
+                      ) : (
+                        <Volume2 className="w-4 h-4 text-[#25F4EE]" />
+                      )}
+                    </button>
+                  )}
+
+                  {/* Owner Manage Controls (Edit / Delete with confirmation) */}
+                  {isOwner && (
+                    <div className="absolute top-20 left-3 z-20 flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setEditingVideo(video);
+                          setEditDesc(video.description);
+                          setEditMusic(video.musicTitle);
+                        }}
+                        aria-label="Modifier cette publication"
+                        className="h-8 px-2.5 rounded-lg bg-black/70 hover:bg-black border border-white/20 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Modifier</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setConfirmDeleteVideo(video);
+                        }}
+                        aria-label="Supprimer cette publication"
+                        className="h-8 px-2.5 rounded-lg bg-[#FE2C55]/90 hover:bg-[#FE2C55] text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Supprimer</span>
+                      </button>
+                    </div>
+                  )}
+
                   {/* LIVE indicator if live + direct gift button */}
                   {video.isLive && (
-                    <div className="absolute top-16 left-4 z-20 flex items-center gap-2">
+                    <div
+                      className={`absolute ${isOwner ? 'top-30' : 'top-20'} left-4 z-20 flex items-center gap-2`}
+                    >
                       <div className="flex items-center gap-2 bg-[#FE2C55] px-2.5 py-1 rounded-md text-[11px] font-bold tracking-wide">
                         <span>LIVE</span>
                         <span aria-hidden="true">·</span>
@@ -393,31 +1120,50 @@ export function HomeFeedView({
                     </div>
                   )}
 
-                  {/* RIGHT ACTION RAIL: Exact vertical order (Profil +, Cœur, Commentaire, Enregistrer, Partage) */}
-                  <div className="absolute right-2.5 bottom-5 z-20 flex flex-col items-center gap-4">
-                    {/* 1. Photo de profil + bouton + */}
+                  {/* RIGHT ACTION RAIL: Profil +, Cœur, Commentaire, Enregistrer, Partage, Télécharger */}
+                  <div className="absolute right-2.5 bottom-5 z-20 flex flex-col items-center gap-3">
+                    {/* 1. Photo de profil (ou Story) + bouton + */}
                     <div className="relative mb-1">
                       <button
                         type="button"
-                        onClick={onOpenProfile}
+                        onClick={() => {
+                          if (authorStory && onOpenStory) {
+                            onOpenStory(authorStory.id);
+                          } else {
+                            onOpenProfile();
+                          }
+                        }}
                         aria-label={`Profil de ${video.authorName}`}
-                        className="w-12 h-12 rounded-full border-2 border-white overflow-hidden bg-black flex items-center justify-center cursor-pointer"
+                        className={`w-12 h-12 rounded-full overflow-hidden bg-black flex items-center justify-center cursor-pointer ${
+                          authorStory
+                            ? 'p-[2px] bg-gradient-to-tr from-[#25F4EE] via-[#FE2C55] to-amber-400'
+                            : 'border-2 border-white'
+                        }`}
                       >
-                        {video.isOwner ? (
-                          <NexoraAvatarCrest size={48} />
-                        ) : (
-                          <span className="font-display font-bold text-sm text-white">
-                            {video.authorName.slice(0, 2).toUpperCase()}
-                          </span>
-                        )}
+                        <div className="w-full h-full rounded-full overflow-hidden bg-black flex items-center justify-center">
+                          {video.authorAvatar ? (
+                            <img
+                              src={video.authorAvatar}
+                              alt={video.authorName}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : video.isOwner ? (
+                            <NexoraAvatarCrest size={48} />
+                          ) : (
+                            <span className="font-display font-bold text-sm text-white">
+                              {video.authorName.slice(0, 2).toUpperCase()}
+                            </span>
+                          )}
+                        </div>
                       </button>
                       {!video.isOwner && (
                         <button
                           type="button"
                           onClick={() => onToggleFollow(video.id)}
                           aria-label={
-                            video.isFollowed ? 'Abonné' : 'Suivre le créateur'
+                            video.isFollowed ? 'Se désabonner' : 'Suivre le créateur'
                           }
+                          title={video.isFollowed ? 'Se désabonner' : 'Suivre'}
                           className={`absolute -bottom-2 left-1/2 -translate-x-1/2 w-5 h-5 rounded-full flex items-center justify-center text-white shadow cursor-pointer transition-colors ${
                             video.isFollowed ? 'bg-neutral-800' : 'bg-[#FE2C55]'
                           }`}
@@ -435,16 +1181,16 @@ export function HomeFeedView({
                     <button
                       type="button"
                       onClick={() => onToggleLike(video.id)}
-                      className="min-w-[44px] min-h-[44px] flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-90 transition-transform"
+                      className="min-w-[44px] min-h-[40px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
                     >
                       <Heart
-                        className={`w-8 h-8 drop-shadow ${
+                        className={`w-7 h-7 sm:w-8 sm:h-8 drop-shadow ${
                           video.isLiked
                             ? 'text-[#FE2C55] fill-[#FE2C55]'
                             : 'text-white fill-white/10'
                         }`}
                       />
-                      <span className="text-xs font-semibold font-mono-num drop-shadow">
+                      <span className="text-[11px] font-semibold font-mono-num drop-shadow">
                         {formatCompactCount(video.likesCount)}
                       </span>
                     </button>
@@ -453,28 +1199,28 @@ export function HomeFeedView({
                     <button
                       type="button"
                       onClick={() => setCommentDrawerVideoId(video.id)}
-                      className="min-w-[44px] min-h-[44px] flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-90 transition-transform"
+                      className="min-w-[44px] min-h-[40px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
                     >
-                      <MessageCircle className="w-8 h-8 text-white fill-white/10 drop-shadow" />
-                      <span className="text-xs font-semibold font-mono-num drop-shadow">
+                      <MessageCircle className="w-7 h-7 sm:w-8 sm:h-8 text-white fill-white/10 drop-shadow" />
+                      <span className="text-[11px] font-semibold font-mono-num drop-shadow">
                         {formatCompactCount(video.commentsCount)}
                       </span>
                     </button>
 
-                    {/* 4. Enregistrer */}
+                    {/* 4. Enregistrer (Favori) */}
                     <button
                       type="button"
                       onClick={() => onToggleBookmark(video.id)}
-                      className="min-w-[44px] min-h-[44px] flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-90 transition-transform"
+                      className="min-w-[44px] min-h-[40px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
                     >
                       <Bookmark
-                        className={`w-8 h-8 drop-shadow ${
+                        className={`w-7 h-7 sm:w-8 sm:h-8 drop-shadow ${
                           video.isBookmarked
                             ? 'text-amber-400 fill-amber-400'
                             : 'text-white fill-white/10'
                         }`}
                       />
-                      <span className="text-xs font-semibold font-mono-num drop-shadow">
+                      <span className="text-[11px] font-semibold font-mono-num drop-shadow">
                         {formatCompactCount(video.bookmarksCount)}
                       </span>
                     </button>
@@ -483,17 +1229,30 @@ export function HomeFeedView({
                     <button
                       type="button"
                       onClick={() => triggerShare(video.id)}
-                      className="min-w-[44px] min-h-[44px] flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-90 transition-transform"
+                      className="min-w-[44px] min-h-[40px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
                     >
-                      <Share2 className="w-7 h-7 text-white drop-shadow" />
-                      <span className="text-xs font-semibold font-mono-num drop-shadow">
+                      <Share2 className="w-6 h-6 sm:w-7 sm:h-7 text-white drop-shadow" />
+                      <span className="text-[11px] font-semibold font-mono-num drop-shadow">
                         {formatCompactCount(video.sharesCount)}
+                      </span>
+                    </button>
+
+                    {/* 6. Télécharger la vidéo */}
+                    <button
+                      type="button"
+                      onClick={() => void triggerDownloadVideo(video)}
+                      aria-label="Télécharger cette vidéo"
+                      className="min-w-[44px] min-h-[40px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
+                    >
+                      <Download className="w-6 h-6 text-[#25F4EE] drop-shadow" />
+                      <span className="text-[10px] font-semibold drop-shadow">
+                        Téléch.
                       </span>
                     </button>
 
                     {/* Disque musical animé */}
                     <div
-                      className={`w-10 h-10 rounded-full border-[6px] border-neutral-800 bg-neutral-950 flex items-center justify-center shadow-md ${
+                      className={`w-9 h-9 rounded-full border-[5px] border-neutral-800 bg-neutral-950 flex items-center justify-center shadow-md ${
                         isPaused ? '' : 'animate-spin-slow'
                       }`}
                     >
@@ -501,23 +1260,49 @@ export function HomeFeedView({
                     </div>
                   </div>
 
-                  {/* BOTTOM-LEFT OVERLAY: Nom, Description, Musique */}
-                  <div className="absolute left-3.5 right-16 bottom-5 z-20 space-y-2 pointer-events-auto">
-                    <div className="flex items-center gap-2">
+                  {/* BOTTOM-LEFT OVERLAY: Nom, Description, Musique, Vues */}
+                  <div className="absolute left-3.5 right-16 bottom-5 z-20 space-y-1.5 pointer-events-auto">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <button
                         type="button"
                         onClick={onOpenProfile}
-                        className="font-display font-bold text-base text-white hover:underline cursor-pointer"
+                        className="font-display font-bold text-base text-white hover:underline cursor-pointer inline-flex items-center gap-1.5"
                       >
-                        {video.authorName}
+                        <span>{video.authorName}</span>
+                        {(video.authorVerified || video.isOwner) && (
+                          <VerifiedBadge size={15} />
+                        )}
                       </button>
                       <span className="text-xs text-white/75">
-                        {video.authorHandle} · {country.flag}
+                        {video.authorHandle}
                       </span>
+                      {video.authorHandle.toLowerCase() !==
+                        currentUserHandle.toLowerCase() && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleFollow(video.id);
+                          }}
+                          title={video.isFollowed ? 'Cliquer pour se désabonner' : 'Suivre ce créateur'}
+                          className={`px-2 py-0.5 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                            video.isFollowed
+                              ? 'bg-white/15 hover:bg-white/25 text-white/95'
+                              : 'bg-[#FE2C55] text-white'
+                          }`}
+                        >
+                          {video.isFollowed ? 'Se désabonner' : 'Suivre'}
+                        </button>
+                      )}
                       {video.durationSec >= 60 && (
                         <span className="text-[11px] font-medium text-[#25F4EE]">
                           · {Math.floor(video.durationSec / 60)}m
                           {String(video.durationSec % 60).padStart(2, '0')}
+                        </span>
+                      )}
+                      {video.templateLabel && (
+                        <span className="px-1.5 py-0.5 rounded bg-white/15 text-[10px] font-semibold text-white">
+                          {video.templateLabel}
                         </span>
                       )}
                     </div>
@@ -526,23 +1311,28 @@ export function HomeFeedView({
                       {video.description}
                     </p>
 
-                    <div className="flex items-center gap-2 text-xs text-white/90 overflow-hidden max-w-[260px]">
-                      <Music className="w-3.5 h-3.5 shrink-0" />
-                      <div className="overflow-hidden whitespace-nowrap">
-                        <span className="inline-block animate-marquee">
-                          {video.musicTitle} &nbsp;&nbsp;·&nbsp;&nbsp;{' '}
-                          {video.musicTitle} &nbsp;&nbsp;·&nbsp;&nbsp;
-                        </span>
+                    <div className="flex items-center gap-3 text-xs text-white/90">
+                      <div className="flex items-center gap-1.5 overflow-hidden max-w-[200px]">
+                        <Music className="w-3.5 h-3.5 shrink-0" />
+                        <div className="overflow-hidden whitespace-nowrap">
+                          <span className="inline-block animate-marquee">
+                            {video.musicTitle} &nbsp;&nbsp;·&nbsp;&nbsp;{' '}
+                            {video.musicTitle} &nbsp;&nbsp;·&nbsp;&nbsp;
+                          </span>
+                        </div>
                       </div>
+                      <span className="text-[11px] text-white/75 font-mono-num inline-flex items-center gap-1 shrink-0">
+                        <Eye className="w-3 h-3" />
+                        {formatCompactCount(video.viewsCount)}
+                      </span>
                     </div>
                   </div>
 
-                  {/* Subtle bottom playback bar */}
+                  {/* Real playback progress bar */}
                   <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-white/20 z-20">
                     <div
-                      className={`h-full bg-white transition-all duration-300 ${
-                        isPaused ? 'w-1/3' : 'w-2/3'
-                      }`}
+                      className="h-full bg-white transition-all duration-150"
+                      style={{ width: `${progressPct}%` }}
                     />
                   </div>
                 </article>
@@ -550,6 +1340,7 @@ export function HomeFeedView({
             })
           )}
         </div>
+        )}
 
         {/* Desktop Up/Down navigation arrows */}
         <div className="hidden md:flex flex-col gap-2 absolute right-6 top-1/2 -translate-y-1/2 z-30">
@@ -574,23 +1365,25 @@ export function HomeFeedView({
         </div>
       </div>
 
-      {/* Wide Desktop Context Column (prevents empty void on 1440px viewports) */}
+      {/* Wide Desktop Context Column */}
       {currentVideo && (
         <aside className="hidden xl:flex flex-col w-96 h-full border-l border-neutral-800 bg-neutral-950 p-5">
           <div className="flex items-center justify-between pb-4 border-b border-neutral-800">
-            <div>
-              <h2 className="font-display font-bold text-base text-white">
-                {currentVideo.authorName}
+            <div className="min-w-0">
+              <h2 className="font-display font-bold text-base text-white truncate inline-flex items-center gap-1.5 max-w-full">
+                <span className="truncate">{currentVideo.authorName}</span>
+                {(currentVideo.authorVerified || currentVideo.isOwner) && (
+                  <VerifiedBadge size={15} />
+                )}
               </h2>
               <p className="text-xs text-neutral-400">
-                {currentVideo.authorHandle} · {getCountryByCode(currentVideo.countryCode).flag}{' '}
-                {getCountryByCode(currentVideo.countryCode).name}
+                {currentVideo.authorHandle}
               </p>
             </div>
             <button
               type="button"
               onClick={() => togglePlay(currentVideo.id)}
-              className="px-3 py-1.5 rounded-lg bg-neutral-900 border border-neutral-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-1.5 rounded-lg bg-neutral-900 border border-neutral-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0"
             >
               {pausedIds[currentVideo.id] ? (
                 <>
@@ -615,6 +1408,64 @@ export function HomeFeedView({
               <span aria-hidden="true">·</span>
               <span>{currentVideo.durationSec}s</span>
             </div>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {currentVideo.authorHandle.toLowerCase() !==
+                currentUserHandle.toLowerCase() && (
+                <button
+                  type="button"
+                  onClick={() => onToggleFollow(currentVideo.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                    currentVideo.isFollowed
+                      ? 'bg-neutral-800 border border-neutral-700 text-neutral-200 hover:bg-neutral-700'
+                      : 'bg-[#FE2C55] text-white hover:bg-[#e8244b]'
+                  }`}
+                >
+                  {currentVideo.isFollowed ? (
+                    <>
+                      <UserMinus className="w-3.5 h-3.5" />
+                      <span>Se désabonner</span>
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Suivre</span>
+                    </>
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void triggerDownloadVideo(currentVideo)}
+                className="px-3 py-1.5 rounded-lg bg-neutral-900 border border-[#25F4EE]/50 text-[#25F4EE] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Télécharger</span>
+              </button>
+              {canManageVideo(currentVideo) && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingVideo(currentVideo);
+                      setEditDesc(currentVideo.description);
+                      setEditMusic(currentVideo.musicTitle);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-neutral-900 border border-neutral-700 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>Modifier</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteVideo(currentVideo)}
+                    className="px-3 py-1.5 rounded-lg bg-[#FE2C55] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Supprimer</span>
+                  </button>
+                </>
+              )}
+            </div>
           </div>
 
           <div className="flex-1 flex flex-col min-h-0 pt-4">
@@ -632,9 +1483,26 @@ export function HomeFeedView({
                     key={c.id}
                     className="p-3 rounded-xl bg-neutral-900 border border-neutral-800/80"
                   >
-                    <div className="flex items-center justify-between text-xs">
+                    <div className="flex items-center justify-between text-xs gap-2">
                       <span className="font-semibold text-white">{c.authorHandle}</span>
-                      <span className="text-neutral-500">{c.timeAgo}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-neutral-500">{c.timeAgo}</span>
+                        {canDeleteComment(currentVideo, c.authorHandle) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfirmDeleteComment({
+                                videoId: currentVideo.id,
+                                commentId: c.id,
+                              })
+                            }
+                            aria-label="Supprimer le commentaire"
+                            className="text-neutral-400 hover:text-[#FE2C55] cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <p className="text-xs text-neutral-300 mt-1">{c.text}</p>
                   </div>
@@ -650,7 +1518,11 @@ export function HomeFeedView({
                 type="text"
                 value={commentInput}
                 onChange={(e) => setCommentInput(e.target.value)}
-                placeholder="Ajouter un commentaire..."
+                placeholder={
+                  isAuthenticated
+                    ? 'Ajouter un commentaire...'
+                    : 'Connectez-vous pour commenter...'
+                }
                 className="flex-1 h-10 px-3.5 rounded-xl bg-neutral-900 border border-neutral-800 text-xs text-white focus:outline-none focus:border-[#FE2C55]"
               />
               <button
@@ -694,7 +1566,24 @@ export function HomeFeedView({
                       <span className="font-semibold text-neutral-900">
                         {c.authorHandle}
                       </span>
-                      <span>{c.timeAgo}</span>
+                      <div className="flex items-center gap-2">
+                        <span>{c.timeAgo}</span>
+                        {canDeleteComment(commentVideo, c.authorHandle) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfirmDeleteComment({
+                                videoId: commentVideo.id,
+                                commentId: c.id,
+                              })
+                            }
+                            aria-label="Supprimer le commentaire"
+                            className="text-neutral-400 hover:text-[#FE2C55] cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <p className="text-sm text-neutral-800">{c.text}</p>
                   </div>
@@ -703,14 +1592,18 @@ export function HomeFeedView({
             </div>
             <form
               onSubmit={(e) => submitComment(e, commentVideo.id)}
-              className="p-4 border-t border-neutral-200 flex items-center gap-2"
+              className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-neutral-200 flex items-center gap-2"
             >
               <input
                 type="text"
                 value={commentInput}
                 onChange={(e) => setCommentInput(e.target.value)}
-                placeholder="Ajouter un commentaire..."
-                className="flex-1 h-11 px-4 rounded-xl bg-neutral-100 text-sm focus:outline-none focus:ring-2 focus:ring-[#FE2C55]"
+                placeholder={
+                  isAuthenticated
+                    ? 'Ajouter un commentaire...'
+                    : 'Connectez-vous pour commenter...'
+                }
+                className="flex-1 h-11 px-4 rounded-xl bg-neutral-100 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#FE2C55]"
               />
               <button
                 type="submit"
@@ -719,6 +1612,167 @@ export function HomeFeedView({
                 Envoyer
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Video Modal */}
+      {editingVideo && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white text-neutral-950 rounded-3xl p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display font-bold text-lg">
+                Modifier la publication
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingVideo(null)}
+                className="w-9 h-9 rounded-full hover:bg-neutral-100 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setBusyAction(true);
+                try {
+                  await onEditVideo(editingVideo.id, editDesc, editMusic);
+                  setEditingVideo(null);
+                } finally {
+                  setBusyAction(false);
+                }
+              }}
+              className="space-y-3"
+            >
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Description &amp; Hashtags
+                </label>
+                <textarea
+                  rows={3}
+                  value={editDesc}
+                  onChange={(e) => setEditDesc(e.target.value)}
+                  className="w-full p-3 rounded-xl border border-neutral-300 text-base sm:text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Musique / Son
+                </label>
+                <input
+                  type="text"
+                  value={editMusic}
+                  onChange={(e) => setEditMusic(e.target.value)}
+                  className="w-full h-11 px-3.5 rounded-xl border border-neutral-300 text-base sm:text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setEditingVideo(null)}
+                  className="h-11 rounded-xl bg-neutral-100 text-neutral-800 text-sm font-semibold cursor-pointer"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={busyAction}
+                  className="h-11 rounded-xl bg-[#FE2C55] text-white text-sm font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {busyAction ? 'Enregistrement...' : 'Enregistrer'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Delete Video Modal */}
+      {confirmDeleteVideo && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-white text-neutral-950 rounded-3xl p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-[#FE2C55]/10 text-[#FE2C55] flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-display font-bold text-base">
+                  Supprimer cette vidéo ?
+                </h3>
+                <p className="text-xs text-neutral-600 mt-1">
+                  Cette action est définitive. La publication et son média associé seront supprimés de NEXORA.
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteVideo(null)}
+                className="h-11 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-900 text-sm font-semibold cursor-pointer"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={async () => {
+                  setBusyAction(true);
+                  try {
+                    await onDeleteVideo(confirmDeleteVideo.id);
+                    setConfirmDeleteVideo(null);
+                  } finally {
+                    setBusyAction(false);
+                  }
+                }}
+                className="h-11 rounded-xl bg-[#FE2C55] hover:bg-[#e8244b] text-white text-sm font-bold cursor-pointer disabled:opacity-50"
+              >
+                {busyAction ? 'Suppression...' : 'Supprimer'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Delete Comment Modal */}
+      {confirmDeleteComment && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-white text-neutral-950 rounded-3xl p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-[#FE2C55]/10 text-[#FE2C55] flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-display font-bold text-base">
+                  Supprimer ce commentaire ?
+                </h3>
+                <p className="text-xs text-neutral-600 mt-1">
+                  Voulez-vous vraiment retirer ce commentaire ?
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteComment(null)}
+                className="h-11 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-900 text-sm font-semibold cursor-pointer"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteComment(
+                    confirmDeleteComment.videoId,
+                    confirmDeleteComment.commentId
+                  );
+                  setConfirmDeleteComment(null);
+                }}
+                className="h-11 rounded-xl bg-[#FE2C55] hover:bg-[#e8244b] text-white text-sm font-bold cursor-pointer"
+              >
+                Supprimer
+              </button>
+            </div>
           </div>
         </div>
       )}

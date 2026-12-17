@@ -3,38 +3,55 @@ import {
   Activity,
   ArrowLeft,
   Award,
+  Briefcase,
   ChevronRight,
   Crown,
   Eye,
   Heart,
+  ShieldCheck,
   ShoppingBag,
   UserPlus,
   Wallet,
 } from 'lucide-react';
 import { OwnerRevenueCategory, UserProfile } from '../types/nexora';
 import { formatLocalAmount, getCountryByCode } from '../data/countriesAndPayments';
+import { VerifiedBadge } from './NexoraLogo';
 
 interface StudioViewProps {
   profile: UserProfile;
+  isAuthenticated: boolean;
+  onRequireAuth: () => void;
   onBack: () => void;
   onOpenRewards: () => void;
   onOpenOwnerEarnings: () => void;
   onOpenCreatorEarnings: () => void;
   onOpenUserPayModal: (category: OwnerRevenueCategory) => void;
+  onUpdateProfile: (patch: Partial<UserProfile>) => Promise<void> | void;
 }
 
 type StudioPanel = 'overview' | 'activities' | 'shop' | 'subscription';
 
 export function StudioView({
   profile,
+  isAuthenticated,
+  onRequireAuth,
   onBack,
   onOpenRewards,
   onOpenOwnerEarnings,
   onOpenCreatorEarnings,
   onOpenUserPayModal,
+  onUpdateProfile,
 }: StudioViewProps) {
   const [period, setPeriod] = useState<'7j' | '30j'>('7j');
   const [activePanel, setActivePanel] = useState<StudioPanel>('overview');
+  const [savingPro, setSavingPro] = useState(false);
+
+  const isOwnerAccount = profile.role === 'owner';
+  const isProAccount = isOwnerAccount || Boolean(profile.isProfessional);
+  const isVerifiedAccount = isOwnerAccount || Boolean(profile.isVerified);
+  const activeCategory =
+    profile.proCategory ||
+    (isOwnerAccount ? 'Propriétaire & Fondateur' : 'Créateur vidéo');
 
   const country = getCountryByCode(profile.countryCode);
 
@@ -66,9 +83,7 @@ export function StudioView({
                   : 'Abonnement'}
           </h1>
 
-          <span className="text-xs font-semibold text-neutral-600 px-2">
-            {country.flag} {country.code}
-          </span>
+          <div className="w-10" aria-hidden="true" />
         </div>
       </header>
 
@@ -153,6 +168,149 @@ export function StudioView({
                   </div>
                 </div>
               </div>
+            </section>
+
+            {/* Compte Professionnel & Certification */}
+            <section className="bg-white rounded-2xl border border-neutral-200 p-4 sm:p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-neutral-950 text-[#20D5EC] flex items-center justify-center shrink-0">
+                    <Briefcase className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="font-display font-bold text-sm text-neutral-950 flex items-center gap-1.5">
+                      <span className="truncate">Compte Professionnel &amp; Certification</span>
+                      {isVerifiedAccount && <VerifiedBadge size={16} />}
+                    </div>
+                    <p className="text-xs text-neutral-500">
+                      {isOwnerAccount
+                        ? 'Compte Propriétaire certifié automatiquement sur toute la plateforme.'
+                        : isVerifiedAccount
+                          ? `Compte certifié (${activeCategory}) · Badge affiché publiquement.`
+                          : isProAccount
+                            ? 'Mode professionnel actif : vous pouvez maintenant certifier votre compte.'
+                            : 'Activez le compte professionnel pour débloquer la certification du compte.'}
+                    </p>
+                  </div>
+                </div>
+
+                {!isOwnerAccount && (
+                  <button
+                    type="button"
+                    disabled={savingPro}
+                    onClick={async () => {
+                      if (!isAuthenticated) {
+                        onRequireAuth();
+                        return;
+                      }
+                      setSavingPro(true);
+                      try {
+                        const nextPro = !isProAccount;
+                        await onUpdateProfile({
+                          isProfessional: nextPro,
+                          proCategory: activeCategory,
+                          isVerified: nextPro ? isVerifiedAccount : false,
+                        });
+                      } finally {
+                        setSavingPro(false);
+                      }
+                    }}
+                    className={`h-9 px-3.5 rounded-xl text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                      isProAccount
+                        ? 'bg-neutral-100 hover:bg-neutral-200 text-neutral-900'
+                        : 'bg-black hover:bg-neutral-800 text-white'
+                    }`}
+                  >
+                    {isProAccount ? 'Mode Pro activé' : 'Activer Compte Pro'}
+                  </button>
+                )}
+              </div>
+
+              {isProAccount && (
+                <div className="pt-3 border-t border-neutral-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 flex-1">
+                    <label
+                      htmlFor="studio-pro-cat"
+                      className="text-xs font-semibold text-neutral-600 shrink-0"
+                    >
+                      Catégorie :
+                    </label>
+                    <select
+                      id="studio-pro-cat"
+                      value={activeCategory}
+                      disabled={savingPro}
+                      onChange={async (e) => {
+                        if (!isAuthenticated) {
+                          onRequireAuth();
+                          return;
+                        }
+                        setSavingPro(true);
+                        try {
+                          await onUpdateProfile({
+                            isProfessional: true,
+                            proCategory: e.target.value,
+                            isVerified: isVerifiedAccount,
+                          });
+                        } finally {
+                          setSavingPro(false);
+                        }
+                      }}
+                      className="h-9 px-3 rounded-xl border border-neutral-200 bg-neutral-50 text-xs font-semibold text-neutral-900"
+                    >
+                      {isOwnerAccount && (
+                        <option value="Propriétaire & Fondateur">
+                          Propriétaire &amp; Fondateur
+                        </option>
+                      )}
+                      <option value="Créateur vidéo">Créateur vidéo</option>
+                      <option value="Sport & Football">Sport &amp; Football</option>
+                      <option value="Média / LIVE">Média / LIVE</option>
+                      <option value="Entreprise / Marque">Entreprise / Marque</option>
+                      <option value="Artiste / Musique">Artiste / Musique</option>
+                    </select>
+                  </div>
+
+                  {isOwnerAccount ? (
+                    <div className="h-9 px-3.5 rounded-xl bg-[#20D5EC]/15 text-[#0e7490] text-xs font-bold inline-flex items-center gap-1.5 shrink-0">
+                      <ShieldCheck className="w-4 h-4" />
+                      <span>Propriétaire Certifié</span>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={savingPro}
+                      onClick={async () => {
+                        if (!isAuthenticated) {
+                          onRequireAuth();
+                          return;
+                        }
+                        setSavingPro(true);
+                        try {
+                          await onUpdateProfile({
+                            isProfessional: true,
+                            proCategory: activeCategory,
+                            isVerified: !isVerifiedAccount,
+                          });
+                        } finally {
+                          setSavingPro(false);
+                        }
+                      }}
+                      className={`h-9 px-4 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 shrink-0 ${
+                        isVerifiedAccount
+                          ? 'bg-[#20D5EC]/20 text-[#0e7490] hover:bg-[#20D5EC]/30'
+                          : 'bg-[#FE2C55] hover:bg-[#e8244b] text-white'
+                      }`}
+                    >
+                      <VerifiedBadge size={14} />
+                      <span>
+                        {isVerifiedAccount
+                          ? 'Compte certifié ✓'
+                          : 'Certifier mon compte'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
             </section>
 
             {/* Studio Tools List */}
@@ -385,13 +543,6 @@ export function StudioView({
                 className="h-11 px-5 rounded-xl bg-black text-white text-sm font-semibold cursor-pointer"
               >
                 Payer un abonnement
-              </button>
-              <button
-                type="button"
-                onClick={onOpenRewards}
-                className="h-11 px-5 rounded-xl border border-neutral-300 bg-white text-black text-sm font-semibold cursor-pointer"
-              >
-                Programme de récompenses
               </button>
             </div>
           </div>

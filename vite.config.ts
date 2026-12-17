@@ -18,7 +18,8 @@ export default defineConfig(() => {
           lang: 'fr',
           name: 'NEXORA',
           short_name: 'NEXORA',
-          description: 'NEXORA — Vidéos courtes, Studio créateur et paiements locaux.',
+          description:
+            'NEXORA — Vidéos courtes, Stories 24h, LIVE en direct, Studio créateur et comptes certifiés.',
           theme_color: '#000000',
           background_color: '#000000',
           display: 'standalone',
@@ -49,8 +50,11 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          cleanupOutdatedCaches: true,
+          skipWaiting: true,
+          clientsClaim: true,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
-          navigateFallbackDenylist: [/^\/api\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/ws/],
         },
         devOptions: {
           enabled: true,

@@ -20,7 +20,7 @@ export function BottomNavBar({
   return (
     <nav
       aria-label="Navigation principale"
-      className={`fixed bottom-0 left-0 right-0 z-40 border-t transition-colors ${
+      className={`fixed bottom-0 left-0 right-0 z-40 border-t pb-[env(safe-area-inset-bottom)] transition-colors ${
         isDarkTheme
           ? 'bg-black/95 border-neutral-800 text-white'
           : 'bg-white/95 border-neutral-200 text-neutral-900'

@@ -56,7 +56,15 @@ export type AppTab =
   | 'owner_connect'
   | 'creator_earnings';
 
-export type CreateMode = 'CAMÉRA' | 'LIVE' | 'CRÉER' | 'PHOTO' | 'TEXTE';
+export type CreateMode =
+  | 'STORY'
+  | 'CAMÉRA'
+  | 'MONTAGE'
+  | 'MODÈLES'
+  | 'PHOTO'
+  | 'TEXTE'
+  | 'CRÉER'
+  | 'LIVE';
 
 export interface VideoComment {
   id: string;
@@ -71,15 +79,20 @@ export interface VideoPost {
   authorName: string;
   authorHandle: string;
   authorAvatar?: string;
+  authorVerified?: boolean;
+  authorIsPro?: boolean;
   isOwner?: boolean;
   isFollowed: boolean;
   isLive?: boolean;
   liveViewers?: number;
   imageUrl?: string;
+  videoUrl?: string;
   videoDataUrl?: string;
   svgMarkup?: string;
   textOverlay?: string;
   bgGradient?: string;
+  filterCss?: string;
+  templateLabel?: string;
   durationSec: number;
   categories: HomeFeedTab[];
   isFriendPost?: boolean;
@@ -94,6 +107,71 @@ export interface VideoPost {
   isBookmarked: boolean;
   comments: VideoComment[];
   countryCode: EligibleCountryCode;
+}
+
+export interface LiveChatMessage {
+  id: string;
+  authorHandle: string;
+  authorName: string;
+  text: string;
+  time: string;
+  isGift?: boolean;
+}
+
+export interface LiveRoomSummary {
+  roomId: string;
+  hostHandle: string;
+  hostName: string;
+  hostVerified?: boolean;
+  title: string;
+  countryCode: EligibleCountryCode;
+  viewerCount: number;
+  startedAt: number;
+  previewFrame?: string;
+}
+
+export interface StoryItem {
+  id: string;
+  authorName: string;
+  authorHandle: string;
+  authorAvatar?: string;
+  authorVerified?: boolean;
+  authorIsPro?: boolean;
+  mediaType: 'image' | 'video' | 'text';
+  imageUrl?: string;
+  videoUrl?: string;
+  textOverlay?: string;
+  bgGradient?: string;
+  filterCss?: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export interface AuthSessionUser {
+  role: UserRole;
+  displayName: string;
+  handle: string;
+  bio?: string;
+  avatarUrl?: string;
+  countryCode: EligibleCountryCode;
+  is18Plus: boolean;
+  isProfessional?: boolean;
+  proCategory?: string;
+  isVerified?: boolean;
+}
+
+export interface CreatorDirectoryItem {
+  handle: string;
+  displayName: string;
+  bio?: string;
+  avatarUrl?: string;
+  isVerified?: boolean;
+  isProfessional?: boolean;
+  proCategory?: string;
+  isOwner?: boolean;
+  followersCount: number;
+  isFollowing: boolean;
+  isFriend: boolean;
 }
 
 export interface DraftPost {
@@ -145,8 +223,12 @@ export interface UserProfile {
   displayName: string;
   handle: string;
   bio: string;
+  avatarUrl?: string;
   countryCode: EligibleCountryCode;
   is18Plus: boolean;
+  isProfessional?: boolean;
+  proCategory?: string;
+  isVerified?: boolean;
   followingCount: number;
   followersCount: number;
   likesCount: number;

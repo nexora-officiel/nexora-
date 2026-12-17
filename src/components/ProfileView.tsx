@@ -1,45 +1,64 @@
 import React, { useState } from 'react';
 import {
-  Award,
+  AlertTriangle,
   Bookmark,
-  Check,
+  Briefcase,
+  Camera,
   Clapperboard,
   Edit3,
   FileEdit,
-  Globe,
   Grid3X3,
   Heart,
+  Loader2,
   LogIn,
+  LogOut,
+  MessageCircle,
   Play,
+  Plus,
+  Search,
   Share2,
+  ShieldCheck,
   Sparkles,
+  Trash2,
+  UserMinus,
+  Users,
   Wallet,
   X,
 } from 'lucide-react';
 import DOMPurify from 'dompurify';
 import {
+  CreatorDirectoryItem,
   DraftPost,
-  EligibleCountryCode,
+  StoryItem,
   UserProfile,
   VideoPost,
 } from '../types/nexora';
-import { ELIGIBLE_COUNTRIES, getCountryByCode } from '../data/countriesAndPayments';
-import { NexoraAvatarCrest } from './NexoraLogo';
+import { NexoraAvatarCrest, VerifiedBadge } from './NexoraLogo';
 import { PWAInstallButton } from './PWAInstallButton';
+import { apiFetch } from '../utils/apiClient';
 
 interface ProfileViewProps {
   profile: UserProfile;
   videos: VideoPost[];
   drafts: DraftPost[];
+  userStories: StoryItem[];
+  people?: CreatorDirectoryItem[];
+  isAuthenticated: boolean;
   onOpenStudio: () => void;
-  onOpenRewards: () => void;
   onOpenOwnerEarnings: () => void;
   onOpenCreatorEarnings: () => void;
   onSwitchAccount: () => void;
-  onChangeCountry: (code: EligibleCountryCode) => void;
+  onLogout: () => void;
+  onAddStoryClick: () => void;
+  onOpenStory: (storyId: string) => void;
   onSelectVideo: (videoId: string) => void;
+  onEditVideo: (videoId: string, description: string, musicTitle: string) => Promise<void> | void;
+  onDeleteVideo: (videoId: string) => Promise<void> | void;
   onLoadDraft: (draftId: string) => void;
-  onUpdateProfile: (patch: Partial<UserProfile>) => void;
+  onDeleteDraft: (draftId: string) => void;
+  onUpdateProfile: (patch: Partial<UserProfile>) => Promise<void> | void;
+  onToggleFollowHandle?: (handle: string, followed: boolean) => void;
+  onStartChatWithPerson?: (person: CreatorDirectoryItem) => void;
 }
 
 type ProfileSubTab = 'videos' | 'drafts' | 'saved' | 'liked';
@@ -48,30 +67,64 @@ export function ProfileView({
   profile,
   videos,
   drafts,
+  userStories,
+  people = [],
+  isAuthenticated,
   onOpenStudio,
-  onOpenRewards,
   onOpenOwnerEarnings,
   onOpenCreatorEarnings,
   onSwitchAccount,
-  onChangeCountry,
+  onLogout,
+  onAddStoryClick,
+  onOpenStory,
   onSelectVideo,
+  onEditVideo,
+  onDeleteVideo,
   onLoadDraft,
+  onDeleteDraft,
   onUpdateProfile,
+  onToggleFollowHandle,
+  onStartChatWithPerson,
 }: ProfileViewProps) {
   const [subTab, setSubTab] = useState<ProfileSubTab>('videos');
+  const [socialModalTab, setSocialModalTab] = useState<
+    'following' | 'discover' | null
+  >(null);
+  const [socialSearch, setSocialSearch] = useState('');
   const [editOpen, setEditOpen] = useState(false);
-  const [countryModalOpen, setCountryModalOpen] = useState(false);
   const [editName, setEditName] = useState(profile.displayName);
-  const [editHandle, setEditHandle] = useState(profile.handle);
   const [editBio, setEditBio] = useState(profile.bio);
+  const [editAvatar, setEditAvatar] = useState<string | undefined>(profile.avatarUrl);
+  const [editIsPro, setEditIsPro] = useState(
+    profile.role === 'owner' || Boolean(profile.isProfessional)
+  );
+  const [editProCategory, setEditProCategory] = useState(
+    profile.proCategory || (profile.role === 'owner' ? 'Propriétaire & Fondateur' : 'Créateur vidéo')
+  );
+  const [editIsVerified, setEditIsVerified] = useState(
+    profile.role === 'owner' || Boolean(profile.isVerified)
+  );
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
 
-  const country = getCountryByCode(profile.countryCode);
+  const [editingVideo, setEditingVideo] = useState<VideoPost | null>(null);
+  const [editVideoDesc, setEditVideoDesc] = useState('');
+  const [editVideoMusic, setEditVideoMusic] = useState('');
+  const [confirmDeleteVideo, setConfirmDeleteVideo] = useState<VideoPost | null>(null);
+  const [confirmDeleteDraft, setConfirmDeleteDraft] = useState<DraftPost | null>(null);
+  const [busyAction, setBusyAction] = useState(false);
+
+  const isOwnerAccount = profile.role === 'owner';
+  const isProAccount = isOwnerAccount || Boolean(profile.isProfessional);
+  const isVerifiedAccount = isOwnerAccount || Boolean(profile.isVerified);
+  const followingCountDisplay = Math.max(
+    profile.followingCount,
+    people.filter((p) => p.isFollowing).length
+  );
 
   const myVideos = videos.filter(
     (v) =>
       v.authorHandle.toLowerCase() === profile.handle.toLowerCase() ||
-      (profile.handle === '@comtenu1234' && v.isOwner) ||
       (profile.role === 'owner' && v.isOwner)
   );
   const savedVideos = videos.filter((v) => v.isBookmarked);
@@ -83,6 +136,12 @@ export function ProfileView({
       : subTab === 'saved'
         ? savedVideos
         : likedVideos;
+
+  const canManageVideo = (vid: VideoPost) => {
+    if (!isAuthenticated) return false;
+    if (profile.role === 'owner') return true;
+    return vid.authorHandle.toLowerCase() === profile.handle.toLowerCase();
+  };
 
   const formatStat = (n: number) => n.toLocaleString('fr-FR');
 
@@ -97,40 +156,87 @@ export function ProfileView({
     return String(n);
   };
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingAvatar(true);
+    try {
+      if (isAuthenticated) {
+        const res = await apiFetch('/api/media/upload', {
+          method: 'POST',
+          headers: { 'Content-Type': file.type || 'image/jpeg' },
+          body: file,
+        });
+        const data = (await res.json().catch(() => null)) as { url?: string } | null;
+        if (res.ok && data?.url) {
+          setEditAvatar(data.url);
+          return;
+        }
+      }
+      // Compressed canvas fallback
+      const img = new Image();
+      const objUrl = URL.createObjectURL(file);
+      img.onload = () => {
+        const size = 256;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          const minDim = Math.min(img.width, img.height);
+          const sx = (img.width - minDim) / 2;
+          const sy = (img.height - minDim) / 2;
+          ctx.drawImage(img, sx, sy, minDim, minDim, 0, 0, size, size);
+          setEditAvatar(canvas.toDataURL('image/jpeg', 0.85));
+        }
+        URL.revokeObjectURL(objUrl);
+      };
+      img.src = objUrl;
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanHandle = editHandle.trim().startsWith('@')
-      ? editHandle.trim()
-      : `@${editHandle.trim()}`;
-    onUpdateProfile({
-      displayName: editName.trim() || 'NEXORA',
-      handle: cleanHandle || '@comtenu1234',
-      bio: editBio.trim() || 'Passion Football',
-    });
-    setEditOpen(false);
+    setBusyAction(true);
+    try {
+      const nextPro = isOwnerAccount ? true : editIsPro;
+      const nextVerified = isOwnerAccount ? true : nextPro ? editIsVerified : false;
+      await onUpdateProfile({
+        displayName: editName.trim() || 'NEXORA',
+        bio: editBio.trim() || 'Passion Football',
+        avatarUrl: editAvatar ?? '',
+        isProfessional: nextPro,
+        proCategory: editProCategory,
+        isVerified: nextVerified,
+      });
+      setEditOpen(false);
+    } finally {
+      setBusyAction(false);
+    }
   };
 
   return (
-    <div className="min-h-[calc(100dvh-64px)] bg-white text-neutral-950 pb-24">
+    <div className="min-h-[calc(100dvh-64px)] bg-white text-neutral-950 pb-28">
       {/* Top Header */}
-      <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-neutral-100">
-        <div className="max-w-4xl mx-auto h-14 px-4 flex items-center justify-between">
+      <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-neutral-100 pt-[env(safe-area-inset-top)]">
+        <div className="max-w-4xl mx-auto h-14 px-3 sm:px-4 flex items-center justify-between gap-2">
           <button
             type="button"
-            onClick={() => setCountryModalOpen(true)}
-            className="min-h-[40px] px-3 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+            onClick={onAddStoryClick}
+            className="min-h-[38px] px-3 rounded-xl bg-gradient-to-r from-[#25F4EE]/15 to-[#FE2C55]/15 hover:from-[#25F4EE]/25 hover:to-[#FE2C55]/25 border border-[#FE2C55]/30 text-xs font-bold text-neutral-950 inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
           >
-            <Globe className="w-3.5 h-3.5 text-[#FE2C55]" />
-            <span>
-              {country.flag} {country.name}
-            </span>
+            <Plus className="w-3.5 h-3.5 text-[#FE2C55]" />
+            <span>Story</span>
           </button>
 
-          <h1 className="font-display font-bold text-base tracking-tight">
-            {profile.displayName}
+          <h1 className="font-display font-bold text-sm sm:text-base tracking-tight truncate inline-flex items-center gap-1.5">
+            <span className="truncate">{profile.displayName}</span>
+            {isVerifiedAccount && <VerifiedBadge size={15} />}
           </h1>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 shrink-0">
             <PWAInstallButton compact />
 
             <button
@@ -140,8 +246,22 @@ export function ProfileView({
               className="h-9 px-2.5 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-xs font-semibold text-black inline-flex items-center gap-1 cursor-pointer"
             >
               <LogIn className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Compte</span>
+              <span className="hidden sm:inline">
+                {isAuthenticated ? 'Compte' : 'Connexion'}
+              </span>
             </button>
+
+            {isAuthenticated && (
+              <button
+                type="button"
+                onClick={onLogout}
+                aria-label="Se déconnecter"
+                title="Se déconnecter"
+                className="w-9 h-9 rounded-xl hover:bg-neutral-100 flex items-center justify-center text-neutral-700 cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            )}
 
             <button
               type="button"
@@ -185,29 +305,105 @@ export function ProfileView({
 
       {/* Profile Identity & Stats */}
       <div className="max-w-4xl mx-auto px-4 pt-6 pb-5 flex flex-col items-center text-center">
-        <NexoraAvatarCrest size={92} />
+        <div className="relative inline-flex items-center justify-center">
+          <button
+            type="button"
+            onClick={() => {
+              if (userStories.length > 0) {
+                onOpenStory(userStories[0].id);
+              } else {
+                setEditName(profile.displayName);
+                setEditBio(profile.bio);
+                setEditAvatar(profile.avatarUrl);
+                setEditIsPro(isProAccount);
+                setEditProCategory(
+                  profile.proCategory || (isOwnerAccount ? 'Propriétaire & Fondateur' : 'Créateur vidéo')
+                );
+                setEditIsVerified(isVerifiedAccount);
+                setEditOpen(true);
+              }
+            }}
+            aria-label={userStories.length > 0 ? 'Voir ma story' : 'Modifier la photo de profil'}
+            className={`rounded-full p-[3px] cursor-pointer transition-transform active:scale-95 ${
+              userStories.length > 0
+                ? 'bg-gradient-to-tr from-[#25F4EE] via-[#FE2C55] to-amber-400'
+                : 'bg-neutral-200'
+            }`}
+          >
+            <div className="w-[92px] h-[92px] rounded-full overflow-hidden bg-black border-2 border-white flex items-center justify-center">
+              {profile.avatarUrl ? (
+                <img
+                  src={profile.avatarUrl}
+                  alt={profile.displayName}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <NexoraAvatarCrest size={88} />
+              )}
+            </div>
+          </button>
 
-        <h2 className="mt-3 font-display font-extrabold text-xl text-neutral-950">
-          {profile.displayName}
+          <button
+            type="button"
+            onClick={onAddStoryClick}
+            aria-label="Ajouter une story"
+            title="Ajouter une story"
+            className="absolute -bottom-0.5 -right-0.5 w-7 h-7 rounded-full bg-[#25F4EE] hover:bg-[#19d6d0] text-black border-2 border-white flex items-center justify-center shadow cursor-pointer"
+          >
+            <Plus className="w-4 h-4" strokeWidth={3} />
+          </button>
+        </div>
+
+        {userStories.length > 0 && (
+          <button
+            type="button"
+            onClick={() => onOpenStory(userStories[0].id)}
+            className="mt-2 text-[11px] font-bold text-[#FE2C55] hover:underline cursor-pointer"
+          >
+            Voir ma story ({userStories.length})
+          </button>
+        )}
+
+        <h2 className="mt-3 font-display font-extrabold text-xl text-neutral-950 inline-flex items-center justify-center gap-1.5">
+          <span>{profile.displayName}</span>
+          {isVerifiedAccount && <VerifiedBadge size={18} />}
         </h2>
         <p className="text-sm font-medium text-neutral-600 mt-0.5">
           {profile.handle}
         </p>
+        {isProAccount && (
+          <p className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-700">
+            <Briefcase className="w-3.5 h-3.5 text-[#20D5EC]" />
+            <span>
+              Compte Professionnel ·{' '}
+              {profile.proCategory ||
+                (isOwnerAccount ? 'Propriétaire & Fondateur' : 'Créateur vidéo')}
+            </span>
+          </p>
+        )}
 
-        {/* Exact Stats Row: 24 Suivis | 9 799 Follower | 311 J'aime */}
-        <div className="mt-4 grid grid-cols-3 gap-6 sm:gap-10">
-          <div className="flex flex-col items-center">
+        {/* Stats Row (3 columns: Suivis, Follower, J'aime) */}
+        <div className="mt-4 grid grid-cols-3 gap-8">
+          <button
+            type="button"
+            onClick={() => setSocialModalTab('following')}
+            className="flex flex-col items-center hover:opacity-75 cursor-pointer"
+          >
             <span className="font-display font-bold text-lg text-neutral-950 font-mono-num">
-              {formatStat(profile.followingCount)}
+              {formatStat(followingCountDisplay)}
             </span>
             <span className="text-xs text-neutral-500">Suivis</span>
-          </div>
-          <div className="flex flex-col items-center">
+          </button>
+          <button
+            type="button"
+            onClick={() => setSocialModalTab('discover')}
+            className="flex flex-col items-center hover:opacity-75 cursor-pointer"
+          >
             <span className="font-display font-bold text-lg text-neutral-950 font-mono-num">
               {formatStat(profile.followersCount)}
             </span>
             <span className="text-xs text-neutral-500">Follower</span>
-          </div>
+          </button>
           <div className="flex flex-col items-center">
             <span className="font-display font-bold text-lg text-neutral-950 font-mono-num">
               {formatStat(profile.likesCount)}
@@ -216,19 +412,23 @@ export function ProfileView({
           </div>
         </div>
 
-        {/* Bio: Passion Football */}
         <p className="mt-3 text-sm font-medium text-neutral-800">
           {profile.bio}
         </p>
 
-        {/* Primary Action Buttons (Programme de récompenses replaces Paiements) */}
+        {/* Primary Action Buttons (Programme de récompenses déplacé dans NEXORA Studio) */}
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5 w-full max-w-lg">
           <button
             type="button"
             onClick={() => {
               setEditName(profile.displayName);
-              setEditHandle(profile.handle);
               setEditBio(profile.bio);
+              setEditAvatar(profile.avatarUrl);
+              setEditIsPro(isProAccount);
+              setEditProCategory(
+                profile.proCategory || (isOwnerAccount ? 'Propriétaire & Fondateur' : 'Créateur vidéo')
+              );
+              setEditIsVerified(isVerifiedAccount);
               setEditOpen(true);
             }}
             className="h-10 px-4 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-950 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
@@ -244,15 +444,6 @@ export function ProfileView({
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span>NEXORA Studio</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenRewards}
-            className="h-10 px-4 rounded-xl bg-neutral-950 hover:bg-neutral-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <Award className="w-3.5 h-3.5" />
-            <span>Programme de récompenses</span>
           </button>
 
           {profile.role === 'owner' ? (
@@ -277,7 +468,7 @@ export function ProfileView({
         </div>
 
         <div className="mt-3 w-full max-w-xs">
-          <PWAInstallButton label="Télécharger sur Android" />
+          <PWAInstallButton compact label="Installer sur Android" />
         </div>
       </div>
 
@@ -348,41 +539,54 @@ export function ProfileView({
           ) : (
             <div className="grid grid-cols-3 gap-1 sm:gap-3">
               {drafts.map((draft) => (
-                <button
+                <div
                   key={draft.id}
-                  type="button"
-                  onClick={() => onLoadDraft(draft.id)}
-                  className="relative aspect-[3/4] bg-neutral-900 rounded-md sm:rounded-xl overflow-hidden text-left group cursor-pointer"
+                  className="relative aspect-[3/4] bg-neutral-900 rounded-md sm:rounded-xl overflow-hidden text-left group"
                 >
-                  {draft.svgMarkup ? (
-                    <div
-                      className="w-full h-full flex items-center justify-center bg-neutral-950 p-2"
-                      dangerouslySetInnerHTML={{
-                        __html: DOMPurify.sanitize(draft.svgMarkup, {
-                          USE_PROFILES: { svg: true },
-                        }),
-                      }}
-                    />
-                  ) : draft.imageUrl ? (
-                    <img
-                      src={draft.imageUrl}
-                      alt={draft.description}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover opacity-80 group-hover:scale-105 transition-transform"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center p-3 text-white text-xs font-semibold text-center">
-                      {draft.description}
+                  <button
+                    type="button"
+                    onClick={() => onLoadDraft(draft.id)}
+                    className="w-full h-full text-left cursor-pointer"
+                  >
+                    {draft.svgMarkup ? (
+                      <div
+                        className="w-full h-full flex items-center justify-center bg-neutral-950 p-2"
+                        dangerouslySetInnerHTML={{
+                          __html: DOMPurify.sanitize(draft.svgMarkup, {
+                            USE_PROFILES: { svg: true },
+                          }),
+                        }}
+                      />
+                    ) : draft.imageUrl ? (
+                      <img
+                        src={draft.imageUrl}
+                        alt={draft.description}
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover opacity-80 group-hover:scale-105 transition-transform"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center p-3 text-white text-xs font-semibold text-center">
+                        {draft.description}
+                      </div>
+                    )}
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/30" />
+                    <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/70 text-[10px] font-bold text-white">
+                      Brouillon · {draft.mode}
+                    </span>
+                    <div className="absolute bottom-2 left-2 right-2 text-[11px] text-white font-medium line-clamp-2">
+                      {draft.description || 'Sans titre'}
                     </div>
-                  )}
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/30" />
-                  <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/70 text-[10px] font-bold text-white">
-                    Brouillon · {draft.mode}
-                  </span>
-                  <div className="absolute bottom-2 left-2 right-2 text-[11px] text-white font-medium line-clamp-2">
-                    {draft.description || 'Sans titre'}
-                  </div>
-                </button>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteDraft(draft)}
+                    aria-label="Supprimer le brouillon"
+                    className="absolute top-2 right-2 z-10 w-7 h-7 rounded-full bg-black/75 hover:bg-[#FE2C55] text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               ))}
             </div>
           )
@@ -392,63 +596,100 @@ export function ProfileView({
           </div>
         ) : (
           <div className="grid grid-cols-3 gap-1 sm:gap-3">
-            {displayedVideos.map((vid) => (
-              <button
-                key={vid.id}
-                type="button"
-                onClick={() => onSelectVideo(vid.id)}
-                className="relative aspect-[3/4] bg-neutral-950 sm:rounded-xl overflow-hidden group cursor-pointer"
-              >
-                {vid.videoDataUrl ? (
-                  <video
-                    src={vid.videoDataUrl}
-                    muted
-                    className="w-full h-full object-cover"
-                  />
-                ) : vid.svgMarkup ? (
-                  <div
-                    className="w-full h-full flex items-center justify-center bg-neutral-950 p-2"
-                    dangerouslySetInnerHTML={{
-                      __html: DOMPurify.sanitize(vid.svgMarkup, {
-                        USE_PROFILES: { svg: true },
-                      }),
-                    }}
-                  />
-                ) : vid.imageUrl ? (
-                  <img
-                    src={vid.imageUrl}
-                    alt={vid.description}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                  />
-                ) : (
-                  <div className="w-full h-full bg-gradient-to-br from-neutral-900 to-[#FE2C55]/40 flex items-center justify-center p-3 text-white text-xs font-bold text-center">
-                    {vid.textOverlay || vid.description}
-                  </div>
-                )}
+            {displayedVideos.map((vid) => {
+              const videoSrc = vid.videoUrl || vid.videoDataUrl;
+              const manageable = subTab === 'videos' && canManageVideo(vid);
+              return (
+                <div
+                  key={vid.id}
+                  className="relative aspect-[3/4] bg-neutral-950 sm:rounded-xl overflow-hidden group"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectVideo(vid.id)}
+                    className="w-full h-full cursor-pointer block"
+                  >
+                    {videoSrc ? (
+                      <video
+                        src={videoSrc}
+                        muted
+                        preload="metadata"
+                        playsInline
+                        className="w-full h-full object-cover"
+                      />
+                    ) : vid.svgMarkup ? (
+                      <div
+                        className="w-full h-full flex items-center justify-center bg-neutral-950 p-2"
+                        dangerouslySetInnerHTML={{
+                          __html: DOMPurify.sanitize(vid.svgMarkup, {
+                            USE_PROFILES: { svg: true },
+                          }),
+                        }}
+                      />
+                    ) : vid.imageUrl ? (
+                      <img
+                        src={vid.imageUrl}
+                        alt={vid.description}
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                    ) : (
+                      <div className="w-full h-full bg-gradient-to-br from-neutral-900 to-[#FE2C55]/40 flex items-center justify-center p-3 text-white text-xs font-bold text-center">
+                        {vid.textOverlay || vid.description}
+                      </div>
+                    )}
 
-                <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
 
-                {vid.durationSec >= 60 && (
-                  <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded bg-black/65 text-[10px] font-semibold text-[#25F4EE] inline-flex items-center gap-1">
-                    <Clapperboard className="w-2.5 h-2.5" /> +1m
-                  </span>
-                )}
+                    {vid.durationSec >= 60 && (
+                      <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/65 text-[10px] font-semibold text-[#25F4EE] inline-flex items-center gap-1">
+                        <Clapperboard className="w-2.5 h-2.5" /> +1m
+                      </span>
+                    )}
 
-                <div className="absolute bottom-2 left-2 flex items-center gap-1 text-white text-xs font-semibold font-mono-num">
-                  <Play className="w-3.5 h-3.5 fill-white" />
-                  <span>{formatViews(vid.viewsCount)}</span>
+                    <div className="absolute bottom-2 left-2 flex items-center gap-1 text-white text-xs font-semibold font-mono-num">
+                      <Play className="w-3.5 h-3.5 fill-white" />
+                      <span>{formatViews(vid.viewsCount)}</span>
+                    </div>
+                  </button>
+
+                  {/* Manage (Edit / Delete) buttons on owner's videos */}
+                  {manageable && (
+                    <div className="absolute top-1.5 right-1.5 z-10 flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingVideo(vid);
+                          setEditVideoDesc(vid.description);
+                          setEditVideoMusic(vid.musicTitle);
+                        }}
+                        aria-label="Modifier la publication"
+                        className="w-7 h-7 rounded-full bg-black/75 hover:bg-black text-white flex items-center justify-center cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteVideo(vid)}
+                        aria-label="Supprimer la publication"
+                        className="w-7 h-7 rounded-full bg-[#FE2C55]/90 hover:bg-[#FE2C55] text-white flex items-center justify-center cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
-              </button>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
 
-      {/* Edit Profile Modal */}
+      {/* Edit Profile Modal (Photo, Nom, Bio, Compte Professionnel & Certification) */}
       {editOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white rounded-3xl p-6 space-y-4 shadow-xl">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="w-full max-w-md bg-white rounded-3xl p-6 space-y-4 shadow-xl my-auto max-h-[90dvh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-lg">
                 Modifier le profil
@@ -461,16 +702,67 @@ export function ProfileView({
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleSaveProfile} className="space-y-3">
+            <form onSubmit={handleSaveProfile} className="space-y-4">
+              <div className="flex flex-col items-center gap-2">
+                <div className="relative">
+                  <div className="w-20 h-20 rounded-full overflow-hidden bg-black border-2 border-neutral-200 flex items-center justify-center">
+                    {editAvatar ? (
+                      <img
+                        src={editAvatar}
+                        alt="Photo de profil"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <NexoraAvatarCrest size={78} />
+                    )}
+                  </div>
+                  <label className="absolute -bottom-1 -right-1 w-8 h-8 rounded-full bg-[#FE2C55] text-white border-2 border-white flex items-center justify-center cursor-pointer shadow">
+                    {uploadingAvatar ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Camera className="w-3.5 h-3.5" />
+                    )}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={uploadingAvatar}
+                      onChange={handleAvatarFileChange}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+                <div className="flex items-center gap-3 text-xs">
+                  <label className="font-semibold text-[#FE2C55] hover:underline cursor-pointer">
+                    Changer la photo
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={uploadingAvatar}
+                      onChange={handleAvatarFileChange}
+                      className="hidden"
+                    />
+                  </label>
+                  {editAvatar && (
+                    <button
+                      type="button"
+                      onClick={() => setEditAvatar(undefined)}
+                      className="text-neutral-500 hover:text-black cursor-pointer"
+                    >
+                      Retirer
+                    </button>
+                  )}
+                </div>
+              </div>
+
               <div>
                 <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                  Nom
+                  Nom affiché
                 </label>
                 <input
                   type="text"
                   value={editName}
                   onChange={(e) => setEditName(e.target.value)}
-                  className="w-full h-11 px-3.5 rounded-xl border border-neutral-300 text-sm"
+                  className="w-full h-11 px-3.5 rounded-xl border border-neutral-300 text-base sm:text-sm"
                 />
               </div>
               <div>
@@ -479,9 +771,9 @@ export function ProfileView({
                 </label>
                 <input
                   type="text"
-                  value={editHandle}
-                  onChange={(e) => setEditHandle(e.target.value)}
-                  className="w-full h-11 px-3.5 rounded-xl border border-neutral-300 text-sm"
+                  value={profile.handle}
+                  disabled
+                  className="w-full h-11 px-3.5 rounded-xl border border-neutral-200 bg-neutral-100 text-neutral-500 text-base sm:text-sm"
                 />
               </div>
               <div>
@@ -492,69 +784,438 @@ export function ProfileView({
                   rows={2}
                   value={editBio}
                   onChange={(e) => setEditBio(e.target.value)}
-                  className="w-full p-3 rounded-xl border border-neutral-300 text-sm"
+                  className="w-full p-3 rounded-xl border border-neutral-300 text-base sm:text-sm"
                 />
               </div>
+
+              {/* Compte Professionnel & Certification */}
+              <div className="p-3.5 rounded-2xl bg-neutral-50 border border-neutral-200 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Briefcase className="w-4 h-4 text-[#20D5EC] shrink-0" />
+                    <div>
+                      <div className="text-xs font-bold text-neutral-950">
+                        Compte Professionnel
+                      </div>
+                      <div className="text-[11px] text-neutral-500">
+                        Active l&apos;accès à la certification du compte
+                      </div>
+                    </div>
+                  </div>
+                  {isOwnerAccount ? (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">
+                      <VerifiedBadge size={14} /> Actif
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !editIsPro;
+                        setEditIsPro(next);
+                        if (!next) setEditIsVerified(false);
+                      }}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                        editIsPro
+                          ? 'bg-black text-white'
+                          : 'bg-neutral-200 text-neutral-800 hover:bg-neutral-300'
+                      }`}
+                    >
+                      {editIsPro ? 'Activé' : 'Activer'}
+                    </button>
+                  )}
+                </div>
+
+                {(isOwnerAccount || editIsPro) && (
+                  <>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
+                        Catégorie professionnelle
+                      </label>
+                      <select
+                        value={editProCategory}
+                        onChange={(e) => setEditProCategory(e.target.value)}
+                        className="w-full h-10 px-3 rounded-xl border border-neutral-300 bg-white text-xs font-semibold text-neutral-900"
+                      >
+                        {isOwnerAccount && (
+                          <option value="Propriétaire & Fondateur">
+                            Propriétaire &amp; Fondateur
+                          </option>
+                        )}
+                        <option value="Créateur vidéo">Créateur vidéo</option>
+                        <option value="Sport & Football">Sport &amp; Football</option>
+                        <option value="Média / LIVE">Média / LIVE</option>
+                        <option value="Entreprise / Marque">Entreprise / Marque</option>
+                        <option value="Artiste / Musique">Artiste / Musique</option>
+                      </select>
+                    </div>
+
+                    <div className="pt-1 border-t border-neutral-200 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <VerifiedBadge size={16} />
+                        <div>
+                          <div className="text-xs font-bold text-neutral-950">
+                            Certification du compte
+                          </div>
+                          <div className="text-[11px] text-neutral-500">
+                            {isOwnerAccount
+                              ? 'Propriétaire certifié automatiquement'
+                              : 'Affiche le badge certifié sur votre profil et vidéos'}
+                          </div>
+                        </div>
+                      </div>
+                      {isOwnerAccount ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0891b2]">
+                          <ShieldCheck className="w-3.5 h-3.5" /> Certifié
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setEditIsVerified((v) => !v)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                            editIsVerified
+                              ? 'bg-[#20D5EC] text-black'
+                              : 'bg-black text-white hover:bg-neutral-800'
+                          }`}
+                        >
+                          {editIsVerified ? 'Certifié ✓' : 'Certifier'}
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+
               <button
                 type="submit"
-                className="w-full h-11 rounded-xl bg-[#FE2C55] text-white text-sm font-semibold cursor-pointer"
+                disabled={busyAction || uploadingAvatar}
+                className="w-full h-11 rounded-xl bg-[#FE2C55] hover:bg-[#e8244b] disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
               >
-                Enregistrer
+                {busyAction ? 'Enregistrement...' : 'Enregistrer le profil'}
               </button>
             </form>
           </div>
         </div>
       )}
 
-      {/* Account Country Selector Modal (no payment methods exposed here) */}
-      {countryModalOpen && (
+      {/* Edit Publication Modal */}
+      {editingVideo && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white rounded-3xl p-6 space-y-4 shadow-xl">
+          <div className="w-full max-w-md bg-white rounded-3xl p-5 space-y-4 shadow-xl">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-lg">
-                Pays du compte
+                Gérer la publication
               </h3>
               <button
                 type="button"
-                onClick={() => setCountryModalOpen(false)}
+                onClick={() => setEditingVideo(null)}
                 className="w-9 h-9 rounded-full hover:bg-neutral-100 flex items-center justify-center cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-2 max-h-72 overflow-y-auto pr-1">
-              {ELIGIBLE_COUNTRIES.map((c) => {
-                const isCurrent = c.code === profile.countryCode;
-                return (
-                  <button
-                    key={c.code}
-                    type="button"
-                    onClick={() => {
-                      onChangeCountry(c.code);
-                      setCountryModalOpen(false);
-                    }}
-                    className={`min-h-[44px] px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-2 cursor-pointer ${
-                      isCurrent
-                        ? 'border-[#FE2C55] bg-[#FE2C55]/8 text-neutral-950'
-                        : 'border-neutral-200 hover:bg-neutral-50 text-neutral-800'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <span className="text-base shrink-0">{c.flag}</span>
-                      <span className="text-xs font-semibold truncate">
-                        {c.name}
-                      </span>
-                    </span>
-                    {isCurrent && (
-                      <Check className="w-4 h-4 text-[#FE2C55] shrink-0" />
-                    )}
-                  </button>
-                );
-              })}
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setBusyAction(true);
+                try {
+                  await onEditVideo(editingVideo.id, editVideoDesc, editVideoMusic);
+                  setEditingVideo(null);
+                } finally {
+                  setBusyAction(false);
+                }
+              }}
+              className="space-y-3"
+            >
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Description &amp; Hashtags
+                </label>
+                <textarea
+                  rows={3}
+                  value={editVideoDesc}
+                  onChange={(e) => setEditVideoDesc(e.target.value)}
+                  className="w-full p-3 rounded-xl border border-neutral-300 text-base sm:text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Musique / Son
+                </label>
+                <input
+                  type="text"
+                  value={editVideoMusic}
+                  onChange={(e) => setEditVideoMusic(e.target.value)}
+                  className="w-full h-11 px-3.5 rounded-xl border border-neutral-300 text-base sm:text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setEditingVideo(null)}
+                  className="h-11 rounded-xl bg-neutral-100 text-neutral-800 text-sm font-semibold cursor-pointer"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={busyAction}
+                  className="h-11 rounded-xl bg-[#FE2C55] text-white text-sm font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {busyAction ? 'Enregistrement...' : 'Enregistrer'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Delete Video Modal */}
+      {confirmDeleteVideo && (
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-white rounded-3xl p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-[#FE2C55]/10 text-[#FE2C55] flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-display font-bold text-base">
+                  Supprimer cette publication ?
+                </h3>
+                <p className="text-xs text-neutral-600 mt-1">
+                  Cette action est irréversible. La vidéo sera définitivement retirée de votre profil et du fil public.
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteVideo(null)}
+                className="h-11 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-900 text-sm font-semibold cursor-pointer"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={async () => {
+                  setBusyAction(true);
+                  try {
+                    await onDeleteVideo(confirmDeleteVideo.id);
+                    setConfirmDeleteVideo(null);
+                  } finally {
+                    setBusyAction(false);
+                  }
+                }}
+                className="h-11 rounded-xl bg-[#FE2C55] hover:bg-[#e8244b] text-white text-sm font-bold cursor-pointer disabled:opacity-50"
+              >
+                {busyAction ? 'Suppression...' : 'Supprimer'}
+              </button>
             </div>
           </div>
         </div>
       )}
+
+      {/* Confirm Delete Draft Modal */}
+      {confirmDeleteDraft && (
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-white rounded-3xl p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-[#FE2C55]/10 text-[#FE2C55] flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-display font-bold text-base">
+                  Supprimer ce brouillon ?
+                </h3>
+                <p className="text-xs text-neutral-600 mt-1">
+                  Ce brouillon sera définitivement effacé.
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteDraft(null)}
+                className="h-11 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-900 text-sm font-semibold cursor-pointer"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteDraft(confirmDeleteDraft.id);
+                  setConfirmDeleteDraft(null);
+                }}
+                className="h-11 rounded-xl bg-[#FE2C55] hover:bg-[#e8244b] text-white text-sm font-bold cursor-pointer"
+              >
+                Supprimer
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Abonnements & Découverte Modal */}
+      {socialModalTab && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="w-full max-w-md bg-white text-neutral-950 rounded-3xl p-5 space-y-4 shadow-2xl my-auto max-h-[85dvh] flex flex-col">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display font-bold text-lg flex items-center gap-2">
+                <Users className="w-5 h-5 text-[#FE2C55]" />
+                <span>Abonnements &amp; Créateurs</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setSocialModalTab(null)}
+                aria-label="Fermer"
+                className="w-9 h-9 rounded-full hover:bg-neutral-100 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-neutral-100">
+              <button
+                type="button"
+                onClick={() => setSocialModalTab('following')}
+                className={`h-9 rounded-lg text-xs font-bold cursor-pointer ${
+                  socialModalTab === 'following'
+                    ? 'bg-white text-black shadow-xs'
+                    : 'text-neutral-600'
+                }`}
+              >
+                Suivis ({followingCountDisplay})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSocialModalTab('discover')}
+                className={`h-9 rounded-lg text-xs font-bold cursor-pointer ${
+                  socialModalTab === 'discover'
+                    ? 'bg-white text-black shadow-xs'
+                    : 'text-neutral-600'
+                }`}
+              >
+                Découvrir
+              </button>
+            </div>
+
+            <div className="relative">
+              <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={socialSearch}
+                onChange={(e) => setSocialSearch(e.target.value)}
+                placeholder="Rechercher un nom ou @identifiant..."
+                className="w-full h-10 pl-9 pr-3 rounded-xl border border-neutral-200 bg-neutral-50 text-sm focus:outline-none focus:border-black"
+              />
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+              {(() => {
+                const q = socialSearch.trim().toLowerCase();
+                const list = people.filter((p) => {
+                  if (socialModalTab === 'following' && !p.isFollowing) return false;
+                  if (!q) return true;
+                  return (
+                    p.displayName.toLowerCase().includes(q) ||
+                    p.handle.toLowerCase().includes(q)
+                  );
+                });
+                if (list.length === 0) {
+                  return (
+                    <div className="py-10 text-center text-xs text-neutral-500 space-y-2">
+                      <p>
+                        {socialModalTab === 'following'
+                          ? 'Vous ne suivez encore personne.'
+                          : 'Aucun créateur trouvé.'}
+                      </p>
+                      {socialModalTab !== 'discover' && (
+                        <button
+                          type="button"
+                          onClick={() => setSocialModalTab('discover')}
+                          className="px-3.5 py-2 rounded-xl bg-black text-white text-xs font-semibold cursor-pointer"
+                        >
+                          Découvrir des créateurs
+                        </button>
+                      )}
+                    </div>
+                  );
+                }
+                return list.map((person) => (
+                  <div
+                    key={person.handle}
+                    className="p-3 rounded-2xl border border-neutral-200 flex items-center justify-between gap-2"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-10 h-10 rounded-full overflow-hidden bg-black flex items-center justify-center shrink-0">
+                        {person.avatarUrl ? (
+                          <img
+                            src={person.avatarUrl}
+                            alt={person.displayName}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : person.isOwner ? (
+                          <NexoraAvatarCrest size={38} />
+                        ) : (
+                          <span className="font-display font-bold text-xs text-white">
+                            {person.displayName.slice(0, 2).toUpperCase()}
+                          </span>
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-neutral-950 truncate inline-flex items-center gap-1 max-w-full">
+                          <span className="truncate">{person.displayName}</span>
+                          {person.isVerified && <VerifiedBadge size={12} />}
+                        </div>
+                        <div className="text-[11px] text-neutral-500 truncate">
+                          {person.handle}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onToggleFollowHandle?.(person.handle, !person.isFollowing)
+                        }
+                        className={`h-8 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                          person.isFollowing
+                            ? 'bg-neutral-100 hover:bg-neutral-200 text-neutral-800'
+                            : 'bg-[#FE2C55] text-white'
+                        }`}
+                      >
+                        {person.isFollowing ? (
+                          <>
+                            <UserMinus className="w-3 h-3" />
+                            <span>Se désabonner</span>
+                          </>
+                        ) : (
+                          <span>Suivre</span>
+                        )}
+                      </button>
+                      {onStartChatWithPerson && person.isFollowing && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSocialModalTab(null);
+                            onStartChatWithPerson(person);
+                          }}
+                          aria-label={`Message à ${person.displayName}`}
+                          className="w-8 h-8 rounded-lg bg-neutral-100 hover:bg-neutral-200 flex items-center justify-center cursor-pointer"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ));
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }

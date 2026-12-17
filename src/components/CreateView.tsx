@@ -3,47 +3,159 @@ import {
   Camera,
   Check,
   FileArchive,
+  Gauge,
+  Image as ImageIcon,
+  LayoutTemplate,
+  Loader2,
   Music,
   Radio,
+  RefreshCw,
+  Scissors,
   Send,
+  SlidersHorizontal,
+  Sparkles,
   Square,
+  Timer,
   Upload,
   Video,
   X,
 } from 'lucide-react';
-import { CreateMode, DraftPost, VideoPost } from '../types/nexora';
-import { SOUND_LIBRARY } from '../data/initialFeed';
+import { CreateMode, DraftPost } from '../types/nexora';
+import { PRESET_EDITABLE_SVGS, SOUND_LIBRARY } from '../data/initialFeed';
 import { SvgLayerEditor } from './SvgLayerEditor';
+import { apiFetch } from '../utils/apiClient';
 
 interface CreateViewProps {
   drafts: DraftPost[];
   initialDraft?: DraftPost | null;
+  initialMode?: CreateMode;
+  isAuthenticated: boolean;
+  onRequireAuth: () => void;
+  onStartLive: (title: string) => void;
   onPublish: (payload: {
     mode: CreateMode;
     description: string;
     musicTitle: string;
     imageUrl?: string;
-    videoDataUrl?: string;
+    videoUrl?: string;
     svgMarkup?: string;
     textOverlay?: string;
+    filterCss?: string;
+    templateLabel?: string;
     durationSec: number;
-  }) => void;
+  }) => Promise<boolean>;
+  onPublishStory: (payload: {
+    mediaType: 'image' | 'video' | 'text';
+    imageUrl?: string;
+    videoUrl?: string;
+    textOverlay?: string;
+    filterCss?: string;
+    bgGradient?: string;
+  }) => Promise<boolean>;
   onSaveDraft: (draft: Omit<DraftPost, 'id' | 'savedAt'>) => void;
   onLoadDraft: (draft: DraftPost) => void;
   onClose: () => void;
 }
 
-const MODES: CreateMode[] = ['CAMÉRA', 'LIVE', 'CRÉER', 'PHOTO', 'TEXTE'];
+const BOTTOM_MODES: CreateMode[] = [
+  'STORY',
+  'CAMÉRA',
+  'MONTAGE',
+  'MODÈLES',
+  'PHOTO',
+  'TEXTE',
+  'CRÉER',
+  'LIVE',
+];
+
+const DURATION_SUBTYPES = [
+  { id: '15s', label: '15s', sec: 15 },
+  { id: '60s', label: '60s (+1m)', sec: 68 },
+  { id: '3m', label: '3m', sec: 180 },
+];
+
+const LIVE_SUBTYPES = [
+  { id: 'cam', label: 'Caméra en direct', title: 'LIVE Caméra en direct sur NEXORA !' },
+  { id: 'debrief', label: 'Débrief Match', title: 'Débrief Match en direct ⚽🎙️' },
+  { id: 'colive', label: 'Co-LIVE', title: 'Session Co-LIVE avec la communauté !' },
+];
+
+const VIDEO_FILTERS = [
+  { id: 'none', label: 'Original', css: '' },
+  { id: 'night', label: 'Stade Nuit', css: 'contrast(1.18) saturate(1.25) brightness(0.95)' },
+  { id: 'neon', label: 'Néon Cyber', css: 'saturate(1.45) contrast(1.15) hue-rotate(-8deg)' },
+  { id: 'gold', label: 'Cinéma Or', css: 'sepia(0.22) contrast(1.12) brightness(1.04)' },
+  { id: 'bw', label: 'Noir & Blanc', css: 'grayscale(1) contrast(1.25)' },
+];
+
+const VIDEO_TEMPLATES = [
+  {
+    id: 'tpl-matchday',
+    label: 'Matchday Highlight',
+    description: 'Résumé explosif sous les projecteurs ⚽🔥 #Matchday #NEXORA',
+    imageUrl: '/src/assets/images/nexora_football_night_1797443956304.jpg',
+    musicTitle: SOUND_LIBRARY[0].title,
+    durationSec: 68,
+    filterCss: 'contrast(1.15) saturate(1.2)',
+  },
+  {
+    id: 'tpl-paris',
+    label: 'Top 3 Freestyle',
+    description: 'Top 3 des meilleurs gestes techniques de la semaine ! #Freestyle #Paris',
+    imageUrl: '/src/assets/images/nexora_paris_freestyle_1797443956610.jpg',
+    musicTitle: SOUND_LIBRARY[2].title,
+    durationSec: 74,
+    filterCss: 'saturate(1.3)',
+  },
+  {
+    id: 'tpl-training',
+    label: 'Avant / Après Training',
+    description: 'Montage entraînement intensif · Appuis & vitesse ⚡ #Training',
+    imageUrl: '/src/assets/images/nexora_training_drills_1797443958315.jpg',
+    musicTitle: SOUND_LIBRARY[1].title,
+    durationSec: 65,
+    filterCss: 'contrast(1.18)',
+  },
+  {
+    id: 'tpl-goal',
+    label: 'But & Lucarne',
+    description: 'Action décisive à la 90e minute ! 🥅⚽ #But #Football',
+    imageUrl: '/src/assets/images/nexora_stadium_goal_1797443956605.jpg',
+    musicTitle: SOUND_LIBRARY[3].title,
+    durationSec: 62,
+    filterCss: 'brightness(1.05) contrast(1.12)',
+  },
+];
+
+const SPEEDS = [0.5, 1, 1.5, 2] as const;
 
 export function CreateView({
   drafts,
   initialDraft,
+  initialMode,
+  isAuthenticated,
+  onRequireAuth,
+  onStartLive,
   onPublish,
+  onPublishStory,
   onSaveDraft,
   onLoadDraft,
   onClose,
 }: CreateViewProps) {
-  const [mode, setMode] = useState<CreateMode>(initialDraft?.mode ?? 'CAMÉRA');
+  const [mode, setMode] = useState<CreateMode>(
+    initialDraft?.mode ?? initialMode ?? 'CAMÉRA'
+  );
+  const [durationSec, setDurationSec] = useState<number>(
+    initialDraft?.durationSec ?? 68
+  );
+  const [liveSubtype, setLiveSubtype] = useState(LIVE_SUBTYPES[0].id);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
+  const [selectedFilterId, setSelectedFilterId] = useState('none');
+  const [playbackSpeed, setPlaybackSpeed] = useState<(typeof SPEEDS)[number]>(1);
+  const [timerSec, setTimerSec] = useState<0 | 3 | 10>(0);
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
+
   const [description, setDescription] = useState(
     initialDraft?.description ?? ''
   );
@@ -53,28 +165,45 @@ export function CreateView({
   const [selectedSound, setSelectedSound] = useState(
     initialDraft?.musicTitle ?? SOUND_LIBRARY[0].title
   );
+
   const [soundPickerOpen, setSoundPickerOpen] = useState(false);
   const [draftsDrawerOpen, setDraftsDrawerOpen] = useState(false);
-  const [isOverOneMin, setIsOverOneMin] = useState(
-    (initialDraft?.durationSec ?? 68) >= 60
-  );
+  const [filtersTrayOpen, setFiltersTrayOpen] = useState(false);
+  const [publishSheetOpen, setPublishSheetOpen] = useState(false);
+
   const [uploadedImage, setUploadedImage] = useState<string | undefined>(
     initialDraft?.imageUrl ??
       '/src/assets/images/nexora_football_night_1797443956304.jpg'
   );
-  const [uploadedVideo, setUploadedVideo] = useState<string | undefined>(
+  const [uploadedVideoUrl, setUploadedVideoUrl] = useState<string | undefined>(
     undefined
   );
+  const [localPreviewVideo, setLocalPreviewVideo] = useState<string | undefined>(
+    undefined
+  );
+  const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const [svgMarkup, setSvgMarkup] = useState<string>(
-    initialDraft?.svgMarkup ?? ''
+    initialDraft?.svgMarkup ?? PRESET_EDITABLE_SVGS[0].svg
   );
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
+  const [recordingSec, setRecordingSec] = useState(0);
+
   const videoPreviewRef = useRef<HTMLVideoElement | null>(null);
+  const uploadedPreviewVideoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const bottomModesRef = useRef<HTMLDivElement | null>(null);
+
+  const [cameraError, setCameraError] = useState<boolean>(false);
+  const autoStartedRef = useRef(false);
+
+  const activeFilter =
+    VIDEO_FILTERS.find((f) => f.id === selectedFilterId) ?? VIDEO_FILTERS[0];
+  const activeTemplate = VIDEO_TEMPLATES.find((t) => t.id === selectedTemplateId);
 
   const stopCamera = () => {
     if (recorderRef.current && recorderRef.current.state !== 'inactive') {
@@ -86,6 +215,7 @@ export function CreateView({
     }
     setCameraActive(false);
     setIsRecording(false);
+    setRecordingSec(0);
   };
 
   useEffect(() => {
@@ -93,39 +223,157 @@ export function CreateView({
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
       }
+      if (localPreviewVideo && localPreviewVideo.startsWith('blob:')) {
+        URL.revokeObjectURL(localPreviewVideo);
+      }
     };
-  }, []);
+  }, [localPreviewVideo]);
 
-  const handleStartCamera = async () => {
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setStatusMsg('Caméra non disponible sur ce navigateur. Utilisez Importer.');
+  // Auto-start camera immediately on entry like TikTok
+  useEffect(() => {
+    const cameraModes: CreateMode[] = ['CAMÉRA', 'MONTAGE', 'STORY', 'PHOTO', 'LIVE'];
+    if (!cameraModes.includes(mode)) return;
+    if (autoStartedRef.current && cameraActive) return;
+    if (uploadedVideoUrl || localPreviewVideo) return;
+    if (!autoStartedRef.current || !cameraActive) {
+      autoStartedRef.current = true;
+      void startCameraStream(facingMode);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode]);
+
+  useEffect(() => {
+    if (!isRecording) return;
+    const id = window.setInterval(() => {
+      setRecordingSec((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isRecording]);
+
+  useEffect(() => {
+    if (uploadedPreviewVideoRef.current) {
+      uploadedPreviewVideoRef.current.playbackRate = playbackSpeed;
+    }
+  }, [playbackSpeed, uploadedVideoUrl, localPreviewVideo]);
+
+  const uploadBinaryMedia = async (blob: Blob, contentType: string) => {
+    if (!isAuthenticated) {
+      setStatusMsg('Connectez-vous à votre compte pour importer une vidéo ou photo.');
+      onRequireAuth();
       return;
     }
+
+    setUploadingMedia(true);
+    setStatusMsg('Envoi du média vers le serveur...');
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment' },
-        audio: true,
+      const normalizedType = contentType.split(';')[0].trim() || 'video/mp4';
+      const res = await apiFetch('/api/media/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': normalizedType },
+        body: blob,
       });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        url?: string;
+        mediaType?: 'video' | 'image';
+        error?: string;
+      } | null;
+
+      if (res.status === 401) {
+        setStatusMsg('Session requise : connectez-vous pour publier.');
+        onRequireAuth();
+        return;
+      }
+
+      if (!res.ok || !data?.url) {
+        setStatusMsg(data?.error || 'Échec de l’envoi du fichier.');
+        return;
+      }
+
+      if (data.mediaType === 'video') {
+        setUploadedVideoUrl(data.url);
+        setUploadedImage(undefined);
+        setStatusMsg('Vidéo importée ! Ajustez le montage puis publiez.');
+      } else {
+        setUploadedImage(data.url);
+        setUploadedVideoUrl(undefined);
+        setStatusMsg('Photo prête à être publiée !');
+      }
+      setTimeout(() => setStatusMsg(null), 2600);
+    } catch {
+      setStatusMsg('Erreur réseau pendant l’envoi du fichier.');
+    } finally {
+      setUploadingMedia(false);
+    }
+  };
+
+  const startCameraStream = async (nextFacing: 'environment' | 'user' = facingMode) => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError(true);
+      return false;
+    }
+    try {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+      }
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: nextFacing },
+          audio: true,
+        });
+      } catch {
+        // Fallback to video-only if microphone permission is unavailable
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: nextFacing },
+          audio: false,
+        });
+      }
       streamRef.current = stream;
+      setCameraError(false);
       setCameraActive(true);
-      setUploadedVideo(undefined);
+      setUploadedVideoUrl(undefined);
       setTimeout(() => {
         if (videoPreviewRef.current) {
           videoPreviewRef.current.srcObject = stream;
         }
       }, 60);
+      return true;
     } catch {
-      setStatusMsg('Autorisez la caméra ou importez une vidéo depuis votre appareil.');
+      setCameraError(true);
+      return false;
     }
   };
 
-  const handleToggleRecord = () => {
-    if (!streamRef.current) return;
-    if (isRecording && recorderRef.current) {
-      recorderRef.current.stop();
-      setIsRecording(false);
+  const capturePhotoFromCamera = async () => {
+    const vid = videoPreviewRef.current;
+    if (!vid || !cameraActive || vid.videoWidth === 0) {
+      setPublishSheetOpen(true);
       return;
     }
+    const canvas = document.createElement('canvas');
+    canvas.width = vid.videoWidth;
+    canvas.height = vid.videoHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    if (activeFilterCss) ctx.filter = activeFilterCss;
+    ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) return;
+        stopCamera();
+        const dataPreview = canvas.toDataURL('image/jpeg', 0.9);
+        setUploadedImage(dataPreview);
+        void uploadBinaryMedia(blob, 'image/jpeg');
+        setPublishSheetOpen(true);
+      },
+      'image/jpeg',
+      0.92
+    );
+  };
+
+  const beginRecordingNow = () => {
+    if (!streamRef.current) return;
     try {
       chunksRef.current = [];
       const recorder = new MediaRecorder(streamRef.current);
@@ -134,66 +382,186 @@ export function CreateView({
       };
       recorder.onstop = () => {
         const blob = new Blob(chunksRef.current, { type: 'video/webm' });
-        const reader = new FileReader();
-        reader.onload = () => {
-          if (typeof reader.result === 'string') {
-            setUploadedVideo(reader.result);
-            setUploadedImage(undefined);
-          }
-        };
-        reader.readAsDataURL(blob);
+        const previewUrl = URL.createObjectURL(blob);
+        setLocalPreviewVideo(previewUrl);
         stopCamera();
+        void uploadBinaryMedia(blob, 'video/webm');
+        setPublishSheetOpen(true);
       };
       recorderRef.current = recorder;
       recorder.start();
       setIsRecording(true);
+      setRecordingSec(0);
     } catch {
       setStatusMsg('Enregistrement non supporté sur ce navigateur.');
       stopCamera();
     }
   };
 
+  const handleShutterClick = async () => {
+    if (mode === 'LIVE') {
+      handleLaunchRealLive();
+      return;
+    }
+    if (mode === 'PHOTO') {
+      if (cameraActive) {
+        await capturePhotoFromCamera();
+      } else {
+        setPublishSheetOpen(true);
+      }
+      return;
+    }
+    if (mode === 'MODÈLES' || mode === 'TEXTE' || mode === 'CRÉER') {
+      setPublishSheetOpen(true);
+      return;
+    }
+
+    if (!cameraActive) {
+      const ok = await startCameraStream();
+      if (!ok) {
+        setStatusMsg('Autorisez la caméra ou utilisez Importer.');
+        return;
+      }
+    }
+
+    if (isRecording && recorderRef.current) {
+      recorderRef.current.stop();
+      setIsRecording(false);
+      return;
+    }
+
+    if (timerSec > 0) {
+      setCountdown(timerSec);
+      let remaining = timerSec;
+      const tId = window.setInterval(() => {
+        remaining -= 1;
+        if (remaining <= 0) {
+          window.clearInterval(tId);
+          setCountdown(null);
+          beginRecordingNow();
+        } else {
+          setCountdown(remaining);
+        }
+      }, 1000);
+    } else {
+      beginRecordingNow();
+    }
+  };
+
+  const handleFlipCamera = async () => {
+    const next = facingMode === 'environment' ? 'user' : 'environment';
+    setFacingMode(next);
+    if (cameraActive) {
+      await startCameraStream(next);
+    }
+  };
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 35 * 1024 * 1024) {
-      setStatusMsg('Fichier trop volumineux (maximum 35 Mo).');
+    if (file.size > 48 * 1024 * 1024) {
+      setStatusMsg('Fichier trop volumineux (maximum 48 Mo).');
       return;
     }
     stopCamera();
-    const reader = new FileReader();
-    reader.onload = () => {
-      const res = typeof reader.result === 'string' ? reader.result : undefined;
-      if (!res) return;
-      if (file.type.startsWith('video/')) {
-        setUploadedVideo(res);
-        setUploadedImage(undefined);
-      } else {
-        setUploadedImage(res);
-        setUploadedVideo(undefined);
-      }
-    };
-    reader.readAsDataURL(file);
+    if (file.type.startsWith('video/')) {
+      const previewUrl = URL.createObjectURL(file);
+      setLocalPreviewVideo(previewUrl);
+    }
+    void uploadBinaryMedia(file, file.type || 'video/mp4');
   };
 
-  const handlePublishClick = () => {
+  const handleSelectTemplate = (tpl: (typeof VIDEO_TEMPLATES)[number]) => {
+    stopCamera();
+    setSelectedTemplateId(tpl.id);
+    setUploadedImage(tpl.imageUrl);
+    setUploadedVideoUrl(undefined);
+    setDescription(tpl.description);
+    setSelectedSound(tpl.musicTitle);
+    setDurationSec(tpl.durationSec);
+    setStatusMsg(`Modèle « ${tpl.label} » appliqué !`);
+    setTimeout(() => setStatusMsg(null), 2000);
+  };
+
+  const handlePublishClick = async () => {
+    if (uploadingMedia || publishing) return;
+    if (!isAuthenticated) {
+      setStatusMsg('Veuillez vous connecter avant de publier.');
+      onRequireAuth();
+      return;
+    }
+
+    if (mode === 'STORY') {
+      setPublishing(true);
+      try {
+        const mediaType: 'image' | 'video' | 'text' = uploadedVideoUrl
+          ? 'video'
+          : uploadedImage
+            ? 'image'
+            : 'text';
+        const ok = await onPublishStory({
+          mediaType,
+          imageUrl: mediaType === 'image' ? uploadedImage : undefined,
+          videoUrl: mediaType === 'video' ? uploadedVideoUrl : undefined,
+          textOverlay:
+            textOverlay.trim() || description.trim() || 'Story sur NEXORA ⚽',
+          filterCss: activeFilter.css || undefined,
+        });
+        if (!ok) {
+          setStatusMsg('Publication de story impossible.');
+        } else {
+          setPublishSheetOpen(false);
+        }
+      } finally {
+        setPublishing(false);
+      }
+      return;
+    }
+
     const finalDescription =
       description.trim() ||
       (mode === 'LIVE'
         ? 'Live en direct sur NEXORA ! #PassionFootball'
-        : 'Nouvelle vidéo publiée sur NEXORA ⚽🔥 #NEXORA');
+        : activeTemplate?.description ||
+          'Nouvelle vidéo publiée sur NEXORA ⚽🔥 #NEXORA');
 
-    onPublish({
-      mode,
-      description: finalDescription,
-      musicTitle: selectedSound,
-      imageUrl: mode === 'TEXTE' || mode === 'CRÉER' ? undefined : uploadedImage,
-      videoDataUrl:
-        mode === 'CAMÉRA' || mode === 'LIVE' ? uploadedVideo : undefined,
-      svgMarkup: mode === 'CRÉER' ? svgMarkup : undefined,
-      textOverlay: mode === 'TEXTE' ? textOverlay : undefined,
-      durationSec: isOverOneMin ? 72 : 28,
-    });
+    setPublishing(true);
+    try {
+      const ok = await onPublish({
+        mode,
+        description: finalDescription,
+        musicTitle: selectedSound,
+        imageUrl: mode === 'TEXTE' || mode === 'CRÉER' ? undefined : uploadedImage,
+        videoUrl:
+          mode === 'CAMÉRA' || mode === 'MONTAGE' || mode === 'LIVE'
+            ? uploadedVideoUrl
+            : undefined,
+        svgMarkup: mode === 'CRÉER' ? svgMarkup : undefined,
+        textOverlay:
+          mode === 'TEXTE' || mode === 'MONTAGE' ? textOverlay : undefined,
+        filterCss: activeFilter.css || activeTemplate?.filterCss || undefined,
+        templateLabel: activeTemplate?.label,
+        durationSec,
+      });
+      if (!ok) {
+        setStatusMsg('Publication impossible. Vérifiez votre connexion.');
+      } else {
+        setPublishSheetOpen(false);
+      }
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const handleLaunchRealLive = () => {
+    if (!isAuthenticated) {
+      setStatusMsg('Connectez-vous pour démarrer un LIVE en direct.');
+      onRequireAuth();
+      return;
+    }
+    stopCamera();
+    const sub = LIVE_SUBTYPES.find((s) => s.id === liveSubtype);
+    onStartLive(description.trim() || sub?.title || 'LIVE en direct sur NEXORA !');
   };
 
   const handleSaveDraftClick = () => {
@@ -203,262 +571,650 @@ export function CreateView({
       musicTitle: selectedSound,
       imageUrl: mode === 'TEXTE' || mode === 'CRÉER' ? undefined : uploadedImage,
       svgMarkup: mode === 'CRÉER' ? svgMarkup : undefined,
-      textOverlay: mode === 'TEXTE' ? textOverlay : undefined,
-      durationSec: isOverOneMin ? 72 : 28,
+      textOverlay: mode === 'TEXTE' || mode === 'MONTAGE' ? textOverlay : undefined,
+      durationSec,
     });
     setStatusMsg('Brouillon sauvegardé !');
     setTimeout(() => setStatusMsg(null), 2200);
+    setPublishSheetOpen(false);
   };
 
+  const activeVideoPreview = uploadedVideoUrl || localPreviewVideo;
+  const activeFilterCss = activeFilter.css || activeTemplate?.filterCss || undefined;
+
   return (
-    <div className="min-h-[calc(100dvh-64px)] bg-black text-white pb-24">
-      {/* Top Bar: Close + Ajouter un son */}
-      <header className="sticky top-0 z-20 bg-black/95 backdrop-blur-md border-b border-neutral-800">
-        <div className="max-w-4xl mx-auto h-14 px-4 flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => {
-              stopCamera();
-              onClose();
-            }}
-            aria-label="Fermer la création"
-            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-neutral-900 cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+    <div className="relative h-[calc(100dvh-64px)] bg-black text-white flex flex-col overflow-hidden select-none">
+      {/* Top Floating Bar (TikTok style) */}
+      <header className="relative z-30 pt-[max(0.65rem,env(safe-area-inset-top))] pb-2 px-3 sm:px-5 flex items-center justify-between gap-2 bg-gradient-to-b from-black/85 to-transparent">
+        <button
+          type="button"
+          onClick={() => {
+            stopCamera();
+            onClose();
+          }}
+          aria-label="Fermer la création"
+          className="w-10 h-10 rounded-full bg-black/50 hover:bg-neutral-900 flex items-center justify-center cursor-pointer"
+        >
+          <X className="w-5 h-5" />
+        </button>
 
-          {/* Ajouter un son */}
-          <button
-            type="button"
-            onClick={() => setSoundPickerOpen(true)}
-            className="h-9 px-4 rounded-full bg-neutral-900 border border-neutral-700 hover:border-white text-xs font-semibold inline-flex items-center gap-2 max-w-[230px] cursor-pointer"
-          >
-            <Music className="w-3.5 h-3.5 text-[#FE2C55] shrink-0" />
-            <span className="truncate">Ajouter un son · {selectedSound}</span>
-          </button>
+        {/* Center Sound Pill */}
+        <button
+          type="button"
+          onClick={() => setSoundPickerOpen(true)}
+          className="h-9 px-4 rounded-full bg-neutral-900/90 border border-white/15 hover:border-white text-xs font-semibold inline-flex items-center gap-2 max-w-[220px] cursor-pointer"
+        >
+          <Music className="w-3.5 h-3.5 text-[#FE2C55] shrink-0" />
+          <span className="truncate">Ajouter un son · {selectedSound}</span>
+        </button>
 
-          <button
-            type="button"
-            onClick={() => setDraftsDrawerOpen(true)}
-            className="text-xs font-semibold text-neutral-300 hover:text-white whitespace-nowrap cursor-pointer"
-          >
-            Brouillons ({drafts.length})
-          </button>
-        </div>
-
-        {/* Exact Mode Tabs: CAMÉRA | LIVE | CRÉER | PHOTO | TEXTE */}
-        <div className="max-w-4xl mx-auto px-4 pb-2.5 flex items-center justify-center gap-3 sm:gap-5 overflow-x-auto no-scrollbar">
-          {MODES.map((m) => {
-            const isActive = mode === m;
-            return (
-              <button
-                key={m}
-                type="button"
-                onClick={() => setMode(m)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold tracking-wide whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  isActive
-                    ? 'bg-white text-black'
-                    : 'text-neutral-400 hover:text-white'
-                }`}
-              >
-                {m}
-              </button>
-            );
-          })}
-        </div>
+        <button
+          type="button"
+          onClick={() => setDraftsDrawerOpen(true)}
+          className="h-9 px-3 rounded-full bg-black/50 hover:bg-neutral-900 text-xs font-semibold text-neutral-200 whitespace-nowrap cursor-pointer"
+        >
+          Brouillons ({drafts.length})
+        </button>
       </header>
 
       {statusMsg && (
-        <div className="max-w-md mx-auto mt-3 px-4">
-          <div className="py-2 px-4 rounded-xl bg-neutral-900 border border-[#25F4EE]/50 text-xs font-semibold text-center text-white">
-            {statusMsg}
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-40 px-4 max-w-sm w-full">
+          <div className="py-2 px-4 rounded-xl bg-neutral-900/95 border border-[#25F4EE]/50 text-xs font-semibold text-center text-white flex items-center justify-center gap-2 shadow-lg">
+            {uploadingMedia && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#25F4EE]" />}
+            <span>{statusMsg}</span>
           </div>
         </div>
       )}
 
-      <div className="max-w-4xl mx-auto p-4 sm:p-6 space-y-6">
+      {/* Main Stage */}
+      <div className="relative flex-1 min-h-0 flex items-center justify-center overflow-hidden">
         {mode === 'CRÉER' ? (
-          <section className="rounded-2xl bg-neutral-950 border border-neutral-800 p-4 sm:p-5 space-y-4">
-            <div className="flex items-center justify-between">
+          <div className="w-full h-full overflow-y-auto px-3 sm:px-6 pb-4">
+            <div className="max-w-3xl mx-auto rounded-2xl bg-neutral-950 border border-neutral-800 p-4 space-y-3">
               <div>
-                <h2 className="font-display font-bold text-base">
+                <h2 className="font-display font-bold text-sm sm:text-base">
                   Studio de calques SVG
                 </h2>
                 <p className="text-xs text-neutral-400">
-                  Modifiez les calques, éditez les textes et exportez ou publiez directement sur NEXORA.
+                  Modifiez les calques ou générez un visuel puis appuyez sur Suivant en bas.
                 </p>
               </div>
+              <SvgLayerEditor value={svgMarkup} onChange={setSvgMarkup} />
             </div>
-            <SvgLayerEditor value={svgMarkup} onChange={setSvgMarkup} />
-          </section>
+          </div>
         ) : (
-          <div className="grid md:grid-cols-2 gap-6 items-start">
-            {/* Visual Canvas / Camera Preview */}
-            <div className="relative aspect-[9/14] max-h-[500px] mx-auto w-full max-w-[320px] rounded-3xl overflow-hidden bg-neutral-900 border border-neutral-800 flex items-center justify-center">
-              {mode === 'TEXTE' ? (
-                <div className="w-full h-full bg-gradient-to-br from-neutral-900 via-black to-[#FE2C55]/40 p-6 flex items-center justify-center text-center">
-                  <p className="font-display font-extrabold text-2xl text-white">
-                    {textOverlay}
-                  </p>
-                </div>
-              ) : cameraActive ? (
-                <video
-                  ref={videoPreviewRef}
-                  autoPlay
-                  muted
-                  playsInline
-                  className="w-full h-full object-cover"
-                />
-              ) : uploadedVideo ? (
-                <video
-                  src={uploadedVideo}
-                  autoPlay
-                  loop
-                  muted
-                  playsInline
-                  className="w-full h-full object-cover"
-                />
-              ) : uploadedImage ? (
-                <img
-                  src={uploadedImage}
-                  alt="Aperçu création"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <Camera className="w-12 h-12 text-neutral-600" />
-              )}
-
-              {mode === 'LIVE' && (
-                <div className="absolute top-4 left-4 px-3 py-1 rounded-md bg-[#FE2C55] text-white text-xs font-bold inline-flex items-center gap-1.5">
-                  <Radio className="w-3.5 h-3.5" />
-                  <span>PRÊT POUR LE LIVE</span>
-                </div>
-              )}
-
-              {/* Camera & Upload Controls */}
-              {mode !== 'TEXTE' && (
-                <div className="absolute bottom-4 left-3 right-3 flex items-center gap-2">
-                  {(mode === 'CAMÉRA' || mode === 'LIVE') &&
-                    (!cameraActive ? (
-                      <button
-                        type="button"
-                        onClick={handleStartCamera}
-                        className="h-10 px-3 rounded-xl bg-[#FE2C55] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
-                      >
-                        <Video className="w-4 h-4" />
-                        <span>Filmer</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={handleToggleRecord}
-                        className="h-10 px-3 rounded-xl bg-[#FE2C55] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
-                      >
-                        <Square className="w-3.5 h-3.5 fill-white" />
-                        <span>{isRecording ? 'Arrêter' : 'Enregistrer'}</span>
-                      </button>
-                    ))}
-                  <label className="flex-1 h-10 px-3 rounded-xl bg-black/75 backdrop-blur-md border border-white/20 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer hover:bg-black">
-                    <Upload className="w-4 h-4 text-[#25F4EE] shrink-0" />
-                    <span className="truncate">Importer vidéo / photo</span>
-                    <input
-                      type="file"
-                      accept="image/*,video/*"
-                      onChange={handleFileChange}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
-              )}
-            </div>
-
-            {/* Metadata & Details */}
-            <div className="space-y-4">
-              {mode === 'TEXTE' && (
-                <div>
-                  <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
-                    Texte sur l&apos;écran
-                  </label>
-                  <input
-                    type="text"
-                    value={textOverlay}
-                    onChange={(e) => setTextOverlay(e.target.value)}
-                    className="w-full h-11 px-3.5 rounded-xl bg-neutral-900 border border-neutral-800 text-sm text-white focus:outline-none focus:border-[#FE2C55]"
-                  />
-                </div>
-              )}
-
-              <div>
-                <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
-                  Description & Hashtags
-                </label>
-                <textarea
-                  rows={4}
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Décrivez votre vidéo... #PassionFootball #NEXORA"
-                  className="w-full p-3.5 rounded-xl bg-neutral-900 border border-neutral-800 text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-[#FE2C55]"
+          <div className="relative w-full max-w-[460px] h-full mx-auto bg-neutral-950 overflow-hidden sm:rounded-3xl sm:border sm:border-neutral-800 flex items-center justify-center">
+            {mode === 'TEXTE' ? (
+              <div className="w-full h-full bg-gradient-to-br from-neutral-900 via-black to-[#FE2C55]/40 p-6 flex flex-col items-center justify-center text-center gap-4">
+                <p className="font-display font-extrabold text-2xl text-white">
+                  {textOverlay}
+                </p>
+                <input
+                  type="text"
+                  value={textOverlay}
+                  onChange={(e) => setTextOverlay(e.target.value)}
+                  placeholder="Écrivez votre texte..."
+                  className="w-full max-w-xs h-10 px-3.5 rounded-xl bg-black/70 border border-white/25 text-center text-sm text-white focus:outline-none focus:border-[#25F4EE]"
                 />
               </div>
+            ) : cameraActive ? (
+              <video
+                ref={videoPreviewRef}
+                autoPlay
+                muted
+                playsInline
+                style={{ filter: activeFilterCss }}
+                className="w-full h-full object-cover"
+              />
+            ) : activeVideoPreview ? (
+              <video
+                ref={uploadedPreviewVideoRef}
+                src={activeVideoPreview}
+                autoPlay
+                loop
+                muted
+                playsInline
+                style={{ filter: activeFilterCss }}
+                className="w-full h-full object-cover"
+              />
+            ) : uploadedImage ? (
+              <img
+                src={uploadedImage}
+                alt="Aperçu création"
+                referrerPolicy="no-referrer"
+                style={{ filter: activeFilterCss }}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <Camera className="w-12 h-12 text-neutral-600" />
+            )}
 
-              <label className="flex items-center justify-between p-3.5 rounded-xl bg-neutral-900 border border-neutral-800 cursor-pointer">
-                <div>
-                  <div className="text-xs font-bold text-white">
-                    Format long (&gt; 1 minute)
-                  </div>
-                  <div className="text-[11px] text-neutral-400">
-                    Éligible au Programme de récompenses NEXORA
-                  </div>
+            {/* Story overlay & photo snapshot */}
+            {mode === 'STORY' && (
+              <div className="absolute top-4 left-4 right-16 z-20 space-y-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-gradient-to-r from-[#25F4EE] to-[#FE2C55] text-[11px] font-extrabold text-white shadow">
+                    <Sparkles className="w-3 h-3" />
+                    <span>STORY 24H</span>
+                  </span>
+                  {cameraActive && (
+                    <button
+                      type="button"
+                      onClick={() => void capturePhotoFromCamera()}
+                      className="px-2.5 py-1 rounded-md bg-black/75 border border-white/25 text-[11px] font-bold text-white inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Camera className="w-3 h-3 text-[#25F4EE]" />
+                      <span>Photo</span>
+                    </button>
+                  )}
                 </div>
                 <input
-                  type="checkbox"
-                  checked={isOverOneMin}
-                  onChange={(e) => setIsOverOneMin(e.target.checked)}
-                  className="w-4 h-4 accent-[#FE2C55]"
+                  type="text"
+                  value={textOverlay}
+                  onChange={(e) => setTextOverlay(e.target.value)}
+                  placeholder="Texte sur votre Story (optionnel)..."
+                  className="w-full h-9 px-3 rounded-xl bg-black/65 border border-white/20 text-xs text-white focus:outline-none focus:border-[#25F4EE]"
                 />
-              </label>
+              </div>
+            )}
+
+            {/* Montage text overlay badge */}
+            {mode === 'MONTAGE' && (
+              <div className="absolute top-4 left-4 right-16 z-20 space-y-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-black/70 border border-[#25F4EE]/50 text-[11px] font-bold text-[#25F4EE]">
+                  <Scissors className="w-3 h-3" />
+                  <span>Montage · {playbackSpeed}x · {durationSec}s</span>
+                </span>
+                <input
+                  type="text"
+                  value={textOverlay}
+                  onChange={(e) => setTextOverlay(e.target.value)}
+                  placeholder="Texte sur le montage..."
+                  className="w-full h-9 px-3 rounded-xl bg-black/65 border border-white/20 text-xs text-white focus:outline-none focus:border-[#FE2C55]"
+                />
+              </div>
+            )}
+
+            {mode === 'LIVE' && (
+              <div className="absolute top-4 left-4 z-20 px-3 py-1 rounded-md bg-[#FE2C55] text-white text-xs font-bold inline-flex items-center gap-1.5">
+                <Radio className="w-3.5 h-3.5 animate-pulse" />
+                <span>PRÊT POUR LE LIVE</span>
+              </div>
+            )}
+
+            {cameraError &&
+              !cameraActive &&
+              (mode === 'CAMÉRA' || mode === 'STORY' || mode === 'MONTAGE') && (
+                <button
+                  type="button"
+                  onClick={() => void startCameraStream()}
+                  className="absolute bottom-4 left-4 z-20 px-3 py-1.5 rounded-xl bg-black/80 border border-white/20 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Camera className="w-3.5 h-3.5 text-[#FE2C55]" />
+                  <span>Activer la caméra</span>
+                </button>
+              )}
+
+            {/* Countdown overlay */}
+            {countdown !== null && (
+              <div className="absolute inset-0 z-30 bg-black/45 flex items-center justify-center">
+                <span className="font-display font-extrabold text-7xl text-white drop-shadow-lg animate-pulse">
+                  {countdown}
+                </span>
+              </div>
+            )}
+
+            {/* Recording timer badge */}
+            {isRecording && (
+              <div className="absolute top-4 left-1/2 -translate-x-1/2 z-20 px-3 py-1 rounded-full bg-[#FE2C55] text-white text-xs font-mono-num font-bold flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+                <span>
+                  {String(Math.floor(recordingSec / 60)).padStart(2, '0')}:
+                  {String(recordingSec % 60).padStart(2, '0')}
+                </span>
+              </div>
+            )}
+
+            {/* Right-Side TikTok Tools Rail */}
+            {mode !== 'TEXTE' && (
+              <div className="absolute right-3 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => void handleFlipCamera()}
+                  className="flex flex-col items-center gap-0.5 text-white cursor-pointer"
+                >
+                  <span className="w-10 h-10 rounded-full bg-black/55 backdrop-blur-xs border border-white/15 flex items-center justify-center">
+                    <RefreshCw className="w-4 h-4" />
+                  </span>
+                  <span className="text-[10px] font-semibold drop-shadow">Retourner</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const idx = SPEEDS.indexOf(playbackSpeed);
+                    setPlaybackSpeed(SPEEDS[(idx + 1) % SPEEDS.length]);
+                  }}
+                  className="flex flex-col items-center gap-0.5 text-white cursor-pointer"
+                >
+                  <span className="w-10 h-10 rounded-full bg-black/55 backdrop-blur-xs border border-white/15 flex items-center justify-center text-xs font-bold font-mono-num">
+                    {playbackSpeed}x
+                  </span>
+                  <span className="text-[10px] font-semibold drop-shadow">Vitesse</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setFiltersTrayOpen((v) => !v)}
+                  className="flex flex-col items-center gap-0.5 text-white cursor-pointer"
+                >
+                  <span
+                    className={`w-10 h-10 rounded-full backdrop-blur-xs border flex items-center justify-center ${
+                      selectedFilterId !== 'none'
+                        ? 'bg-[#FE2C55] border-[#FE2C55]'
+                        : 'bg-black/55 border-white/15'
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-4 h-4" />
+                  </span>
+                  <span className="text-[10px] font-semibold drop-shadow">Filtres</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTimerSec((t) => (t === 0 ? 3 : t === 3 ? 10 : 0))
+                  }
+                  className="flex flex-col items-center gap-0.5 text-white cursor-pointer"
+                >
+                  <span
+                    className={`w-10 h-10 rounded-full backdrop-blur-xs border flex items-center justify-center ${
+                      timerSec > 0
+                        ? 'bg-[#25F4EE] text-black border-[#25F4EE]'
+                        : 'bg-black/55 border-white/15'
+                    }`}
+                  >
+                    <Timer className="w-4 h-4" />
+                  </span>
+                  <span className="text-[10px] font-semibold drop-shadow">
+                    {timerSec === 0 ? 'Minuteur' : `${timerSec}s`}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setMode('MONTAGE')}
+                  className="flex flex-col items-center gap-0.5 text-white cursor-pointer"
+                >
+                  <span
+                    className={`w-10 h-10 rounded-full backdrop-blur-xs border flex items-center justify-center ${
+                      mode === 'MONTAGE'
+                        ? 'bg-[#FE2C55] border-[#FE2C55]'
+                        : 'bg-black/55 border-white/15'
+                    }`}
+                  >
+                    <Gauge className="w-4 h-4" />
+                  </span>
+                  <span className="text-[10px] font-semibold drop-shadow">Montage</span>
+                </button>
+              </div>
+            )}
+
+            {/* Quick Filters Pop-up Tray */}
+            {filtersTrayOpen && (
+              <div className="absolute bottom-3 left-3 right-3 z-30 p-2.5 rounded-2xl bg-black/85 backdrop-blur-md border border-white/15 flex items-center gap-2 overflow-x-auto no-scrollbar">
+                {VIDEO_FILTERS.map((flt) => {
+                  const active = flt.id === selectedFilterId;
+                  return (
+                    <button
+                      key={flt.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedFilterId(flt.id);
+                        setFiltersTrayOpen(false);
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer ${
+                        active
+                          ? 'bg-[#FE2C55] text-white'
+                          : 'bg-neutral-900 text-neutral-300 hover:text-white'
+                      }`}
+                    >
+                      {flt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* TIKTOK-STYLE BOTTOM DOCK: Sub-types -> Shutter/Actions -> Modes tout en bas */}
+      <footer className="relative z-30 bg-black/95 border-t border-neutral-900 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] px-3">
+        <div className="max-w-lg mx-auto space-y-2.5">
+          {/* 1. Dynamic Sub-types Strip (Durées / Modèles / Sous-types LIVE) */}
+          {(mode === 'CAMÉRA' || mode === 'MONTAGE') && (
+            <div className="flex items-center justify-center gap-2 overflow-x-auto no-scrollbar">
+              {DURATION_SUBTYPES.map((sub) => {
+                const isSel = durationSec === sub.sec;
+                return (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => setDurationSec(sub.sec)}
+                    className={`px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      isSel
+                        ? 'bg-white text-black'
+                        : 'bg-neutral-900 text-neutral-300 hover:text-white'
+                    }`}
+                  >
+                    {sub.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {mode === 'MODÈLES' && (
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+              {VIDEO_TEMPLATES.map((tpl) => {
+                const isSel = selectedTemplateId === tpl.id;
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => handleSelectTemplate(tpl)}
+                    className={`px-3 py-1.5 rounded-xl border text-left flex items-center gap-2 shrink-0 cursor-pointer ${
+                      isSel
+                        ? 'border-[#FE2C55] bg-[#FE2C55]/20 text-white'
+                        : 'border-neutral-800 bg-neutral-900 text-neutral-300'
+                    }`}
+                  >
+                    <LayoutTemplate className="w-3.5 h-3.5 text-[#25F4EE] shrink-0" />
+                    <span className="text-[11px] font-bold whitespace-nowrap">
+                      {tpl.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {mode === 'LIVE' && (
+            <div className="flex items-center justify-center gap-2 overflow-x-auto no-scrollbar">
+              {LIVE_SUBTYPES.map((sub) => {
+                const isSel = liveSubtype === sub.id;
+                return (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => setLiveSubtype(sub.id)}
+                    className={`px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer ${
+                      isSel
+                        ? 'bg-[#FE2C55] text-white'
+                        : 'bg-neutral-900 text-neutral-300'
+                    }`}
+                  >
+                    {sub.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* 2. TikTok Main Action Row: Importer | Shutter/Go Live | Suivant */}
+          <div className="flex items-center justify-between gap-4 px-2">
+            <label className="w-24 h-10 rounded-xl bg-neutral-900 border border-neutral-800 hover:border-white/30 text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer shrink-0">
+              <Upload className="w-3.5 h-3.5 text-[#25F4EE] shrink-0" />
+              <span className="truncate">
+                {uploadingMedia ? 'Envoi...' : 'Importer'}
+              </span>
+              <input
+                type="file"
+                accept="image/*,video/*"
+                disabled={uploadingMedia}
+                onChange={handleFileChange}
+                className="hidden"
+              />
+            </label>
+
+            {mode === 'LIVE' ? (
+              <button
+                type="button"
+                onClick={() => void handleShutterClick()}
+                className="h-12 px-6 rounded-full bg-[#FE2C55] hover:bg-[#e8244b] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 shadow-lg cursor-pointer"
+              >
+                <Radio className="w-4 h-4" />
+                <span>Passer en LIVE</span>
+              </button>
+            ) : mode === 'CAMÉRA' || mode === 'MONTAGE' || mode === 'STORY' || mode === 'PHOTO' ? (
+              <button
+                type="button"
+                onClick={() => void handleShutterClick()}
+                aria-label={
+                  mode === 'PHOTO'
+                    ? 'Prendre une photo'
+                    : isRecording
+                      ? 'Arrêter enregistrement'
+                      : 'Filmer'
+                }
+                className="w-16 h-16 rounded-full border-4 border-white p-1 flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
+              >
+                {isRecording ? (
+                  <span className="w-7 h-7 rounded-md bg-[#FE2C55] flex items-center justify-center">
+                    <Square className="w-4 h-4 fill-white text-white" />
+                  </span>
+                ) : mode === 'PHOTO' ? (
+                  <span className="w-full h-full rounded-full bg-white flex items-center justify-center">
+                    <Camera className="w-5 h-5 text-black" />
+                  </span>
+                ) : (
+                  <span className="w-full h-full rounded-full bg-[#FE2C55] flex items-center justify-center">
+                    <Video className="w-5 h-5 text-white" />
+                  </span>
+                )}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setPublishSheetOpen(true)}
+                className="h-12 px-6 rounded-full bg-[#FE2C55] hover:bg-[#e8244b] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 shadow-lg cursor-pointer"
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>Publier ce {mode.toLowerCase()}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setPublishSheetOpen(true)}
+              className="w-24 h-10 rounded-xl bg-white text-black hover:bg-neutral-200 text-xs font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer shrink-0"
+            >
+              <span>{mode === 'STORY' ? 'Publier' : 'Suivant'}</span>
+              <Send className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* 3. Very Bottom TikTok Modes Strip (tout en bas !) */}
+          <div
+            ref={bottomModesRef}
+            className="flex items-center justify-start sm:justify-center gap-4 overflow-x-auto no-scrollbar pt-1 pb-0.5 px-2"
+          >
+            {BOTTOM_MODES.map((m) => {
+              const isActive = mode === m;
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => {
+                    if (
+                      m !== 'CAMÉRA' &&
+                      m !== 'MONTAGE' &&
+                      m !== 'STORY' &&
+                      m !== 'PHOTO' &&
+                      m !== 'LIVE'
+                    ) {
+                      stopCamera();
+                    }
+                    setMode(m);
+                  }}
+                  className={`relative pb-1.5 text-xs font-bold tracking-wide whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    isActive
+                      ? 'text-white'
+                      : 'text-neutral-500 hover:text-neutral-200'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1">
+                    {m === 'LIVE' && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#FE2C55]" />
+                    )}
+                    {m}
+                  </span>
+                  {isActive && (
+                    <span className="absolute left-1/2 -translate-x-1/2 bottom-0 w-4 h-0.5 rounded-full bg-white" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </footer>
+
+      {/* Publish Details Sheet (Suivant -> Brouillons / Publier) */}
+      {publishSheetOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="w-full max-w-lg bg-neutral-950 border border-neutral-800 rounded-t-3xl sm:rounded-3xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display font-bold text-base text-white">
+                {mode === 'STORY'
+                  ? 'Publier votre Story (24h)'
+                  : 'Finaliser la publication'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPublishSheetOpen(false)}
+                className="w-9 h-9 rounded-full hover:bg-neutral-800 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-3 p-3 rounded-2xl bg-neutral-900 border border-neutral-800">
+              <div className="w-14 h-16 rounded-xl overflow-hidden bg-black flex items-center justify-center shrink-0">
+                {activeVideoPreview ? (
+                  <video
+                    src={activeVideoPreview}
+                    muted
+                    className="w-full h-full object-cover"
+                  />
+                ) : uploadedImage ? (
+                  <img
+                    src={uploadedImage}
+                    alt="Aperçu"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <ImageIcon className="w-5 h-5 text-neutral-500" />
+                )}
+              </div>
+              <div className="min-w-0 flex-1 text-xs space-y-0.5">
+                <div className="font-bold text-white">
+                  Mode : {mode}
+                  {activeTemplate ? ` · ${activeTemplate.label}` : ''}
+                </div>
+                <div className="text-neutral-400 truncate">Son : {selectedSound}</div>
+                <div className="text-[#25F4EE]">
+                  {mode === 'STORY'
+                    ? `Visible 24h · Filtre : ${activeFilter.label}`
+                    : `Durée : ${durationSec}s · Filtre : ${activeFilter.label}`}
+                </div>
+              </div>
+            </div>
+
+            {mode === 'STORY' ? (
+              <div>
+                <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
+                  Légende de votre Story
+                </label>
+                <input
+                  type="text"
+                  value={textOverlay}
+                  onChange={(e) => setTextOverlay(e.target.value)}
+                  placeholder="Ajoutez un texte sur votre story..."
+                  className="w-full h-11 px-3.5 rounded-xl bg-neutral-900 border border-neutral-800 text-base sm:text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-[#25F4EE]"
+                />
+              </div>
+            ) : (
+              <>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
+                    Description &amp; Hashtags
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    placeholder="Décrivez votre vidéo... #PassionFootball #NEXORA"
+                    className="w-full p-3.5 rounded-xl bg-neutral-900 border border-neutral-800 text-base sm:text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-[#FE2C55]"
+                  />
+                </div>
+
+                <label className="flex items-center justify-between p-3 rounded-xl bg-neutral-900 border border-neutral-800 cursor-pointer">
+                  <div>
+                    <div className="text-xs font-bold text-white">
+                      Format long (&gt; 1 minute)
+                    </div>
+                    <div className="text-[11px] text-neutral-400">
+                      Disponible dans NEXORA Studio · Programme de récompenses
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={durationSec >= 60}
+                    onChange={(e) => setDurationSec(e.target.checked ? 68 : 28)}
+                    className="w-4 h-4 accent-[#FE2C55]"
+                  />
+                </label>
+              </>
+            )}
+
+            <div className={`grid ${mode === 'STORY' ? 'grid-cols-1' : 'grid-cols-2'} gap-3 pt-1`}>
+              {mode !== 'STORY' && (
+                <button
+                  type="button"
+                  onClick={handleSaveDraftClick}
+                  className="h-12 rounded-xl bg-neutral-900 border border-neutral-700 hover:bg-neutral-800 text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <FileArchive className="w-4 h-4" />
+                  <span>Brouillons</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                disabled={uploadingMedia || publishing}
+                onClick={() => void handlePublishClick()}
+                className="h-12 rounded-xl bg-[#FE2C55] hover:bg-[#e8244b] disabled:opacity-50 text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {publishing || uploadingMedia ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Send className="w-4 h-4" />
+                )}
+                <span>
+                  {uploadingMedia
+                    ? 'Envoi média...'
+                    : publishing
+                      ? 'Publication...'
+                      : mode === 'STORY'
+                        ? 'Publier en Story'
+                        : 'Publier'}
+                </span>
+              </button>
             </div>
           </div>
-        )}
-
-        {/* Caption input also visible below CRÉER mode */}
-        {mode === 'CRÉER' && (
-          <div>
-            <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
-              Description de la publication
-            </label>
-            <input
-              type="text"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Ajoutez une légende pour publier votre création..."
-              className="w-full h-11 px-3.5 rounded-xl bg-neutral-900 border border-neutral-800 text-sm text-white focus:outline-none focus:border-[#FE2C55]"
-            />
-          </div>
-        )}
-
-        {/* Exact Bottom Buttons: Brouillons | Publier */}
-        <div className="grid grid-cols-2 gap-3 pt-2">
-          <button
-            type="button"
-            onClick={handleSaveDraftClick}
-            className="h-12 rounded-xl bg-neutral-900 border border-neutral-700 hover:bg-neutral-800 text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <FileArchive className="w-4 h-4" />
-            <span>Brouillons</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handlePublishClick}
-            className="h-12 rounded-xl bg-[#FE2C55] hover:bg-[#e8244b] text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <Send className="w-4 h-4" />
-            <span>Publier</span>
-          </button>
         </div>
-      </div>
+      )}
 
       {/* Sound Picker Modal */}
       {soundPickerOpen && (
@@ -541,6 +1297,7 @@ export function CreateView({
                       setMode(d.mode);
                       setDescription(d.description);
                       setSelectedSound(d.musicTitle);
+                      setDurationSec(d.durationSec);
                       if (d.imageUrl) setUploadedImage(d.imageUrl);
                       if (d.svgMarkup) setSvgMarkup(d.svgMarkup);
                       if (d.textOverlay) setTextOverlay(d.textOverlay);

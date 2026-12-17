@@ -1,9 +1,17 @@
-import React, { useMemo, useState } from 'react';
-import { Check, Globe, Lock, Search, ShieldCheck, User, X } from 'lucide-react';
-import { ELIGIBLE_COUNTRIES, getCountryByCode } from '../data/countriesAndPayments';
+import React, { useEffect, useState } from 'react';
+import {
+  Eye,
+  EyeOff,
+  Lock,
+  ShieldCheck,
+  User,
+  UserPlus,
+  X,
+} from 'lucide-react';
 import { EligibleCountryCode, UserRole } from '../types/nexora';
 import { NexoraWordmark } from './NexoraLogo';
 import { PWAInstallButton } from './PWAInstallButton';
+import { apiFetch, setAuthToken } from '../utils/apiClient';
 
 interface RegistrationModalProps {
   initialDisplayName: string;
@@ -15,9 +23,14 @@ interface RegistrationModalProps {
     role: UserRole;
     displayName: string;
     handle: string;
+    bio?: string;
+    avatarUrl?: string;
     countryCode: EligibleCountryCode;
     is18Plus: boolean;
-    ownerEmail?: string;
+    isProfessional?: boolean;
+    proCategory?: string;
+    isVerified?: boolean;
+    token?: string;
   }) => void;
 }
 
@@ -30,27 +43,36 @@ export function RegistrationModal({
   onComplete,
 }: RegistrationModalProps) {
   const [loginMode, setLoginMode] = useState<'creator' | 'owner'>('creator');
-  const [displayName, setDisplayName] = useState(initialDisplayName);
-  const [handle, setHandle] = useState(initialHandle);
+  const [creatorAction, setCreatorAction] = useState<'register' | 'login'>('register');
+  const [displayName, setDisplayName] = useState(
+    initialDisplayName === 'NEXORA' ? '' : initialDisplayName
+  );
+  const [handle, setHandle] = useState(
+    initialHandle === '@comtenu1234' ? '' : initialHandle
+  );
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [ownerEmail, setOwnerEmail] = useState('');
-  const [selectedCountry, setSelectedCountry] =
-    useState<EligibleCountryCode>(initialCountry);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [ownerClaimed, setOwnerClaimed] = useState<boolean | null>(null);
+  const [selectedCountry] = useState<EligibleCountryCode>(initialCountry);
   const [is18Plus, setIs18Plus] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [verifying, setVerifying] = useState(false);
 
-  const filteredCountries = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return ELIGIBLE_COUNTRIES;
-    return ELIGIBLE_COUNTRIES.filter(
-      (c) =>
-        c.name.toLowerCase().includes(q) ||
-        c.code.toLowerCase().includes(q)
-    );
-  }, [searchQuery]);
-
-  const activeCountry = getCountryByCode(selectedCountry);
+  useEffect(() => {
+    let active = true;
+    apiFetch('/api/auth/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { ownerClaimed?: boolean } | null) => {
+        if (active && data && typeof data.ownerClaimed === 'boolean') {
+          setOwnerClaimed(data.ownerClaimed);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -58,71 +80,165 @@ export function RegistrationModal({
 
     if (loginMode === 'owner') {
       const cleanEmail = ownerEmail.trim().toLowerCase();
-      if (!cleanEmail) {
+      if (!cleanEmail || !cleanEmail.includes('@')) {
         setErrorMsg('Veuillez saisir votre adresse e-mail propriétaire.');
+        return;
+      }
+      if (password.length < 6) {
+        setErrorMsg('Veuillez saisir un mot de passe d’au moins 6 caractères.');
         return;
       }
       setVerifying(true);
       try {
-        const res = await fetch('/api/auth/owner-login', {
+        const res = await apiFetch('/api/auth/owner-login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: cleanEmail }),
+          body: JSON.stringify({ email: cleanEmail, password }),
         });
-        if (!res.ok) {
-          const data = (await res.json().catch(() => null)) as {
-            error?: string;
-          } | null;
+        const data = (await res.json().catch(() => null)) as {
+          error?: string;
+          token?: string;
+          ownerName?: string;
+          countryCode?: EligibleCountryCode;
+          user?: {
+            displayName: string;
+            handle: string;
+            bio?: string;
+            avatarUrl?: string;
+            countryCode: EligibleCountryCode;
+            isProfessional?: boolean;
+            proCategory?: string;
+            isVerified?: boolean;
+          };
+        } | null;
+
+        if (!res.ok || !data?.token) {
           setErrorMsg(
             data?.error ||
-              'Accès refusé : cet espace est réservé au propriétaire.'
+              'Accès refusé : e-mail ou mot de passe propriétaire incorrect.'
           );
           return;
         }
-        const data = (await res.json()) as {
-          ownerName?: string;
-          countryCode?: EligibleCountryCode;
-        };
+
+        setAuthToken(data.token);
         onComplete({
           role: 'owner',
-          displayName: data.ownerName || 'NEXORA',
-          handle: '@nexora',
-          countryCode: data.countryCode || selectedCountry,
+          displayName: data.user?.displayName || data.ownerName || 'NEXORA',
+          handle: data.user?.handle || '@nexora',
+          bio: data.user?.bio,
+          avatarUrl: data.user?.avatarUrl,
+          countryCode: data.user?.countryCode || data.countryCode || selectedCountry,
           is18Plus: true,
-          ownerEmail: cleanEmail,
+          isProfessional: true,
+          proCategory: data.user?.proCategory || 'Propriétaire & Fondateur',
+          isVerified: true,
+          token: data.token,
         });
       } catch {
-        setErrorMsg('Impossible de vérifier le compte propriétaire.');
+        setErrorMsg('Impossible de contacter le serveur d’authentification.');
       } finally {
         setVerifying(false);
       }
       return;
     }
 
-    if (!displayName.trim()) {
-      setErrorMsg('Veuillez saisir votre nom de créateur.');
-      return;
-    }
-    const cleanHandle = handle.trim().startsWith('@')
-      ? handle.trim()
-      : `@${handle.trim()}`;
+    const rawHandle = handle.trim();
+    const cleanHandle = rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`;
     if (cleanHandle.length < 3) {
-      setErrorMsg('Veuillez saisir un identifiant valide.');
+      setErrorMsg('Veuillez saisir un identifiant valide (ex: @moncompte).');
       return;
     }
-    onComplete({
-      role: 'creator',
-      displayName: displayName.trim(),
-      handle: cleanHandle,
-      countryCode: selectedCountry,
-      is18Plus,
-    });
+    if (password.length < 6) {
+      setErrorMsg('Le mot de passe doit contenir au moins 6 caractères.');
+      return;
+    }
+
+    if (creatorAction === 'register') {
+      if (!displayName.trim()) {
+        setErrorMsg('Veuillez saisir votre nom affiché.');
+        return;
+      }
+      if (!is18Plus) {
+        setErrorMsg('Vous devez confirmer avoir au moins 18 ans.');
+        return;
+      }
+    }
+
+    setVerifying(true);
+    try {
+      const endpoint =
+        creatorAction === 'register' ? '/api/auth/register' : '/api/auth/login';
+      const payload =
+        creatorAction === 'register'
+          ? {
+              displayName: displayName.trim(),
+              handle: cleanHandle,
+              password,
+              countryCode: selectedCountry,
+              is18Plus,
+            }
+          : {
+              handle: cleanHandle,
+              password,
+            };
+
+      const res = await apiFetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        error?: string;
+        token?: string;
+        user?: {
+          role: UserRole;
+          displayName: string;
+          handle: string;
+          bio?: string;
+          avatarUrl?: string;
+          countryCode: EligibleCountryCode;
+          is18Plus: boolean;
+          isProfessional?: boolean;
+          proCategory?: string;
+          isVerified?: boolean;
+        };
+      } | null;
+
+      if (!res.ok || !data?.user || !data.token) {
+        setErrorMsg(
+          data?.error ||
+            (creatorAction === 'register'
+              ? 'Impossible de créer ce compte.'
+              : 'Identifiant ou mot de passe incorrect.')
+        );
+        return;
+      }
+
+      setAuthToken(data.token);
+      onComplete({
+        role: 'creator',
+        displayName: data.user.displayName,
+        handle: data.user.handle,
+        bio: data.user.bio,
+        avatarUrl: data.user.avatarUrl,
+        countryCode: data.user.countryCode,
+        is18Plus: data.user.is18Plus,
+        isProfessional: Boolean(data.user.isProfessional),
+        proCategory: data.user.proCategory,
+        isVerified: Boolean(data.user.isVerified),
+        token: data.token,
+      });
+    } catch {
+      setErrorMsg('Erreur réseau lors de la connexion.');
+    } finally {
+      setVerifying(false);
+    }
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto">
+    <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
       <div className="w-full max-w-2xl bg-white text-neutral-950 rounded-3xl overflow-hidden shadow-2xl border border-neutral-200 my-auto">
-        <div className="px-6 py-5 border-b border-neutral-100 flex items-center justify-between gap-2">
+        <div className="px-5 sm:px-6 py-4 sm:py-5 border-b border-neutral-100 flex items-center justify-between gap-2">
           <NexoraWordmark />
           <div className="flex items-center gap-2">
             <PWAInstallButton compact />
@@ -131,7 +247,7 @@ export function RegistrationModal({
                 type="button"
                 onClick={onClose}
                 aria-label="Fermer"
-                className="w-8 h-8 rounded-full hover:bg-neutral-100 flex items-center justify-center cursor-pointer"
+                className="w-9 h-9 rounded-full hover:bg-neutral-100 flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -139,7 +255,7 @@ export function RegistrationModal({
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-5">
+        <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4 sm:space-y-5">
           {/* Sélecteur de type de compte : Créateur vs Propriétaire */}
           <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-neutral-100">
             <button
@@ -181,8 +297,9 @@ export function RegistrationModal({
                   Connexion Propriétaire
                 </h1>
                 <p className="text-sm text-neutral-600 mt-1">
-                  Entrez votre e-mail propriétaire pour accéder à la page privée{' '}
-                  <strong className="text-black">Mes Gains - Propriétaire</strong>.
+                  {ownerClaimed === false
+                    ? 'Première configuration : saisissez votre e-mail et choisissez un mot de passe sécurisé pour verrouiller l’espace Propriétaire.'
+                    : 'Entrez votre e-mail et votre mot de passe propriétaire pour accéder à la gestion de la plateforme.'}
                 </p>
               </div>
 
@@ -196,43 +313,111 @@ export function RegistrationModal({
                 <input
                   id="owner-email"
                   type="email"
+                  autoComplete="email"
                   value={ownerEmail}
                   onChange={(e) => setOwnerEmail(e.target.value)}
-                  placeholder="Votre e-mail propriétaire"
-                  className="w-full h-12 px-4 rounded-xl border border-neutral-300 bg-neutral-50 text-sm font-medium focus:outline-none focus:border-black focus:bg-white"
+                  placeholder="nom@exemple.com"
+                  className="w-full h-11 px-4 rounded-xl border border-neutral-300 bg-neutral-50 text-base sm:text-sm font-medium focus:outline-none focus:border-black focus:bg-white"
                 />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="owner-password"
+                  className="block text-xs font-semibold text-neutral-700 mb-1.5"
+                >
+                  {ownerClaimed === false
+                    ? 'Créer votre mot de passe propriétaire (min. 6 caractères)'
+                    : 'Mot de passe propriétaire'}
+                </label>
+                <div className="relative">
+                  <input
+                    id="owner-password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full h-11 pl-4 pr-11 rounded-xl border border-neutral-300 bg-neutral-50 text-base sm:text-sm font-medium focus:outline-none focus:border-black focus:bg-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label="Afficher ou masquer le mot de passe"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-neutral-500 hover:text-black cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
             </div>
           ) : (
             <>
-              <div>
-                <h1 className="text-2xl font-display font-bold tracking-tight text-neutral-950">
-                  Inscription &amp; Pays Créateur
-                </h1>
-                <p className="text-sm text-neutral-600 mt-1">
-                  Complétez votre profil et sélectionnez votre pays pour accéder à{' '}
-                  <strong className="text-black">Mes Gains - Créateur</strong>.
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h1 className="text-xl sm:text-2xl font-display font-bold tracking-tight text-neutral-950">
+                    {creatorAction === 'register'
+                      ? 'Créer un compte Créateur'
+                      : 'Connexion Créateur'}
+                  </h1>
+                  <p className="text-xs sm:text-sm text-neutral-600 mt-0.5">
+                    Publiez des vidéos, lancez des LIVE et gérez vos publications en sécurité.
+                  </p>
+                </div>
+                <div className="inline-flex rounded-xl bg-neutral-100 p-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreatorAction('register');
+                      setErrorMsg('');
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1 cursor-pointer ${
+                      creatorAction === 'register'
+                        ? 'bg-white text-black shadow-xs'
+                        : 'text-neutral-600'
+                    }`}
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Inscription</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreatorAction('login');
+                      setErrorMsg('');
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                      creatorAction === 'login'
+                        ? 'bg-white text-black shadow-xs'
+                        : 'text-neutral-600'
+                    }`}
+                  >
+                    Connexion
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label
-                    htmlFor="reg-name"
-                    className="block text-xs font-semibold text-neutral-700 mb-1.5"
-                  >
-                    Nom affiché
-                  </label>
-                  <input
-                    id="reg-name"
-                    type="text"
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    className="w-full h-11 px-3.5 rounded-xl border border-neutral-300 bg-neutral-50 text-sm font-medium focus:outline-none focus:border-black"
-                    placeholder="NEXORA"
-                  />
-                </div>
-                <div>
+                {creatorAction === 'register' && (
+                  <div>
+                    <label
+                      htmlFor="reg-name"
+                      className="block text-xs font-semibold text-neutral-700 mb-1.5"
+                    >
+                      Nom affiché
+                    </label>
+                    <input
+                      id="reg-name"
+                      type="text"
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      className="w-full h-11 px-3.5 rounded-xl border border-neutral-300 bg-neutral-50 text-base sm:text-sm font-medium focus:outline-none focus:border-black"
+                      placeholder="Ex: Moussa Foot"
+                    />
+                  </div>
+                )}
+
+                <div className={creatorAction === 'login' ? 'sm:col-span-2' : ''}>
                   <label
                     htmlFor="reg-handle"
                     className="block text-xs font-semibold text-neutral-700 mb-1.5"
@@ -242,88 +427,68 @@ export function RegistrationModal({
                   <input
                     id="reg-handle"
                     type="text"
+                    autoComplete="username"
                     value={handle}
                     onChange={(e) => setHandle(e.target.value)}
-                    className="w-full h-11 px-3.5 rounded-xl border border-neutral-300 bg-neutral-50 text-sm font-medium focus:outline-none focus:border-black"
-                    placeholder="@comtenu1234"
+                    className="w-full h-11 px-3.5 rounded-xl border border-neutral-300 bg-neutral-50 text-base sm:text-sm font-medium focus:outline-none focus:border-black"
+                    placeholder="@moncompte"
                   />
                 </div>
               </div>
 
               <div>
-                <div className="flex items-center justify-between mb-2">
-                  <label className="text-xs font-semibold text-neutral-700 flex items-center gap-1.5">
-                    <Globe className="w-4 h-4 text-[#FE2C55]" />
-                    <span>Sélectionnez votre pays</span>
-                  </label>
-                  <span className="text-xs font-semibold text-neutral-900">
-                    {activeCountry.flag} {activeCountry.name}
-                  </span>
-                </div>
-
-                <div className="relative mb-2.5">
-                  <Search className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <label
+                  htmlFor="reg-password"
+                  className="block text-xs font-semibold text-neutral-700 mb-1.5"
+                >
+                  {creatorAction === 'register'
+                    ? 'Mot de passe (minimum 6 caractères)'
+                    : 'Mot de passe'}
+                </label>
+                <div className="relative">
                   <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Rechercher un pays..."
-                    className="w-full h-10 pl-10 pr-4 rounded-xl border border-neutral-200 bg-neutral-50 text-sm focus:outline-none focus:border-neutral-900"
+                    id="reg-password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete={
+                      creatorAction === 'register' ? 'new-password' : 'current-password'
+                    }
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full h-11 pl-3.5 pr-11 rounded-xl border border-neutral-300 bg-neutral-50 text-base sm:text-sm font-medium focus:outline-none focus:border-black"
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label="Afficher ou masquer le mot de passe"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-neutral-500 hover:text-black cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
                 </div>
-
-                {filteredCountries.length === 0 ? (
-                  <div className="p-4 rounded-xl bg-neutral-100 text-center text-sm text-neutral-600">
-                    Aucun pays correspondant trouvé.
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-52 overflow-y-auto pr-1">
-                    {filteredCountries.map((country) => {
-                      const isSelected = country.code === selectedCountry;
-                      return (
-                        <button
-                          key={country.code}
-                          type="button"
-                          onClick={() => setSelectedCountry(country.code)}
-                          className={`min-h-[44px] px-3 py-2 rounded-xl border text-left transition-colors flex items-center justify-between gap-2 cursor-pointer ${
-                            isSelected
-                              ? 'border-black bg-neutral-950 text-white'
-                              : 'border-neutral-200 bg-white hover:bg-neutral-50 text-neutral-800'
-                          }`}
-                        >
-                          <span className="flex items-center gap-2 min-w-0">
-                            <span className="text-base shrink-0">{country.flag}</span>
-                            <span className="text-xs font-semibold truncate">
-                              {country.name}
-                            </span>
-                          </span>
-                          {isSelected && (
-                            <Check className="w-4 h-4 text-white shrink-0" />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
               </div>
 
-              <label className="flex items-center gap-3 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={is18Plus}
-                  onChange={(e) => setIs18Plus(e.target.checked)}
-                  className="w-4 h-4 accent-black rounded"
-                />
-                <span className="text-xs text-neutral-700 flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-neutral-900 shrink-0" />
-                  Je confirme avoir au moins 18 ans.
-                </span>
-              </label>
+              {creatorAction === 'register' && (
+                <label className="flex items-center gap-3 cursor-pointer select-none pt-1">
+                  <input
+                    type="checkbox"
+                    checked={is18Plus}
+                    onChange={(e) => setIs18Plus(e.target.checked)}
+                    className="w-4 h-4 accent-black rounded"
+                  />
+                  <span className="text-xs text-neutral-700 flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-neutral-900 shrink-0" />
+                    Je confirme avoir au moins 18 ans.
+                  </span>
+                </label>
+              )}
             </>
           )}
 
           {errorMsg && (
-            <p className="text-xs font-semibold text-[#FE2C55]">{errorMsg}</p>
+            <p className="text-xs font-semibold text-[#FE2C55] bg-[#FE2C55]/10 px-3 py-2 rounded-xl">
+              {errorMsg}
+            </p>
           )}
 
           <button
@@ -334,8 +499,12 @@ export function RegistrationModal({
             {verifying
               ? 'Vérification...'
               : loginMode === 'owner'
-                ? 'Se connecter en tant que Propriétaire'
-                : 'Se connecter en tant que Créateur'}
+                ? ownerClaimed === false
+                  ? 'Créer et activer le compte Propriétaire'
+                  : 'Se connecter en tant que Propriétaire'
+                : creatorAction === 'register'
+                  ? 'Créer mon compte Créateur'
+                  : 'Se connecter en tant que Créateur'}
           </button>
         </form>
       </div>

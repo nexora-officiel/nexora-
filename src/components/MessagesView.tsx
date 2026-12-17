@@ -1,24 +1,146 @@
-import React, { useState } from 'react';
-import { ArrowLeft, Bell, MessageCircle, Send } from 'lucide-react';
-import { MessageThread } from '../types/nexora';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  Bell,
+  MessageCircle,
+  Plus,
+  Search,
+  Send,
+  UserCheck,
+  UserMinus,
+  UserPlus,
+  Users,
+} from 'lucide-react';
+import {
+  CreatorDirectoryItem,
+  MessageThread,
+  StoryItem,
+} from '../types/nexora';
+import { NexoraAvatarCrest, VerifiedBadge } from './NexoraLogo';
 
 interface MessagesViewProps {
   threads: MessageThread[];
   unreadTotal: number;
+  stories?: StoryItem[];
+  people?: CreatorDirectoryItem[];
+  currentUserHandle?: string;
+  currentUserAvatar?: string;
+  initialThreadId?: string | null;
+  onConsumeInitialThread?: () => void;
+  onOpenStory?: (storyId: string) => void;
+  onAddStoryClick?: () => void;
   onSendMessage: (threadId: string, text: string) => void;
   onMarkThreadRead: (threadId: string) => void;
+  onToggleFollowHandle?: (handle: string, followed: boolean) => void;
+  onToggleFriendHandle?: (handle: string, isFriend: boolean) => void;
+  onStartChatWithPerson?: (person: CreatorDirectoryItem) => void;
 }
+
+type MessagesPanelTab = 'chats' | 'friends' | 'following';
 
 export function MessagesView({
   threads,
   unreadTotal,
+  stories = [],
+  people = [],
+  currentUserHandle = '',
+  currentUserAvatar,
+  initialThreadId,
+  onConsumeInitialThread,
+  onOpenStory,
+  onAddStoryClick,
   onSendMessage,
   onMarkThreadRead,
+  onToggleFollowHandle,
+  onToggleFriendHandle,
+  onStartChatWithPerson,
 }: MessagesViewProps) {
+  const [panelTab, setPanelTab] = useState<MessagesPanelTab>('chats');
+  const [searchQuery, setSearchQuery] = useState('');
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
   const [draftMsg, setDraftMsg] = useState('');
 
+  useEffect(() => {
+    if (initialThreadId && threads.some((t) => t.id === initialThreadId)) {
+      setPanelTab('chats');
+      setSelectedThreadId(initialThreadId);
+      onMarkThreadRead(initialThreadId);
+      onConsumeInitialThread?.();
+    }
+  }, [initialThreadId, threads, onMarkThreadRead, onConsumeInitialThread]);
+
   const activeThread = threads.find((t) => t.id === selectedThreadId);
+
+  const peopleByHandle = useMemo(() => {
+    const map = new Map<string, CreatorDirectoryItem>();
+    for (const p of people) {
+      map.set(p.handle.toLowerCase(), p);
+    }
+    return map;
+  }, [people]);
+
+  const friendsList = useMemo(
+    () => people.filter((p) => p.isFriend),
+    [people]
+  );
+  const followingList = useMemo(
+    () => people.filter((p) => p.isFollowing),
+    [people]
+  );
+  const nonFriendSuggestions = useMemo(
+    () => people.filter((p) => !p.isFriend),
+    [people]
+  );
+
+  const filteredThreads = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return threads;
+    return threads.filter(
+      (t) =>
+        t.name.toLowerCase().includes(q) ||
+        t.handle.toLowerCase().includes(q) ||
+        t.lastMessage.toLowerCase().includes(q)
+    );
+  }, [threads, searchQuery]);
+
+  const filteredFriends = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return friendsList;
+    return friendsList.filter(
+      (p) =>
+        p.displayName.toLowerCase().includes(q) ||
+        p.handle.toLowerCase().includes(q)
+    );
+  }, [friendsList, searchQuery]);
+
+  const filteredSuggestions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return nonFriendSuggestions;
+    return nonFriendSuggestions.filter(
+      (p) =>
+        p.displayName.toLowerCase().includes(q) ||
+        p.handle.toLowerCase().includes(q)
+    );
+  }, [nonFriendSuggestions, searchQuery]);
+
+  const filteredFollowing = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return followingList;
+    return followingList.filter(
+      (p) =>
+        p.displayName.toLowerCase().includes(q) ||
+        p.handle.toLowerCase().includes(q)
+    );
+  }, [followingList, searchQuery]);
+
+  const uniqueStoryAuthors = useMemo(() => {
+    const map = new Map<string, StoryItem>();
+    for (const s of stories) {
+      const key = s.authorHandle.toLowerCase();
+      if (!map.has(key)) map.set(key, s);
+    }
+    return Array.from(map.values());
+  }, [stories]);
 
   const handleOpenThread = (id: string) => {
     setSelectedThreadId(id);
@@ -32,11 +154,122 @@ export function MessagesView({
     setDraftMsg('');
   };
 
+  const activeThreadPerson = activeThread
+    ? peopleByHandle.get(activeThread.handle.toLowerCase())
+    : undefined;
+  const isActiveThreadCreator =
+    Boolean(activeThread) &&
+    activeThread!.category !== 'activity' &&
+    activeThread!.handle.toLowerCase() !== '@nexora_system' &&
+    activeThread!.handle.toLowerCase() !== currentUserHandle.toLowerCase();
+
+  const renderPersonRow = (person: CreatorDirectoryItem) => (
+    <div
+      key={person.handle}
+      className="px-4 py-3 flex items-center justify-between gap-2.5 hover:bg-neutral-50 transition-colors"
+    >
+      <div className="flex items-center gap-2.5 min-w-0">
+        <div className="w-10 h-10 rounded-full overflow-hidden bg-black border border-neutral-200 flex items-center justify-center shrink-0">
+          {person.avatarUrl ? (
+            <img
+              src={person.avatarUrl}
+              alt={person.displayName}
+              className="w-full h-full object-cover"
+            />
+          ) : person.isOwner ? (
+            <NexoraAvatarCrest size={38} />
+          ) : (
+            <span className="font-display font-bold text-xs text-white">
+              {person.displayName.slice(0, 2).toUpperCase()}
+            </span>
+          )}
+        </div>
+        <div className="min-w-0">
+          <div className="text-xs font-bold text-neutral-950 truncate inline-flex items-center gap-1 max-w-full">
+            <span className="truncate">{person.displayName}</span>
+            {person.isVerified && <VerifiedBadge size={12} />}
+          </div>
+          <div className="text-[11px] text-neutral-500 truncate">
+            {person.handle}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-1.5 shrink-0">
+        {onToggleFollowHandle && (
+          <button
+            type="button"
+            onClick={() =>
+              onToggleFollowHandle(person.handle, !person.isFollowing)
+            }
+            className={`h-8 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+              person.isFollowing
+                ? 'bg-neutral-100 hover:bg-neutral-200 text-neutral-800 border border-neutral-200'
+                : 'bg-[#FE2C55] hover:bg-[#e8244b] text-white'
+            }`}
+          >
+            {person.isFollowing ? (
+              <>
+                <UserMinus className="w-3 h-3" />
+                <span>Se désabonner</span>
+              </>
+            ) : (
+              <>
+                <Plus className="w-3 h-3" />
+                <span>Suivre</span>
+              </>
+            )}
+          </button>
+        )}
+
+        {onToggleFriendHandle && (
+          <button
+            type="button"
+            onClick={() =>
+              onToggleFriendHandle(person.handle, !person.isFriend)
+            }
+            aria-label={
+              person.isFriend ? 'Retirer des amis' : 'Ajouter en ami'
+            }
+            className={`h-8 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+              person.isFriend
+                ? 'bg-[#20D5EC]/20 text-[#0e7490] border border-[#20D5EC]/40'
+                : 'bg-black hover:bg-neutral-800 text-white'
+            }`}
+          >
+            {person.isFriend ? (
+              <>
+                <UserCheck className="w-3 h-3" />
+                <span>Ami</span>
+              </>
+            ) : (
+              <>
+                <UserPlus className="w-3 h-3" />
+                <span>Ami</span>
+              </>
+            )}
+          </button>
+        )}
+
+        {onStartChatWithPerson && (
+          <button
+            type="button"
+            onClick={() => onStartChatWithPerson(person)}
+            aria-label={`Message à ${person.displayName}`}
+            className="w-8 h-8 rounded-lg bg-neutral-100 hover:bg-neutral-200 text-neutral-900 flex items-center justify-center cursor-pointer"
+          >
+            <MessageCircle className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
   return (
     <div className="min-h-[calc(100dvh-64px)] bg-white text-neutral-950 pb-20 flex flex-col">
       <header className="sticky top-0 z-20 bg-white border-b border-neutral-200">
         <div className="max-w-5xl mx-auto h-14 px-4 flex items-center justify-between">
-          <div className="w-9" />
+          <div className="w-20" />
           <h1 className="font-display font-bold text-base">
             Messages{' '}
             {unreadTotal > 0 && (
@@ -45,64 +278,320 @@ export function MessagesView({
               </span>
             )}
           </h1>
-          <div className="w-9" />
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedThreadId(null);
+              setPanelTab((prev) => (prev === 'friends' ? 'chats' : 'friends'));
+            }}
+            className={`h-8 px-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+              panelTab === 'friends'
+                ? 'bg-[#FE2C55] text-white'
+                : 'bg-neutral-100 hover:bg-neutral-200 text-neutral-900'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span>Amis ({friendsList.length})</span>
+          </button>
         </div>
+
+        {(onAddStoryClick || uniqueStoryAuthors.length > 0) && (
+          <div className="max-w-5xl mx-auto px-4 pb-3 flex items-center gap-3.5 overflow-x-auto no-scrollbar">
+            {onAddStoryClick && (
+              <button
+                type="button"
+                onClick={onAddStoryClick}
+                className="flex flex-col items-center gap-1 shrink-0 cursor-pointer"
+              >
+                <div className="relative w-13 h-13 rounded-full border-2 border-dashed border-[#FE2C55] p-0.5 bg-neutral-100 flex items-center justify-center overflow-hidden">
+                  {currentUserAvatar ? (
+                    <img
+                      src={currentUserAvatar}
+                      alt="Créer une story"
+                      className="w-full h-full rounded-full object-cover"
+                    />
+                  ) : (
+                    <NexoraAvatarCrest size={42} />
+                  )}
+                  <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-[#25F4EE] text-black border-2 border-white flex items-center justify-center">
+                    <Plus className="w-3 h-3" strokeWidth={3} />
+                  </span>
+                </div>
+                <span className="text-[11px] font-semibold text-neutral-700 max-w-[64px] truncate">
+                  Votre story
+                </span>
+              </button>
+            )}
+
+            {uniqueStoryAuthors.map((st) => (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => onOpenStory?.(st.id)}
+                className="flex flex-col items-center gap-1 shrink-0 cursor-pointer"
+              >
+                <div className="w-13 h-13 rounded-full p-[2px] bg-gradient-to-tr from-[#25F4EE] via-[#FE2C55] to-amber-400">
+                  <div className="w-full h-full rounded-full bg-black border-2 border-white overflow-hidden flex items-center justify-center">
+                    {st.authorAvatar || st.imageUrl ? (
+                      <img
+                        src={st.authorAvatar || st.imageUrl}
+                        alt={st.authorName}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <span className="font-display font-bold text-xs text-white">
+                        {st.authorName.slice(0, 2).toUpperCase()}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <span className="text-[11px] font-semibold text-neutral-800 max-w-[66px] truncate">
+                  {st.authorName}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
       </header>
 
       <div className="max-w-5xl w-full mx-auto flex-1 grid md:grid-cols-5 border-x border-neutral-100">
-        {/* Thread list */}
+        {/* Left Column: Discussions / Amis / Abonnements */}
         <div
-          className={`md:col-span-2 border-r border-neutral-200 divide-y divide-neutral-100 ${
-            selectedThreadId ? 'hidden md:block' : 'block'
+          className={`md:col-span-2 border-r border-neutral-200 flex flex-col ${
+            selectedThreadId ? 'hidden md:flex' : 'flex'
           }`}
         >
-          {threads.map((thread) => {
-            const isSelected = thread.id === selectedThreadId;
-            return (
+          {/* Sub-tabs & Search */}
+          <div className="p-3 border-b border-neutral-100 space-y-2.5 bg-white">
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-neutral-100">
               <button
-                key={thread.id}
                 type="button"
-                onClick={() => handleOpenThread(thread.id)}
-                className={`w-full px-4 py-3.5 flex items-center gap-3 text-left transition-colors cursor-pointer ${
-                  isSelected ? 'bg-neutral-100' : 'hover:bg-neutral-50'
+                onClick={() => setPanelTab('chats')}
+                className={`h-8 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  panelTab === 'chats'
+                    ? 'bg-white text-black shadow-xs'
+                    : 'text-neutral-600 hover:text-black'
                 }`}
               >
-                <div
-                  className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 font-display font-bold text-sm ${
-                    thread.category === 'activity'
-                      ? 'bg-[#FE2C55]/12 text-[#FE2C55]'
-                      : 'bg-neutral-950 text-white'
-                  }`}
-                >
-                  {thread.category === 'activity' ? (
-                    <Bell className="w-5 h-5" />
-                  ) : (
-                    thread.name.slice(0, 2).toUpperCase()
-                  )}
-                </div>
-
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-sm text-neutral-950 truncate">
-                      {thread.name}
-                    </span>
-                    <span className="text-[11px] text-neutral-400 shrink-0">
-                      {thread.timeAgo}
-                    </span>
-                  </div>
-                  <p className="text-xs text-neutral-500 truncate mt-0.5">
-                    {thread.lastMessage}
-                  </p>
-                </div>
-
-                {thread.unreadCount > 0 && (
-                  <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#FE2C55] text-white text-[10px] font-bold flex items-center justify-center">
-                    {thread.unreadCount}
-                  </span>
-                )}
+                Discussions
               </button>
-            );
-          })}
+              <button
+                type="button"
+                onClick={() => setPanelTab('friends')}
+                className={`h-8 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  panelTab === 'friends'
+                    ? 'bg-white text-black shadow-xs'
+                    : 'text-neutral-600 hover:text-black'
+                }`}
+              >
+                Amis ({friendsList.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setPanelTab('following')}
+                className={`h-8 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  panelTab === 'following'
+                    ? 'bg-white text-black shadow-xs'
+                    : 'text-neutral-600 hover:text-black'
+                }`}
+              >
+                Suivis ({followingList.length})
+              </button>
+            </div>
+
+            <div className="relative">
+              <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={
+                  panelTab === 'chats'
+                    ? 'Rechercher une discussion...'
+                    : 'Rechercher un ami ou @identifiant...'
+                }
+                className="w-full h-9 pl-9 pr-3 rounded-xl bg-neutral-100 text-xs focus:outline-none focus:ring-2 focus:ring-[#FE2C55]"
+              />
+            </div>
+          </div>
+
+          {panelTab === 'chats' && (
+            <div className="divide-y divide-neutral-100 flex-1 overflow-y-auto">
+              {/* Quick Friends strip inside Discussions */}
+              {friendsList.length > 0 && (
+                <div className="px-4 py-2.5 bg-neutral-50/70">
+                  <div className="text-[11px] font-bold text-neutral-500 uppercase tracking-wide mb-2">
+                    Vos amis · Message rapide
+                  </div>
+                  <div className="flex items-center gap-3 overflow-x-auto no-scrollbar pb-0.5">
+                    {friendsList.map((friend) => (
+                      <button
+                        key={friend.handle}
+                        type="button"
+                        onClick={() => onStartChatWithPerson?.(friend)}
+                        className="flex flex-col items-center gap-1 shrink-0 cursor-pointer group"
+                      >
+                        <div className="relative w-11 h-11 rounded-full overflow-hidden bg-black border-2 border-[#20D5EC] flex items-center justify-center group-hover:scale-105 transition-transform">
+                          {friend.avatarUrl ? (
+                            <img
+                              src={friend.avatarUrl}
+                              alt={friend.displayName}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : friend.isOwner ? (
+                            <NexoraAvatarCrest size={40} />
+                          ) : (
+                            <span className="font-display font-bold text-xs text-white">
+                              {friend.displayName.slice(0, 2).toUpperCase()}
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[11px] font-semibold text-neutral-800 max-w-[60px] truncate">
+                          {friend.displayName}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {filteredThreads.length === 0 ? (
+                <div className="p-8 text-center text-xs text-neutral-500 space-y-2">
+                  <p>Aucune conversation trouvée.</p>
+                  <button
+                    type="button"
+                    onClick={() => setPanelTab('friends')}
+                    className="px-3.5 py-2 rounded-xl bg-[#FE2C55] text-white text-xs font-bold cursor-pointer"
+                  >
+                    Voir mes amis
+                  </button>
+                </div>
+              ) : (
+                filteredThreads.map((thread) => {
+                  const isSelected = thread.id === selectedThreadId;
+                  const linkedPerson = peopleByHandle.get(
+                    thread.handle.toLowerCase()
+                  );
+                  return (
+                    <button
+                      key={thread.id}
+                      type="button"
+                      onClick={() => handleOpenThread(thread.id)}
+                      className={`w-full px-4 py-3.5 flex items-center gap-3 text-left transition-colors cursor-pointer ${
+                        isSelected ? 'bg-neutral-100' : 'hover:bg-neutral-50'
+                      }`}
+                    >
+                      <div
+                        className={`w-11 h-11 rounded-full overflow-hidden flex items-center justify-center shrink-0 font-display font-bold text-sm ${
+                          thread.category === 'activity'
+                            ? 'bg-[#FE2C55]/12 text-[#FE2C55]'
+                            : 'bg-neutral-950 text-white'
+                        }`}
+                      >
+                        {thread.category === 'activity' ? (
+                          <Bell className="w-5 h-5" />
+                        ) : linkedPerson?.avatarUrl ? (
+                          <img
+                            src={linkedPerson.avatarUrl}
+                            alt={thread.name}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          thread.name.slice(0, 2).toUpperCase()
+                        )}
+                      </div>
+
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="font-semibold text-sm text-neutral-950 truncate">
+                              {thread.name}
+                            </span>
+                            {linkedPerson?.isVerified && (
+                              <VerifiedBadge size={12} />
+                            )}
+                            {linkedPerson?.isFriend && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#20D5EC]/15 text-[#0e7490] text-[10px] font-bold shrink-0">
+                                Ami
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[11px] text-neutral-400 shrink-0">
+                            {thread.timeAgo}
+                          </span>
+                        </div>
+                        <p className="text-xs text-neutral-500 truncate mt-0.5">
+                          {thread.lastMessage}
+                        </p>
+                      </div>
+
+                      {thread.unreadCount > 0 && (
+                        <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#FE2C55] text-white text-[10px] font-bold flex items-center justify-center">
+                          {thread.unreadCount}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          )}
+
+          {panelTab === 'friends' && (
+            <div className="divide-y divide-neutral-100 flex-1 overflow-y-auto">
+              {filteredFriends.length === 0 ? (
+                <div className="px-4 py-6 text-center text-xs text-neutral-500">
+                  Aucun ami ajouté pour le moment. Ajoutez des personnes ci-dessous pour discuter rapidement.
+                </div>
+              ) : (
+                <div>
+                  <div className="px-4 py-2 bg-neutral-50 text-[11px] font-bold text-neutral-500 uppercase tracking-wide">
+                    Mes amis ({filteredFriends.length})
+                  </div>
+                  <div className="divide-y divide-neutral-100">
+                    {filteredFriends.map(renderPersonRow)}
+                  </div>
+                </div>
+              )}
+
+              {filteredSuggestions.length > 0 && (
+                <div>
+                  <div className="px-4 py-2 bg-neutral-50 text-[11px] font-bold text-neutral-500 uppercase tracking-wide">
+                    Ajouter des amis ({filteredSuggestions.length})
+                  </div>
+                  <div className="divide-y divide-neutral-100">
+                    {filteredSuggestions.map(renderPersonRow)}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {panelTab === 'following' && (
+            <div className="divide-y divide-neutral-100 flex-1 overflow-y-auto">
+              {filteredFollowing.length === 0 ? (
+                <div className="p-8 text-center text-xs text-neutral-500 space-y-2">
+                  <p>Vous ne suivez encore personne.</p>
+                  <button
+                    type="button"
+                    onClick={() => setPanelTab('friends')}
+                    className="px-3.5 py-2 rounded-xl bg-black text-white text-xs font-bold cursor-pointer"
+                  >
+                    Découvrir des créateurs
+                  </button>
+                </div>
+              ) : (
+                <div>
+                  <div className="px-4 py-2 bg-neutral-50 text-[11px] font-bold text-neutral-500 uppercase tracking-wide">
+                    Comptes suivis · Appuyez pour vous désabonner
+                  </div>
+                  <div className="divide-y divide-neutral-100">
+                    {filteredFollowing.map(renderPersonRow)}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Conversation View */}
@@ -113,50 +602,129 @@ export function MessagesView({
         >
           {activeThread ? (
             <>
-              <div className="h-14 px-4 bg-white border-b border-neutral-200 flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => setSelectedThreadId(null)}
-                  className="md:hidden w-9 h-9 rounded-full hover:bg-neutral-100 flex items-center justify-center cursor-pointer"
-                >
-                  <ArrowLeft className="w-5 h-5" />
-                </button>
-                <div>
-                  <div className="font-bold text-sm">{activeThread.name}</div>
-                  <div className="text-xs text-neutral-500">
-                    {activeThread.handle}
+              <div className="min-h-14 px-3 sm:px-4 py-2 bg-white border-b border-neutral-200 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedThreadId(null)}
+                    aria-label="Retour aux discussions"
+                    className="md:hidden w-9 h-9 rounded-full hover:bg-neutral-100 flex items-center justify-center cursor-pointer shrink-0"
+                  >
+                    <ArrowLeft className="w-5 h-5" />
+                  </button>
+                  <div className="min-w-0">
+                    <div className="font-bold text-sm truncate inline-flex items-center gap-1 max-w-full">
+                      <span className="truncate">{activeThread.name}</span>
+                      {activeThreadPerson?.isVerified && (
+                        <VerifiedBadge size={13} />
+                      )}
+                    </div>
+                    <div className="text-xs text-neutral-500 truncate">
+                      {activeThread.handle}
+                    </div>
                   </div>
                 </div>
+
+                {isActiveThreadCreator && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {onToggleFollowHandle && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onToggleFollowHandle(
+                            activeThread.handle,
+                            !(activeThreadPerson?.isFollowing ?? false)
+                          )
+                        }
+                        className={`h-8 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                          activeThreadPerson?.isFollowing
+                            ? 'bg-neutral-100 hover:bg-neutral-200 text-neutral-800 border border-neutral-200'
+                            : 'bg-[#FE2C55] hover:bg-[#e8244b] text-white'
+                        }`}
+                      >
+                        {activeThreadPerson?.isFollowing ? (
+                          <>
+                            <UserMinus className="w-3 h-3" />
+                            <span>Se désabonner</span>
+                          </>
+                        ) : (
+                          <>
+                            <Plus className="w-3 h-3" />
+                            <span>Suivre</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+
+                    {onToggleFriendHandle && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onToggleFriendHandle(
+                            activeThread.handle,
+                            !(activeThreadPerson?.isFriend ?? false)
+                          )
+                        }
+                        className={`h-8 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                          activeThreadPerson?.isFriend
+                            ? 'bg-[#20D5EC]/20 text-[#0e7490] border border-[#20D5EC]/40'
+                            : 'bg-black text-white hover:bg-neutral-800'
+                        }`}
+                      >
+                        {activeThreadPerson?.isFriend ? (
+                          <>
+                            <UserCheck className="w-3 h-3" />
+                            <span>Ami</span>
+                          </>
+                        ) : (
+                          <>
+                            <UserPlus className="w-3 h-3" />
+                            <span>Ami</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="flex-1 p-4 space-y-3 overflow-y-auto min-h-[300px]">
-                {activeThread.messages.map((msg) => (
-                  <div
-                    key={msg.id}
-                    className={`flex ${
-                      msg.sender === 'me' ? 'justify-end' : 'justify-start'
-                    }`}
-                  >
+                {activeThread.messages.length === 0 ? (
+                  <div className="h-full flex flex-col items-center justify-center text-center text-xs text-neutral-400 py-10">
+                    <MessageCircle className="w-8 h-8 mb-2 opacity-60" />
+                    <p>
+                      Démarrez la discussion avec {activeThread.name}.
+                    </p>
+                  </div>
+                ) : (
+                  activeThread.messages.map((msg) => (
                     <div
-                      className={`max-w-[78%] px-4 py-2.5 rounded-2xl text-sm ${
-                        msg.sender === 'me'
-                          ? 'bg-[#FE2C55] text-white rounded-br-sm'
-                          : 'bg-white border border-neutral-200 text-neutral-900 rounded-bl-sm'
+                      key={msg.id}
+                      className={`flex ${
+                        msg.sender === 'me' ? 'justify-end' : 'justify-start'
                       }`}
                     >
-                      <p>{msg.text}</p>
-                      <span
-                        className={`block text-[10px] mt-1 ${
+                      <div
+                        className={`max-w-[78%] px-4 py-2.5 rounded-2xl text-sm ${
                           msg.sender === 'me'
-                            ? 'text-white/75'
-                            : 'text-neutral-400'
+                            ? 'bg-[#FE2C55] text-white rounded-br-sm'
+                            : 'bg-white border border-neutral-200 text-neutral-900 rounded-bl-sm'
                         }`}
                       >
-                        {msg.time}
-                      </span>
+                        <p>{msg.text}</p>
+                        <span
+                          className={`block text-[10px] mt-1 ${
+                            msg.sender === 'me'
+                              ? 'text-white/75'
+                              : 'text-neutral-400'
+                          }`}
+                        >
+                          {msg.time}
+                        </span>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
 
               <form
@@ -182,7 +750,7 @@ export function MessagesView({
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center p-8 text-neutral-400">
               <MessageCircle className="w-10 h-10 mb-2" />
-              <p className="text-sm">Sélectionnez une conversation</p>
+              <p className="text-sm">Sélectionnez une conversation ou un ami</p>
             </div>
           )}
         </div>

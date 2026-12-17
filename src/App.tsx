@@ -1,7 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Award,
-  Globe,
   Home,
   MessageCircle,
   Plus,
@@ -12,15 +10,19 @@ import {
 } from 'lucide-react';
 import {
   AppTab,
+  AuthSessionUser,
   CreateMode,
+  CreatorDirectoryItem,
   CreatorEarningsState,
   DraftPost,
   EligibleCountryCode,
   HomeFeedTab,
+  LiveRoomSummary,
   MessageThread,
   OwnerConfig,
   OwnerLedgerState,
   OwnerRevenueCategory,
+  StoryItem,
   UserProfile,
   UserRole,
   VideoPost,
@@ -46,12 +48,16 @@ import { OwnerEarningsView } from './components/OwnerEarningsView';
 import { OwnerConnectPaymentsView } from './components/OwnerConnectPaymentsView';
 import { CreatorEarningsView } from './components/CreatorEarningsView';
 import { CheckoutResult, UserPaymentModal } from './components/UserPaymentModal';
-import { NexoraWordmark } from './components/NexoraLogo';
+import { LiveRoomModal } from './components/LiveRoomModal';
+import { StoryViewerModal } from './components/StoryViewerModal';
+import { NexoraAvatarCrest, NexoraWordmark, VerifiedBadge } from './components/NexoraLogo';
 import {
   AndroidDirectInstallBanner,
   PWAInstallButton,
 } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { apiFetch, getAuthToken, setAuthToken } from './utils/apiClient';
+import { useLiveSocket } from './hooks/useLiveSocket';
 
 const STORAGE_KEYS = {
   profile: 'nexora_profile_v3',
@@ -59,7 +65,6 @@ const STORAGE_KEYS = {
   drafts: 'nexora_drafts_v3',
   messages: 'nexora_messages_v3',
   ownerLedger: 'nexora_owner_ledger_v3',
-  ownerEmail: 'nexora_owner_email_v3',
 };
 
 function buildDefaultCreatorLedger(
@@ -98,13 +103,7 @@ export default function App() {
       role: loaded.role === 'owner' ? 'owner' : 'creator',
     };
   });
-  const [ownerEmail, setOwnerEmail] = useState<string>(() => {
-    try {
-      return localStorage.getItem(STORAGE_KEYS.ownerEmail) || '';
-    } catch {
-      return '';
-    }
-  });
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [videos, setVideos] = useState<VideoPost[]>(() =>
     loadJson<VideoPost[]>(STORAGE_KEYS.videos, INITIAL_VIDEOS)
   );
@@ -137,12 +136,26 @@ export default function App() {
       return null;
     }
   });
+  const [stories, setStories] = useState<StoryItem[]>([]);
+  const [people, setPeople] = useState<CreatorDirectoryItem[]>([]);
+  const [initialThreadId, setInitialThreadId] = useState<string | null>(null);
+  const [storyViewerIndex, setStoryViewerIndex] = useState<number | null>(null);
+  const [createInitialMode, setCreateInitialMode] = useState<CreateMode>('CAMÉRA');
   const [activeDraft, setActiveDraft] = useState<DraftPost | null>(null);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [userPayModal, setUserPayModal] = useState<{
     open: boolean;
     category: OwnerRevenueCategory;
   }>({ open: false, category: 'live_gifts' });
+
+  const [activeLiveSession, setActiveLiveSession] = useState<{
+    mode: 'host' | 'viewer';
+    roomId: string | null;
+    roomSummary?: LiveRoomSummary;
+    initialTitle?: string;
+  } | null>(null);
+
+  const liveSocket = useLiveSocket(true);
 
   useEffect(() => {
     try {
@@ -152,21 +165,18 @@ export default function App() {
     }
   }, [profile]);
 
+  // Strip heavy base64 blobs from localStorage cache so Android storage stays fast
   useEffect(() => {
     try {
-      if (ownerEmail) {
-        localStorage.setItem(STORAGE_KEYS.ownerEmail, ownerEmail);
-      } else {
-        localStorage.removeItem(STORAGE_KEYS.ownerEmail);
-      }
-    } catch {
-      // Ignore quota errors
-    }
-  }, [ownerEmail]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.videos, JSON.stringify(videos));
+      const compactVideos = videos.map((v) => ({
+        ...v,
+        videoDataUrl: undefined,
+        imageUrl:
+          v.imageUrl && v.imageUrl.startsWith('data:') && v.imageUrl.length > 200_000
+            ? undefined
+            : v.imageUrl,
+      }));
+      localStorage.setItem(STORAGE_KEYS.videos, JSON.stringify(compactVideos));
     } catch {
       // Ignore quota errors
     }
@@ -190,13 +200,13 @@ export default function App() {
 
   useEffect(() => {
     try {
-      if (profile.role === 'owner') {
+      if (profile.role === 'owner' && isAuthenticated) {
         localStorage.setItem(STORAGE_KEYS.ownerLedger, JSON.stringify(ownerLedger));
       }
     } catch {
       // Ignore quota errors
     }
-  }, [ownerLedger, profile.role]);
+  }, [ownerLedger, profile.role, isAuthenticated]);
 
   useEffect(() => {
     try {
@@ -207,28 +217,77 @@ export default function App() {
     }
   }, [creatorLedger, profile.handle]);
 
+  // Restore verified HttpOnly cookie session on startup
+  useEffect(() => {
+    let active = true;
+    try {
+      localStorage.removeItem('nexora_owner_email_v3');
+    } catch {
+      // Ignore
+    }
+
+    apiFetch('/api/auth/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { sessionUser?: AuthSessionUser | null; token?: string | null } | null) => {
+        if (!active || !data) return;
+        if (data.sessionUser && data.token) {
+          setAuthToken(data.token);
+          liveSocket.syncAuth(data.token);
+          setIsAuthenticated(true);
+          setProfile((prev) => ({
+            ...prev,
+            registered: true,
+            role: data.sessionUser!.role,
+            displayName: data.sessionUser!.displayName,
+            handle: data.sessionUser!.handle,
+            bio: data.sessionUser!.bio ?? prev.bio,
+            avatarUrl: data.sessionUser!.avatarUrl ?? prev.avatarUrl,
+            countryCode: data.sessionUser!.countryCode,
+            is18Plus: data.sessionUser!.is18Plus,
+            isProfessional:
+              data.sessionUser!.role === 'owner'
+                ? true
+                : Boolean(data.sessionUser!.isProfessional),
+            proCategory:
+              data.sessionUser!.proCategory ||
+              (data.sessionUser!.role === 'owner'
+                ? 'Propriétaire & Fondateur'
+                : prev.proCategory || 'Créateur vidéo'),
+            isVerified:
+              data.sessionUser!.role === 'owner'
+                ? true
+                : Boolean(data.sessionUser!.isVerified),
+          }));
+        } else {
+          setIsAuthenticated(false);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Sync owner ledger ONLY when signed in as verified owner
   useEffect(() => {
-    if (profile.role !== 'owner' || !ownerEmail) return;
+    if (profile.role !== 'owner' || !isAuthenticated) return;
     let active = true;
-    fetch('/api/owner/ledger', {
-      headers: { 'x-nexora-owner-email': ownerEmail },
-    })
+    apiFetch('/api/owner/ledger')
       .then((res) => (res.ok ? res.json() : null))
       .then((data: OwnerLedgerState | null) => {
         if (active && data && data.config && typeof data.totalBalanceUsd === 'number') {
           setOwnerLedger(data);
         }
       })
-      .catch(() => {
-        // Keep localStorage fallback
-      });
+      .catch(() => {});
     return () => {
       active = false;
     };
-  }, [profile.role, ownerEmail]);
+  }, [profile.role, isAuthenticated]);
 
-  // Sync isolated creator ledger ONLY for the current creator handle
+  // Sync isolated creator ledger for the authenticated user
   useEffect(() => {
     let active = true;
     const normHandle = profile.handle.trim().toLowerCase();
@@ -238,31 +297,26 @@ export default function App() {
     );
     setCreatorLedger(fallback);
 
-    const params = new URLSearchParams({
-      handle: normHandle,
-      name: profile.displayName,
-      countryCode: profile.countryCode,
-    });
-    fetch(`/api/creator/ledger?${params.toString()}`)
+    if (!isAuthenticated) return;
+    const params = new URLSearchParams({ handle: normHandle });
+    apiFetch(`/api/creator/ledger?${params.toString()}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data: CreatorEarningsState | null) => {
         if (active && data && data.creatorHandle === normHandle) {
           setCreatorLedger(data);
         }
       })
-      .catch(() => {
-        // Keep local fallback
-      });
+      .catch(() => {});
 
     return () => {
       active = false;
     };
-  }, [profile.handle, profile.displayName, profile.countryCode]);
+  }, [profile.handle, profile.displayName, profile.countryCode, isAuthenticated]);
 
-  // Sync shared feed & messages from server
+  // Sync shared feed, stories & messages from server
   useEffect(() => {
     let active = true;
-    fetch('/api/feed')
+    apiFetch('/api/feed')
       .then((res) => (res.ok ? res.json() : null))
       .then((data: VideoPost[] | null) => {
         if (active && Array.isArray(data) && data.length > 0) {
@@ -271,7 +325,16 @@ export default function App() {
       })
       .catch(() => {});
 
-    fetch('/api/messages')
+    apiFetch('/api/stories')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: StoryItem[] | null) => {
+        if (active && Array.isArray(data)) {
+          setStories(data);
+        }
+      })
+      .catch(() => {});
+
+    apiFetch('/api/messages')
       .then((res) => (res.ok ? res.json() : null))
       .then((data: MessageThread[] | null) => {
         if (active && Array.isArray(data) && data.length > 0) {
@@ -280,10 +343,38 @@ export default function App() {
       })
       .catch(() => {});
 
+    apiFetch('/api/social/people')
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          data: {
+            people?: CreatorDirectoryItem[];
+            followingCount?: number;
+            followersCount?: number;
+          } | null
+        ) => {
+          if (active && data && Array.isArray(data.people)) {
+            setPeople(data.people);
+            setProfile((prev) => ({
+              ...prev,
+              followingCount:
+                typeof data.followingCount === 'number'
+                  ? data.followingCount
+                  : prev.followingCount,
+              followersCount:
+                typeof data.followersCount === 'number'
+                  ? Math.max(prev.followersCount, data.followersCount)
+                  : prev.followersCount,
+            }));
+          }
+        }
+      )
+      .catch(() => {});
+
     return () => {
       active = false;
     };
-  }, []);
+  }, [isAuthenticated]);
 
   const unreadMessagesCount = threads.reduce((acc, t) => acc + t.unreadCount, 0);
   const activeCountry = getCountryByCode(profile.countryCode);
@@ -295,24 +386,36 @@ export default function App() {
     role: UserRole;
     displayName: string;
     handle: string;
+    bio?: string;
+    avatarUrl?: string;
     countryCode: EligibleCountryCode;
     is18Plus: boolean;
-    ownerEmail?: string;
+    isProfessional?: boolean;
+    proCategory?: string;
+    isVerified?: boolean;
+    token?: string;
   }) => {
     const country = getCountryByCode(data.countryCode);
-    if (data.role === 'owner' && data.ownerEmail) {
-      setOwnerEmail(data.ownerEmail);
-    } else {
-      setOwnerEmail('');
+    if (data.token) {
+      setAuthToken(data.token);
+      liveSocket.syncAuth(data.token);
     }
+    setIsAuthenticated(Boolean(data.token || getAuthToken()));
     setProfile((prev) => ({
       ...prev,
       registered: true,
       role: data.role,
       displayName: data.displayName,
       handle: data.handle,
+      bio: data.bio ?? prev.bio,
+      avatarUrl: data.avatarUrl,
       countryCode: data.countryCode,
       is18Plus: data.is18Plus,
+      isProfessional: data.role === 'owner' ? true : Boolean(data.isProfessional),
+      proCategory:
+        data.proCategory ||
+        (data.role === 'owner' ? 'Propriétaire & Fondateur' : 'Créateur vidéo'),
+      isVerified: data.role === 'owner' ? true : Boolean(data.isVerified),
       preferredPaymentMethodId: country.paymentMethods[0].id,
     }));
     setAccountModalOpen(false);
@@ -321,6 +424,19 @@ export default function App() {
     } else if (data.role === 'owner' && activeTab === 'creator_earnings') {
       setActiveTab('owner_earnings');
     }
+  };
+
+  const handleLogout = async () => {
+    await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    setAuthToken(null);
+    setIsAuthenticated(false);
+    setProfile((prev) => ({
+      ...prev,
+      role: 'creator',
+      isProfessional: false,
+      isVerified: false,
+    }));
+    setAccountModalOpen(true);
   };
 
   const handleToggleLike = (videoId: string) => {
@@ -343,11 +459,18 @@ export default function App() {
       ...prev,
       likesCount: Math.max(0, prev.likesCount + delta),
     }));
-    fetch(`/api/feed/${encodeURIComponent(videoId)}/like`, {
+    apiFetch(`/api/feed/${encodeURIComponent(videoId)}/like`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ liked: nextLikedState }),
-    }).catch(() => {});
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((updated: VideoPost | null) => {
+        if (updated) {
+          setVideos((prev) => prev.map((v) => (v.id === videoId ? updated : v)));
+        }
+      })
+      .catch(() => {});
   };
 
   const handleToggleBookmark = (videoId: string) => {
@@ -364,61 +487,301 @@ export default function App() {
         };
       })
     );
-    fetch(`/api/feed/${encodeURIComponent(videoId)}/bookmark`, {
+    apiFetch(`/api/feed/${encodeURIComponent(videoId)}/bookmark`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ bookmarked: nextBookmarkedState }),
-    }).catch(() => {});
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((updated: VideoPost | null) => {
+        if (updated) {
+          setVideos((prev) => prev.map((v) => (v.id === videoId ? updated : v)));
+        }
+      })
+      .catch(() => {});
   };
 
   const handleToggleFollow = (videoId: string) => {
+    const targetVideo = videos.find((v) => v.id === videoId);
+    const targetHandleLower = targetVideo?.authorHandle.toLowerCase();
     let delta = 0;
     let nextFollowState = false;
     setVideos((prev) =>
       prev.map((v) => {
-        if (v.id !== videoId) return v;
-        const nextFollow = !v.isFollowed;
-        nextFollowState = nextFollow;
-        delta = nextFollow ? 1 : -1;
+        if (
+          v.id !== videoId &&
+          (!targetHandleLower || v.authorHandle.toLowerCase() !== targetHandleLower)
+        ) {
+          return v;
+        }
+        const nextFollow = v.id === videoId ? !v.isFollowed : nextFollowState;
+        if (v.id === videoId) {
+          nextFollowState = nextFollow;
+          delta = nextFollow ? 1 : -1;
+        }
         return { ...v, isFollowed: nextFollow };
       })
+    );
+    if (targetHandleLower) {
+      setPeople((prev) =>
+        prev.map((p) =>
+          p.handle.toLowerCase() === targetHandleLower
+            ? {
+                ...p,
+                isFollowing: nextFollowState,
+                followersCount: Math.max(0, p.followersCount + delta),
+              }
+            : p
+        )
+      );
+    }
+    setProfile((prev) => ({
+      ...prev,
+      followingCount: Math.max(0, prev.followingCount + delta),
+    }));
+    apiFetch(`/api/feed/${encodeURIComponent(videoId)}/follow`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ followed: nextFollowState }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((updated: VideoPost | null) => {
+        if (updated) {
+          setVideos((prev) => prev.map((v) => (v.id === videoId ? updated : v)));
+        }
+      })
+      .catch(() => {});
+  };
+
+  const handleToggleFollowHandle = (handle: string, followed: boolean) => {
+    const hLower = handle.toLowerCase();
+    const existingPerson = people.find((p) => p.handle.toLowerCase() === hLower);
+    const delta =
+      existingPerson !== undefined
+        ? followed
+          ? existingPerson.isFollowing
+            ? 0
+            : 1
+          : existingPerson.isFollowing
+            ? -1
+            : 0
+        : followed
+          ? 1
+          : -1;
+    setPeople((prev) =>
+      prev.map((p) =>
+        p.handle.toLowerCase() === hLower
+          ? {
+              ...p,
+              isFollowing: followed,
+              followersCount: Math.max(0, p.followersCount + delta),
+            }
+          : p
+      )
+    );
+    setVideos((prev) =>
+      prev.map((v) =>
+        v.authorHandle.toLowerCase() === hLower ? { ...v, isFollowed: followed } : v
+      )
     );
     setProfile((prev) => ({
       ...prev,
       followingCount: Math.max(0, prev.followingCount + delta),
     }));
-    fetch(`/api/feed/${encodeURIComponent(videoId)}/follow`, {
+    apiFetch('/api/social/follow', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ followed: nextFollowState }),
-    }).catch(() => {});
+      body: JSON.stringify({ handle, followed }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          data: {
+            people?: CreatorDirectoryItem[];
+            followingCount?: number;
+          } | null
+        ) => {
+          if (data?.people) setPeople(data.people);
+          if (typeof data?.followingCount === 'number') {
+            setProfile((prev) => ({ ...prev, followingCount: data.followingCount! }));
+          }
+        }
+      )
+      .catch(() => {});
   };
 
-  const handleAddComment = (videoId: string, text: string) => {
-    setVideos((prev) =>
-      prev.map((v) => {
-        if (v.id !== videoId) return v;
-        return {
-          ...v,
-          commentsCount: v.commentsCount + 1,
-          comments: [
-            {
-              id: `c-${Date.now()}`,
-              authorHandle: profile.handle,
-              text,
-              timeAgo: 'à l’instant',
-              likes: 0,
-            },
-            ...v.comments,
-          ],
-        };
-      })
+  const handleToggleFriendHandle = (handle: string, isFriend: boolean) => {
+    const hLower = handle.toLowerCase();
+    const existingPerson = people.find((p) => p.handle.toLowerCase() === hLower);
+    const addedAutoFollow = Boolean(isFriend && existingPerson && !existingPerson.isFollowing);
+    setPeople((prev) =>
+      prev.map((p) =>
+        p.handle.toLowerCase() === hLower
+          ? {
+              ...p,
+              isFriend,
+              isFollowing: isFriend ? true : p.isFollowing,
+            }
+          : p
+      )
     );
-    fetch(`/api/feed/${encodeURIComponent(videoId)}/comment`, {
+    setVideos((prev) =>
+      prev.map((v) =>
+        v.authorHandle.toLowerCase() === hLower
+          ? {
+              ...v,
+              isFriendPost: isFriend,
+              isFollowed: isFriend ? true : v.isFollowed,
+            }
+          : v
+      )
+    );
+    if (addedAutoFollow) {
+      setProfile((prev) => ({
+        ...prev,
+        followingCount: prev.followingCount + 1,
+      }));
+    }
+    apiFetch('/api/social/friend', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, authorHandle: profile.handle }),
-    }).catch(() => {});
+      body: JSON.stringify({ handle, isFriend }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          data: {
+            people?: CreatorDirectoryItem[];
+            followingCount?: number;
+          } | null
+        ) => {
+          if (data?.people) setPeople(data.people);
+          if (typeof data?.followingCount === 'number') {
+            setProfile((prev) => ({ ...prev, followingCount: data.followingCount! }));
+          }
+        }
+      )
+      .catch(() => {});
+  };
+
+  const handleStartChatWithPerson = async (person: CreatorDirectoryItem) => {
+    if (!isAuthenticated) {
+      setAccountModalOpen(true);
+      return;
+    }
+    try {
+      const res = await apiFetch('/api/messages/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          handle: person.handle,
+          displayName: person.displayName,
+        }),
+      });
+      if (res.status === 401) {
+        setAccountModalOpen(true);
+        return;
+      }
+      if (res.ok) {
+        const data = (await res.json()) as {
+          threadId?: string;
+          threads?: MessageThread[];
+        };
+        if (Array.isArray(data.threads)) {
+          setThreads(data.threads);
+        }
+        if (data.threadId) {
+          setInitialThreadId(data.threadId);
+        }
+        setActiveTab('messages');
+      }
+    } catch {
+      setActiveTab('messages');
+    }
+  };
+
+  const handleAddComment = async (videoId: string, text: string) => {
+    if (!isAuthenticated) {
+      setAccountModalOpen(true);
+      return;
+    }
+    try {
+      const res = await apiFetch(`/api/feed/${encodeURIComponent(videoId)}/comment`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text }),
+      });
+      if (res.status === 401) {
+        setAccountModalOpen(true);
+        return;
+      }
+      if (res.ok) {
+        const updated = (await res.json()) as VideoPost;
+        setVideos((prev) => prev.map((v) => (v.id === videoId ? updated : v)));
+      }
+    } catch {
+      // Ignore transient network errors
+    }
+  };
+
+  const handleDeleteComment = async (videoId: string, commentId: string) => {
+    if (!isAuthenticated) {
+      setAccountModalOpen(true);
+      return;
+    }
+    try {
+      const res = await apiFetch(
+        `/api/feed/${encodeURIComponent(videoId)}/comment/${encodeURIComponent(commentId)}`,
+        { method: 'DELETE' }
+      );
+      if (res.ok) {
+        const updated = (await res.json()) as VideoPost;
+        setVideos((prev) => prev.map((v) => (v.id === videoId ? updated : v)));
+      }
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleEditVideo = async (
+    videoId: string,
+    description: string,
+    musicTitle: string
+  ) => {
+    if (!isAuthenticated) {
+      setAccountModalOpen(true);
+      return;
+    }
+    const res = await apiFetch(`/api/feed/${encodeURIComponent(videoId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ description, musicTitle }),
+    });
+    if (res.status === 401) {
+      setAccountModalOpen(true);
+      return;
+    }
+    if (res.ok) {
+      const updated = (await res.json()) as VideoPost;
+      setVideos((prev) => prev.map((v) => (v.id === videoId ? updated : v)));
+    }
+  };
+
+  const handleDeleteVideo = async (videoId: string) => {
+    if (!isAuthenticated) {
+      setAccountModalOpen(true);
+      return;
+    }
+    const res = await apiFetch(`/api/feed/${encodeURIComponent(videoId)}`, {
+      method: 'DELETE',
+    });
+    if (res.status === 401) {
+      setAccountModalOpen(true);
+      return;
+    }
+    if (res.ok) {
+      setVideos((prev) => prev.filter((v) => v.id !== videoId));
+    }
   };
 
   const handleShareVideo = (videoId: string) => {
@@ -427,77 +790,154 @@ export default function App() {
         v.id === videoId ? { ...v, sharesCount: v.sharesCount + 1 } : v
       )
     );
-    fetch(`/api/feed/${encodeURIComponent(videoId)}/share`, {
+    apiFetch(`/api/feed/${encodeURIComponent(videoId)}/share`, {
       method: 'POST',
     }).catch(() => {});
   };
 
   const handleViewVideo = (videoId: string) => {
-    setVideos((prev) =>
-      prev.map((v) =>
-        v.id === videoId ? { ...v, viewsCount: v.viewsCount + 1 } : v
-      )
-    );
-    setProfile((prev) => ({
-      ...prev,
-      monthlyViewsCount: prev.monthlyViewsCount + 1,
-    }));
-    fetch(`/api/feed/${encodeURIComponent(videoId)}/view`, {
+    const target = videos.find((v) => v.id === videoId);
+    if (!target) return;
+    // Never give a view when the creator watches their own video
+    if (target.authorHandle.toLowerCase() === profile.handle.toLowerCase()) {
+      return;
+    }
+
+    apiFetch(`/api/feed/${encodeURIComponent(videoId)}/view`, {
       method: 'POST',
-    }).catch(() => {});
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((updated: VideoPost | null) => {
+        if (!updated) return;
+        setVideos((prev) =>
+          prev.map((v) => (v.id === videoId ? updated : v))
+        );
+        if (updated.viewsCount > target.viewsCount) {
+          setProfile((prev) => ({
+            ...prev,
+            monthlyViewsCount: prev.monthlyViewsCount + 1,
+          }));
+        }
+      })
+      .catch(() => {});
   };
 
-  const handlePublishPost = (payload: {
+  const handlePublishPost = async (payload: {
     mode: CreateMode;
     description: string;
     musicTitle: string;
     imageUrl?: string;
-    videoDataUrl?: string;
+    videoUrl?: string;
     svgMarkup?: string;
     textOverlay?: string;
+    filterCss?: string;
+    templateLabel?: string;
     durationSec: number;
-  }) => {
-    const newVideo: VideoPost = {
-      id: `vid-${Date.now()}`,
-      authorName: profile.displayName,
-      authorHandle: profile.handle,
-      isOwner: true,
-      isFollowed: false,
-      isLive: payload.mode === 'LIVE',
-      liveViewers: payload.mode === 'LIVE' ? 1 : undefined,
-      imageUrl: payload.imageUrl,
-      videoDataUrl: payload.videoDataUrl,
-      svgMarkup: payload.svgMarkup,
-      textOverlay: payload.textOverlay,
-      durationSec: payload.durationSec,
-      categories:
-        payload.mode === 'LIVE'
-          ? ['LIVE', 'Pour toi', 'Communauté']
-          : ['Pour toi', 'Communauté', 'Suivis'],
-      isFriendPost: true,
-      description: payload.description,
-      musicTitle: payload.musicTitle,
-      likesCount: 0,
-      commentsCount: 0,
-      bookmarksCount: 0,
-      sharesCount: 0,
-      viewsCount: 0,
-      isLiked: false,
-      isBookmarked: false,
-      comments: [],
-      countryCode: profile.countryCode,
-    };
-
-    setVideos((prev) => [newVideo, ...prev]);
-    fetch('/api/feed', {
+  }): Promise<boolean> => {
+    if (!isAuthenticated) {
+      setAccountModalOpen(true);
+      return false;
+    }
+    const res = await apiFetch('/api/feed', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newVideo),
-    }).catch(() => {});
+      body: JSON.stringify({
+        isLive: payload.mode === 'LIVE',
+        liveViewers: payload.mode === 'LIVE' ? 1 : undefined,
+        imageUrl: payload.imageUrl,
+        videoUrl: payload.videoUrl,
+        svgMarkup: payload.svgMarkup,
+        textOverlay: payload.textOverlay,
+        filterCss: payload.filterCss,
+        templateLabel: payload.templateLabel,
+        durationSec: payload.durationSec,
+        categories:
+          payload.mode === 'LIVE'
+            ? ['LIVE', 'Pour toi', 'Communauté']
+            : ['Pour toi', 'Communauté', 'Suivis'],
+        description: payload.description,
+        musicTitle: payload.musicTitle,
+      }),
+    }).catch(() => null);
 
+    if (!res) return false;
+    if (res.status === 401) {
+      setAccountModalOpen(true);
+      return false;
+    }
+    if (!res.ok) return false;
+
+    const saved = (await res.json()) as VideoPost;
+    setVideos((prev) => [saved, ...prev]);
     setActiveDraft(null);
+    setCreateInitialMode('CAMÉRA');
     setHomeFeedTab(payload.mode === 'LIVE' ? 'LIVE' : 'Pour toi');
+    setFocusedVideoId(saved.id);
     setActiveTab('home');
+    return true;
+  };
+
+  const handlePublishStory = async (payload: {
+    mediaType: 'image' | 'video' | 'text';
+    imageUrl?: string;
+    videoUrl?: string;
+    textOverlay?: string;
+    filterCss?: string;
+    bgGradient?: string;
+  }): Promise<boolean> => {
+    if (!isAuthenticated) {
+      setAccountModalOpen(true);
+      return false;
+    }
+    const res = await apiFetch('/api/stories', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }).catch(() => null);
+
+    if (!res) return false;
+    if (res.status === 401) {
+      setAccountModalOpen(true);
+      return false;
+    }
+    if (!res.ok) return false;
+
+    const saved = (await res.json()) as StoryItem;
+    setStories((prev) => [saved, ...prev]);
+    setCreateInitialMode('CAMÉRA');
+    setActiveTab('friends');
+    setStoryViewerIndex(0);
+    return true;
+  };
+
+  const handleDeleteStory = async (storyId: string) => {
+    if (!isAuthenticated) {
+      setAccountModalOpen(true);
+      return;
+    }
+    const res = await apiFetch(`/api/stories/${encodeURIComponent(storyId)}`, {
+      method: 'DELETE',
+    });
+    if (res.status === 401) {
+      setAccountModalOpen(true);
+      return;
+    }
+    if (res.ok) {
+      setStories((prev) => prev.filter((s) => s.id !== storyId));
+    }
+  };
+
+  const openStoryById = (storyId: string) => {
+    const idx = stories.findIndex((s) => s.id === storyId);
+    if (idx >= 0) {
+      setStoryViewerIndex(idx);
+    }
+  };
+
+  const openAddStory = () => {
+    setActiveDraft(null);
+    setCreateInitialMode('STORY');
+    setActiveTab('create');
   };
 
   const handleSaveDraft = (draft: Omit<DraftPost, 'id' | 'savedAt'>) => {
@@ -509,7 +949,15 @@ export default function App() {
     setDrafts((prev) => [nextDraft, ...prev]);
   };
 
+  const handleDeleteDraft = (draftId: string) => {
+    setDrafts((prev) => prev.filter((d) => d.id !== draftId));
+  };
+
   const handleSendMessage = (threadId: string, text: string) => {
+    if (!isAuthenticated) {
+      setAccountModalOpen(true);
+      return;
+    }
     const now = new Date();
     const timeLabel = `${String(now.getHours()).padStart(2, '0')}:${String(
       now.getMinutes()
@@ -529,18 +977,20 @@ export default function App() {
           : t
       )
     );
-    fetch(`/api/messages/${encodeURIComponent(threadId)}`, {
+    apiFetch(`/api/messages/${encodeURIComponent(threadId)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text }),
-    }).catch(() => {});
+    })
+      .then((res) => (res.status === 401 ? setAccountModalOpen(true) : null))
+      .catch(() => {});
   };
 
   const handleMarkThreadRead = (threadId: string) => {
     setThreads((prev) =>
       prev.map((t) => (t.id === threadId ? { ...t, unreadCount: 0 } : t))
     );
-    fetch(`/api/messages/${encodeURIComponent(threadId)}/read`, {
+    apiFetch(`/api/messages/${encodeURIComponent(threadId)}/read`, {
       method: 'POST',
     }).catch(() => {});
   };
@@ -552,6 +1002,105 @@ export default function App() {
       countryCode: code,
       preferredPaymentMethodId: nextCountry.paymentMethods[0].id,
     }));
+    if (isAuthenticated) {
+      apiFetch('/api/auth/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ countryCode: code }),
+      }).catch(() => {});
+    }
+  };
+
+  const handleUpdateProfile = async (patch: Partial<UserProfile>) => {
+    const isOwnerRole = profile.role === 'owner';
+    const normalizedPro = isOwnerRole
+      ? true
+      : typeof patch.isProfessional === 'boolean'
+        ? patch.isProfessional
+        : Boolean(profile.isProfessional);
+    const normalizedVerified = isOwnerRole
+      ? true
+      : normalizedPro
+        ? typeof patch.isVerified === 'boolean'
+          ? patch.isVerified
+          : Boolean(profile.isVerified)
+        : false;
+
+    const cleanedPatch: Partial<UserProfile> = {
+      ...patch,
+      avatarUrl: patch.avatarUrl === '' ? undefined : patch.avatarUrl,
+      isProfessional: normalizedPro,
+      isVerified: normalizedVerified,
+    };
+    setProfile((prev) => ({ ...prev, ...cleanedPatch }));
+    if (isAuthenticated) {
+      const res = await apiFetch('/api/auth/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          displayName: patch.displayName,
+          bio: patch.bio,
+          avatarUrl: patch.avatarUrl === undefined ? undefined : patch.avatarUrl || null,
+          countryCode: patch.countryCode,
+          isProfessional: patch.isProfessional,
+          proCategory: patch.proCategory,
+          isVerified: patch.isVerified,
+        }),
+      }).catch(() => null);
+
+      if (res && res.ok) {
+        const data = (await res.json().catch(() => null)) as {
+          user?: AuthSessionUser;
+          token?: string;
+        } | null;
+        if (data?.token) {
+          setAuthToken(data.token);
+          liveSocket.syncAuth(data.token);
+        }
+        if (data?.user) {
+          const updatedUser = data.user;
+          setProfile((prev) => ({
+            ...prev,
+            displayName: updatedUser.displayName,
+            bio: updatedUser.bio ?? prev.bio,
+            avatarUrl: updatedUser.avatarUrl,
+            isProfessional:
+              updatedUser.role === 'owner' ? true : Boolean(updatedUser.isProfessional),
+            proCategory: updatedUser.proCategory ?? prev.proCategory,
+            isVerified:
+              updatedUser.role === 'owner' ? true : Boolean(updatedUser.isVerified),
+          }));
+          const hLower = updatedUser.handle.toLowerCase();
+          setVideos((prev) =>
+            prev.map((v) =>
+              v.authorHandle.toLowerCase() === hLower ||
+              (updatedUser.role === 'owner' && v.isOwner)
+                ? {
+                    ...v,
+                    authorName: updatedUser.displayName,
+                    authorAvatar: updatedUser.avatarUrl,
+                    authorVerified: Boolean(updatedUser.isVerified),
+                    authorIsPro: Boolean(updatedUser.isProfessional),
+                  }
+                : v
+            )
+          );
+          setStories((prev) =>
+            prev.map((s) =>
+              s.authorHandle.toLowerCase() === hLower
+                ? {
+                    ...s,
+                    authorName: updatedUser.displayName,
+                    authorAvatar: updatedUser.avatarUrl,
+                    authorVerified: Boolean(updatedUser.isVerified),
+                    authorIsPro: Boolean(updatedUser.isProfessional),
+                  }
+                : s
+            )
+          );
+        }
+      }
+    }
   };
 
   const handleSavePaymentAccount = (key: string, accountValue: string) => {
@@ -597,14 +1146,11 @@ export default function App() {
   };
 
   const handleSaveOwnerConfig = async (nextConfig: OwnerConfig) => {
-    if (profile.role !== 'owner' || !ownerEmail) return;
+    if (profile.role !== 'owner' || !isAuthenticated) return;
     try {
-      const res = await fetch('/api/owner/connect', {
+      const res = await apiFetch('/api/owner/connect', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-nexora-owner-email': ownerEmail,
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(nextConfig),
       });
       if (res.ok) {
@@ -613,7 +1159,7 @@ export default function App() {
         return;
       }
     } catch {
-      // Fallback to local state update
+      // Fallback
     }
     setOwnerLedger((prev) => ({
       ...prev,
@@ -631,16 +1177,9 @@ export default function App() {
     originalAmount: number;
     originalCurrencySymbol: string;
   }): Promise<CheckoutResult> => {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-    if (profile.role === 'owner' && ownerEmail) {
-      headers['x-nexora-owner-email'] = ownerEmail;
-    }
-
-    const res = await fetch('/api/payments/checkout', {
+    const res = await apiFetch('/api/payments/checkout', {
       method: 'POST',
-      headers,
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }).catch(() => null);
 
@@ -672,42 +1211,6 @@ export default function App() {
       throw new Error(errJson?.error || 'Erreur lors du paiement.');
     }
 
-    if (profile.role === 'owner') {
-      const labels: Record<OwnerRevenueCategory, string> = {
-        ads: 'Publicités',
-        subscriptions: 'Abonnements',
-        live_gifts: 'Cadeaux LIVE',
-        shop: 'Boutique',
-      };
-      setOwnerLedger((prev) => ({
-        ...prev,
-        totalBalanceUsd:
-          Math.round((prev.totalBalanceUsd + payload.amountUsd) * 100) / 100,
-        breakdownUsd: {
-          ...prev.breakdownUsd,
-          [payload.category]:
-            Math.round(
-              (prev.breakdownUsd[payload.category] + payload.amountUsd) * 100
-            ) / 100,
-        },
-        history: [
-          {
-            id: `oh-${Date.now()}`,
-            date: "Aujourd'hui",
-            payerName: payload.payerName,
-            category: payload.category,
-            categoryLabel: labels[payload.category],
-            amountUsd: payload.amountUsd,
-            originalAmount: payload.originalAmount,
-            originalCurrencySymbol: payload.originalCurrencySymbol,
-            paymentMethodName: payload.paymentMethodName,
-            countryCode: payload.countryCode,
-            kind: 'incoming',
-          },
-          ...prev.history,
-        ],
-      }));
-    }
     return { mode: 'demo' };
   };
 
@@ -719,55 +1222,25 @@ export default function App() {
     originalAmount: number;
     originalCurrencySymbol: string;
   }) => {
-    if (profile.role !== 'owner' || !ownerEmail) {
+    if (profile.role !== 'owner' || !isAuthenticated) {
       throw new Error('Accès réservé au propriétaire.');
     }
-    const res = await fetch('/api/owner/withdraw', {
+    const res = await apiFetch('/api/owner/withdraw', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-nexora-owner-email': ownerEmail,
-      },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
-    }).catch(() => null);
+    });
 
-    if (res && res.ok) {
+    if (res.ok) {
       const updated = (await res.json()) as OwnerLedgerState;
       setOwnerLedger(updated);
       return;
     }
 
-    if (res && !res.ok) {
-      const errJson = (await res.json().catch(() => null)) as {
-        error?: string;
-      } | null;
-      throw new Error(errJson?.error || 'Erreur lors du retrait.');
-    }
-
-    setOwnerLedger((prev) => ({
-      ...prev,
-      totalBalanceUsd: Math.max(
-        0,
-        Math.round((prev.totalBalanceUsd - payload.amountUsd) * 100) / 100
-      ),
-      history: [
-        {
-          id: `ow-${Date.now()}`,
-          date: "Aujourd'hui",
-          payerName: `${prev.config.ownerName} (Retrait)`,
-          category: 'withdrawal',
-          categoryLabel: 'Retrait propriétaire',
-          amountUsd: payload.amountUsd,
-          originalAmount: payload.originalAmount,
-          originalCurrencySymbol: payload.originalCurrencySymbol,
-          paymentMethodName: payload.methodName,
-          countryCode: prev.config.ownerCountryCode,
-          kind: 'withdrawal',
-          destinationAccount: payload.destinationAccount,
-        },
-        ...prev.history,
-      ],
-    }));
+    const errJson = (await res.json().catch(() => null)) as {
+      error?: string;
+    } | null;
+    throw new Error(errJson?.error || 'Erreur lors du retrait.');
   };
 
   const handleCreatorWithdraw = async (payload: {
@@ -775,57 +1248,42 @@ export default function App() {
     destinationAccount: string;
     amountUsd: number;
   }) => {
-    const res = await fetch('/api/creator/withdraw', {
+    if (!isAuthenticated) {
+      setAccountModalOpen(true);
+      throw new Error('Veuillez vous connecter pour retirer vos gains.');
+    }
+    const res = await apiFetch('/api/creator/withdraw', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        handle: profile.handle,
-        creatorName: profile.displayName,
-        countryCode: profile.countryCode,
         paymentMethodName: payload.paymentMethodName,
         destinationAccount: payload.destinationAccount,
         amountUsd: payload.amountUsd,
       }),
-    }).catch(() => null);
+    });
 
-    if (res && res.ok) {
+    if (res.ok) {
       const updated = (await res.json()) as CreatorEarningsState;
       setCreatorLedger(updated);
       return;
     }
 
-    if (res && !res.ok) {
-      const errJson = (await res.json().catch(() => null)) as {
-        error?: string;
-      } | null;
-      throw new Error(errJson?.error || 'Erreur lors du retrait.');
+    const errJson = (await res.json().catch(() => null)) as {
+      error?: string;
+    } | null;
+    throw new Error(errJson?.error || 'Erreur lors du retrait.');
+  };
+
+  const handleStartLive = (title: string) => {
+    if (!isAuthenticated) {
+      setAccountModalOpen(true);
+      return;
     }
-
-    const digits = payload.destinationAccount.replace(/\D/g, '');
-    const masked =
-      digits.length >= 4 ? `**** ${digits.slice(-4)}` : '****';
-
-    setCreatorLedger((prev) => ({
-      ...prev,
-      balanceUsd: Math.max(
-        0,
-        Math.round((prev.balanceUsd - payload.amountUsd) * 100) / 100
-      ),
-      payoutAccountMasked: masked,
-      payoutMethodName: payload.paymentMethodName,
-      history: [
-        {
-          id: `crw-${Date.now()}`,
-          date: "Aujourd'hui",
-          sourceLabel: `Retrait ${payload.paymentMethodName}`,
-          amountUsd: payload.amountUsd,
-          paymentMethodName: payload.paymentMethodName,
-          destinationMasked: masked,
-          kind: 'withdrawal',
-        },
-        ...prev.history,
-      ],
-    }));
+    setActiveLiveSession({
+      mode: 'host',
+      roomId: null,
+      initialTitle: title,
+    });
   };
 
   return (
@@ -834,7 +1292,7 @@ export default function App() {
         isDarkScreen ? 'bg-black text-white' : 'bg-white text-neutral-950'
       }`}
     >
-      {/* Desktop Left Navigation Sidebar (balances 1440px viewport without replacing bottom bar) */}
+      {/* Desktop Left Navigation Sidebar */}
       <aside
         className={`hidden lg:flex flex-col w-60 shrink-0 border-r h-dvh sticky top-0 p-4 justify-between ${
           isDarkScreen
@@ -865,11 +1323,6 @@ export default function App() {
               },
               { id: 'profile' as AppTab, label: 'Profil', icon: User },
               { id: 'studio' as AppTab, label: 'NEXORA Studio', icon: Sparkles },
-              {
-                id: 'monetization' as AppTab,
-                label: 'Programme de récompenses',
-                icon: Award,
-              },
               profile.role === 'owner'
                 ? {
                     id: 'owner_earnings' as AppTab,
@@ -885,13 +1338,20 @@ export default function App() {
               const Icon = item.icon;
               const isActive =
                 activeTab === item.id ||
-                (item.id === 'monetization' && activeTab === 'payments') ||
+                (item.id === 'studio' &&
+                  (activeTab === 'monetization' || activeTab === 'payments')) ||
                 (item.id === 'owner_earnings' && activeTab === 'owner_connect');
               return (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => {
+                    if (item.id === 'create') {
+                      setActiveDraft(null);
+                      setCreateInitialMode('CAMÉRA');
+                    }
+                    setActiveTab(item.id);
+                  }}
                   className={`w-full h-11 px-3 rounded-xl flex items-center justify-between text-sm font-semibold transition-colors cursor-pointer ${
                     isActive
                       ? 'bg-[#FE2C55] text-white'
@@ -921,34 +1381,47 @@ export default function App() {
           </nav>
         </div>
 
-        {/* PWA Install + Active Country Card */}
+        {/* PWA Install + Active Account Card */}
         <div className="space-y-2.5">
           <PWAInstallButton dark={isDarkScreen} />
           <button
             type="button"
-            onClick={() => setActiveTab('monetization')}
-            className={`w-full p-3 rounded-2xl border text-left transition-colors cursor-pointer ${
+            onClick={() => setActiveTab('profile')}
+            className={`w-full p-3 rounded-2xl border text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
               isDarkScreen
                 ? 'bg-neutral-950 border-neutral-800 hover:border-neutral-700'
                 : 'bg-neutral-50 border-neutral-200 hover:bg-neutral-100'
             }`}
           >
-            <div className="flex items-center justify-between text-xs font-bold">
-              <span className="flex items-center gap-1.5">
-                <Globe className="w-3.5 h-3.5 text-[#FE2C55]" />
-                <span>
-                  {activeCountry.flag} {activeCountry.name}
-                </span>
-              </span>
+            <div className="w-8 h-8 rounded-full overflow-hidden bg-black shrink-0 flex items-center justify-center">
+              {profile.avatarUrl ? (
+                <img
+                  src={profile.avatarUrl}
+                  alt={profile.displayName}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <NexoraAvatarCrest size={30} />
+              )}
             </div>
-            <div
-              className={`text-[11px] mt-1 truncate ${
-                isDarkScreen ? 'text-neutral-400' : 'text-neutral-500'
-              }`}
-            >
-              {profile.role === 'owner'
-                ? 'Propriétaire · NEXORA'
-                : `Créateur · ${profile.handle}`}
+            <div className="min-w-0">
+              <div className="text-xs font-bold truncate inline-flex items-center gap-1 max-w-full">
+                <span className="truncate">{profile.displayName}</span>
+                {(profile.isVerified || profile.role === 'owner') && (
+                  <VerifiedBadge size={13} />
+                )}
+              </div>
+              <div
+                className={`text-[11px] truncate ${
+                  isDarkScreen ? 'text-neutral-400' : 'text-neutral-500'
+                }`}
+              >
+                {profile.role === 'owner'
+                  ? 'Propriétaire · Certifié'
+                  : profile.isProfessional
+                    ? `Pro · ${profile.handle}`
+                    : `Créateur · ${profile.handle}`}
+              </div>
             </div>
           </button>
         </div>
@@ -959,20 +1432,44 @@ export default function App() {
         {(activeTab === 'home' || activeTab === 'friends') && (
           <HomeFeedView
             videos={videos}
+            liveRooms={liveSocket.rooms}
+            stories={stories}
+            people={people}
             mode={activeTab === 'friends' ? 'friends' : 'home'}
             activeFeedTab={homeFeedTab}
+            currentUserHandle={profile.handle}
+            currentUserRole={profile.role}
+            currentUserAvatar={profile.avatarUrl}
+            isAuthenticated={isAuthenticated}
             focusedVideoId={focusedVideoId}
             onConsumeFocusedVideo={() => setFocusedVideoId(null)}
             onChangeFeedTab={setHomeFeedTab}
             onToggleLike={handleToggleLike}
             onToggleBookmark={handleToggleBookmark}
             onToggleFollow={handleToggleFollow}
+            onToggleFollowHandle={handleToggleFollowHandle}
+            onToggleFriendHandle={handleToggleFriendHandle}
+            onStartChatWithPerson={handleStartChatWithPerson}
             onAddComment={handleAddComment}
+            onDeleteComment={handleDeleteComment}
+            onEditVideo={handleEditVideo}
+            onDeleteVideo={handleDeleteVideo}
             onShareVideo={handleShareVideo}
             onOpenProfile={() => setActiveTab('profile')}
+            onOpenStory={openStoryById}
+            onAddStoryClick={openAddStory}
             onOpenLiveGift={() =>
               setUserPayModal({ open: true, category: 'live_gifts' })
             }
+            onJoinLiveRoom={(room) =>
+              setActiveLiveSession({
+                mode: 'viewer',
+                roomId: room.roomId,
+                roomSummary: room,
+              })
+            }
+            onStartLiveClick={() => handleStartLive('LIVE en direct sur NEXORA !')}
+            onRequireAuth={() => setAccountModalOpen(true)}
             onViewVideo={handleViewVideo}
           />
         )}
@@ -982,31 +1479,43 @@ export default function App() {
             profile={profile}
             videos={videos}
             drafts={drafts}
+            userStories={stories.filter(
+              (s) => s.authorHandle.toLowerCase() === profile.handle.toLowerCase()
+            )}
+            people={people}
+            isAuthenticated={isAuthenticated}
             onOpenStudio={() => setActiveTab('studio')}
-            onOpenRewards={() => setActiveTab('monetization')}
             onOpenOwnerEarnings={() => setActiveTab('owner_earnings')}
             onOpenCreatorEarnings={() => setActiveTab('creator_earnings')}
             onSwitchAccount={() => setAccountModalOpen(true)}
-            onChangeCountry={handleChangeCountry}
+            onLogout={() => void handleLogout()}
+            onAddStoryClick={openAddStory}
+            onOpenStory={openStoryById}
             onSelectVideo={(videoId) => {
               setFocusedVideoId(videoId);
               setHomeFeedTab('Pour toi');
               setActiveTab('home');
             }}
+            onEditVideo={handleEditVideo}
+            onDeleteVideo={handleDeleteVideo}
             onLoadDraft={(draftId) => {
               const found = drafts.find((d) => d.id === draftId) ?? null;
               setActiveDraft(found);
+              setCreateInitialMode(found?.mode ?? 'CAMÉRA');
               setActiveTab('create');
             }}
-            onUpdateProfile={(patch) =>
-              setProfile((prev) => ({ ...prev, ...patch }))
-            }
+            onDeleteDraft={handleDeleteDraft}
+            onUpdateProfile={handleUpdateProfile}
+            onToggleFollowHandle={handleToggleFollowHandle}
+            onStartChatWithPerson={handleStartChatWithPerson}
           />
         )}
 
         {activeTab === 'studio' && (
           <StudioView
             profile={profile}
+            isAuthenticated={isAuthenticated}
+            onRequireAuth={() => setAccountModalOpen(true)}
             onBack={() => setActiveTab('profile')}
             onOpenRewards={() => setActiveTab('monetization')}
             onOpenOwnerEarnings={() => setActiveTab('owner_earnings')}
@@ -1014,6 +1523,7 @@ export default function App() {
             onOpenUserPayModal={(category) =>
               setUserPayModal({ open: true, category })
             }
+            onUpdateProfile={handleUpdateProfile}
           />
         )}
 
@@ -1021,7 +1531,7 @@ export default function App() {
           <MonetizationView
             profile={profile}
             creatorBalanceUsd={creatorLedger.balanceUsd}
-            onBack={() => setActiveTab('profile')}
+            onBack={() => setActiveTab('studio')}
             onToggleNotify={() =>
               setProfile((prev) => ({
                 ...prev,
@@ -1045,19 +1555,17 @@ export default function App() {
               }));
               if (
                 creatorLedger.videoRewardsUsd === 0 &&
-                profile.monthlyViewsCount > 0
+                profile.monthlyViewsCount > 0 &&
+                isAuthenticated
               ) {
                 const earnedUsd =
                   Math.round((profile.monthlyViewsCount / 1000) * 0.85 * 100) /
                   100;
                 if (earnedUsd > 0) {
-                  fetch('/api/creator/earn', {
+                  apiFetch('/api/creator/earn', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                      handle: profile.handle,
-                      creatorName: profile.displayName,
-                      countryCode: profile.countryCode,
                       amountUsd: earnedUsd,
                       sourceType: 'video_reward',
                       sourceLabel: `Récompense ${profile.monthlyViewsCount.toLocaleString('fr-FR')} vues`,
@@ -1067,43 +1575,9 @@ export default function App() {
                     .then((updated: CreatorEarningsState | null) => {
                       if (updated) {
                         setCreatorLedger(updated);
-                      } else {
-                        setCreatorLedger((prev) => ({
-                          ...prev,
-                          balanceUsd: Math.round((prev.balanceUsd + earnedUsd) * 100) / 100,
-                          videoRewardsUsd: Math.round((prev.videoRewardsUsd + earnedUsd) * 100) / 100,
-                          history: [
-                            {
-                              id: `cr-${Date.now()}`,
-                              date: "Aujourd'hui",
-                              sourceLabel: `Récompense ${profile.monthlyViewsCount.toLocaleString('fr-FR')} vues`,
-                              amountUsd: earnedUsd,
-                              paymentMethodName: 'Solde créateur',
-                              kind: 'earning',
-                            },
-                            ...prev.history,
-                          ],
-                        }));
                       }
                     })
-                    .catch(() => {
-                      setCreatorLedger((prev) => ({
-                        ...prev,
-                        balanceUsd: Math.round((prev.balanceUsd + earnedUsd) * 100) / 100,
-                        videoRewardsUsd: Math.round((prev.videoRewardsUsd + earnedUsd) * 100) / 100,
-                        history: [
-                          {
-                            id: `cr-${Date.now()}`,
-                            date: "Aujourd'hui",
-                            sourceLabel: `Récompense ${profile.monthlyViewsCount.toLocaleString('fr-FR')} vues`,
-                            amountUsd: earnedUsd,
-                            paymentMethodName: 'Solde créateur',
-                            kind: 'earning',
-                          },
-                          ...prev.history,
-                        ],
-                      }));
-                    });
+                    .catch(() => {});
                 }
               }
             }}
@@ -1115,10 +1589,18 @@ export default function App() {
           <CreateView
             drafts={drafts}
             initialDraft={activeDraft}
+            initialMode={createInitialMode}
+            isAuthenticated={isAuthenticated}
+            onRequireAuth={() => setAccountModalOpen(true)}
+            onStartLive={handleStartLive}
             onPublish={handlePublishPost}
+            onPublishStory={handlePublishStory}
             onSaveDraft={handleSaveDraft}
             onLoadDraft={(d) => setActiveDraft(d)}
-            onClose={() => setActiveTab('home')}
+            onClose={() => {
+              setCreateInitialMode('CAMÉRA');
+              setActiveTab('home');
+            }}
           />
         )}
 
@@ -1126,8 +1608,19 @@ export default function App() {
           <MessagesView
             threads={threads}
             unreadTotal={unreadMessagesCount}
+            stories={stories}
+            people={people}
+            currentUserHandle={profile.handle}
+            currentUserAvatar={profile.avatarUrl}
+            initialThreadId={initialThreadId}
+            onConsumeInitialThread={() => setInitialThreadId(null)}
+            onOpenStory={openStoryById}
+            onAddStoryClick={openAddStory}
             onSendMessage={handleSendMessage}
             onMarkThreadRead={handleMarkThreadRead}
+            onToggleFollowHandle={handleToggleFollowHandle}
+            onToggleFriendHandle={handleToggleFriendHandle}
+            onStartChatWithPerson={handleStartChatWithPerson}
           />
         )}
 
@@ -1141,7 +1634,6 @@ export default function App() {
           />
         )}
 
-        {/* Strict Separation: Admin ledger ONLY for authorized account; Creators ALWAYS get CreatorEarningsView */}
         {activeTab === 'owner_earnings' && profile.role === 'owner' && (
           <OwnerEarningsView
             ledger={ownerLedger}
@@ -1175,21 +1667,60 @@ export default function App() {
         )}
       </main>
 
-      {/* Android Direct 1-Tap Install Banner when Chrome beforeinstallprompt is active */}
+      {/* Android Direct 1-Tap Install Banner */}
       <AndroidDirectInstallBanner />
 
       {/* Offline Connectivity Indicator */}
       <OfflineIndicator />
 
-      {/* Always-Visible Bottom Navigation Bar (Accueil | Amis | + | Messages 99+ | Profil) */}
+      {/* Always-Visible Bottom Navigation Bar */}
       <BottomNavBar
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={(tab) => {
+          if (tab === 'create') {
+            setActiveDraft(null);
+            setCreateInitialMode('CAMÉRA');
+          }
+          setActiveTab(tab);
+        }}
         unreadMessagesCount={unreadMessagesCount}
         isDarkTheme={isDarkScreen}
       />
 
-      {/* User Payment Checkout Modal -> Directly credits owner's balance */}
+      {/* Fullscreen 24h Story Viewer Modal */}
+      {storyViewerIndex !== null && stories.length > 0 && (
+        <StoryViewerModal
+          stories={stories}
+          initialIndex={storyViewerIndex}
+          currentUserHandle={profile.handle}
+          currentUserRole={profile.role}
+          onDeleteStory={handleDeleteStory}
+          onAddStoryClick={openAddStory}
+          onClose={() => setStoryViewerIndex(null)}
+        />
+      )}
+
+      {/* Real-time WebRTC + WebSocket LIVE Room Modal */}
+      {activeLiveSession && (
+        <LiveRoomModal
+          mode={activeLiveSession.mode}
+          roomId={activeLiveSession.roomId}
+          roomSummary={activeLiveSession.roomSummary}
+          initialTitle={activeLiveSession.initialTitle}
+          currentUserHandle={profile.handle}
+          currentUserName={profile.displayName}
+          currentUserVerified={Boolean(profile.isVerified || profile.role === 'owner')}
+          isAuthenticated={isAuthenticated}
+          liveSocket={liveSocket}
+          onRequireAuth={() => setAccountModalOpen(true)}
+          onOpenGift={() =>
+            setUserPayModal({ open: true, category: 'live_gifts' })
+          }
+          onClose={() => setActiveLiveSession(null)}
+        />
+      )}
+
+      {/* User Payment Checkout Modal */}
       <UserPaymentModal
         key={`${userPayModal.open}-${userPayModal.category}`}
         isOpen={userPayModal.open}
@@ -1201,7 +1732,7 @@ export default function App() {
         onPayToOwner={handlePayToOwner}
       />
 
-      {/* First-Launch Country Registration / Account Switch Modal */}
+      {/* First-Launch Registration / Account Switch Modal */}
       {(!profile.registered || accountModalOpen) && (
         <RegistrationModal
           initialDisplayName={profile.displayName}

@@ -210,7 +210,7 @@ export function MonetizationView({
                     <div className="flex-1 space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-sm font-medium text-neutral-900 leading-snug">
-                          Avoir au moins 100 000 vues sur des vidéos éligibles
+                          Avoir au moins 100 000 vues sur des vidéos de plus de 1 minute
                           au cours des 30 derniers jours
                         </span>
                         <span className="text-xs font-mono-num font-bold text-neutral-700 shrink-0">
@@ -245,7 +245,7 @@ export function MonetizationView({
                     <span>Notification activée</span>
                   </>
                 ) : (
-                  <span>Me prévenir quand je suis éligible</span>
+                  <span>Me prévenir dès que les critères sont atteints</span>
                 )}
               </button>
 
@@ -444,7 +444,7 @@ export function MonetizationView({
                   </div>
                   <div className="text-xs text-neutral-500 mt-0.5">
                     Votre compte est autorisé à retirer vos gains générés par
-                    vos vues en {country.name}.
+                    vos vues.
                   </div>
                 </div>
               </section>

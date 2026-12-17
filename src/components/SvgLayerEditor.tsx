@@ -12,6 +12,7 @@ import {
   Type,
 } from 'lucide-react';
 import { PRESET_EDITABLE_SVGS } from '../data/initialFeed';
+import { apiFetch } from '../utils/apiClient';
 
 interface SvgLayerItem {
   index: number;
@@ -185,7 +186,7 @@ export function SvgLayerEditor({ value, onChange }: SvgLayerEditorProps) {
     setGenerating(true);
     setErrorMsg(null);
     try {
-      const res = await fetch('/api/layers/generate', {
+      const res = await apiFetch('/api/layers/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt: aiPrompt.trim() }),
