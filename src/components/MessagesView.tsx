@@ -15,9 +15,7 @@ export function MessagesView({
   onSendMessage,
   onMarkThreadRead,
 }: MessagesViewProps) {
-  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(
-    threads[0]?.id ?? null
-  );
+  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
   const [draftMsg, setDraftMsg] = useState('');
 
   const activeThread = threads.find((t) => t.id === selectedThreadId);

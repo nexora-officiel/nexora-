@@ -156,6 +156,10 @@ export function CreateView({
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 35 * 1024 * 1024) {
+      setStatusMsg('Fichier trop volumineux (maximum 35 Mo).');
+      return;
+    }
     stopCamera();
     const reader = new FileReader();
     reader.onload = () => {
@@ -213,7 +217,10 @@ export function CreateView({
         <div className="max-w-4xl mx-auto h-14 px-4 flex items-center justify-between gap-3">
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => {
+              stopCamera();
+              onClose();
+            }}
             aria-label="Fermer la création"
             className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-neutral-900 cursor-pointer"
           >

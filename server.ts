@@ -213,7 +213,7 @@ function getConfiguredProviders() {
 async function createServer() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '25mb' }));
+  app.use(express.json({ limit: '50mb' }));
 
   // Health check
   app.get('/api/health', (_req, res) => {
@@ -381,6 +381,42 @@ async function createServer() {
     return res.json(updatedVideo);
   });
 
+  app.post('/api/feed/:id/bookmark', (req, res) => {
+    const id = req.params.id;
+    const bookmarked = Boolean(req.body?.bookmarked);
+    let updatedVideo: VideoPost | null = null;
+    const nextFeed = cachedFeed.map((v) => {
+      if (v.id !== id) return v;
+      updatedVideo = {
+        ...v,
+        isBookmarked: bookmarked,
+        bookmarksCount: Math.max(0, v.bookmarksCount + (bookmarked ? 1 : -1)),
+      };
+      return updatedVideo;
+    });
+    if (!updatedVideo) {
+      return res.status(404).json({ error: 'Vidéo introuvable.' });
+    }
+    saveFeedToDisk(nextFeed);
+    return res.json(updatedVideo);
+  });
+
+  app.post('/api/feed/:id/follow', (req, res) => {
+    const id = req.params.id;
+    const followed = Boolean(req.body?.followed);
+    let updatedVideo: VideoPost | null = null;
+    const nextFeed = cachedFeed.map((v) => {
+      if (v.id !== id) return v;
+      updatedVideo = { ...v, isFollowed: followed };
+      return updatedVideo;
+    });
+    if (!updatedVideo) {
+      return res.status(404).json({ error: 'Vidéo introuvable.' });
+    }
+    saveFeedToDisk(nextFeed);
+    return res.json(updatedVideo);
+  });
+
   app.post('/api/feed/:id/view', (req, res) => {
     const id = req.params.id;
     let updatedVideo: VideoPost | null = null;
@@ -399,6 +435,21 @@ async function createServer() {
   // Persisted Messages endpoints
   app.get('/api/messages', (_req, res) => {
     return res.json(cachedMessages);
+  });
+
+  app.post('/api/messages/:threadId/read', (req, res) => {
+    const threadId = req.params.threadId;
+    let found = false;
+    const nextThreads = cachedMessages.map((t) => {
+      if (t.id !== threadId) return t;
+      found = true;
+      return { ...t, unreadCount: 0 };
+    });
+    if (!found) {
+      return res.status(404).json({ error: 'Conversation introuvable.' });
+    }
+    saveMessagesToDisk(nextThreads);
+    return res.json(nextThreads);
   });
 
   app.post('/api/messages/:threadId', (req, res) => {
@@ -1122,7 +1173,12 @@ async function createServer() {
 
   const httpServer = http.createServer(app);
 
-  if (process.env.NODE_ENV !== 'production') {
+  const isProduction =
+    process.env.NODE_ENV === 'production' ||
+    process.env.RENDER === 'true' ||
+    process.env.npm_lifecycle_event === 'start';
+
+  if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {

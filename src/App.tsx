@@ -130,6 +130,13 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<AppTab>('home');
   const [homeFeedTab, setHomeFeedTab] = useState<HomeFeedTab>('Pour toi');
+  const [focusedVideoId, setFocusedVideoId] = useState<string | null>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('video');
+    } catch {
+      return null;
+    }
+  });
   const [activeDraft, setActiveDraft] = useState<DraftPost | null>(null);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [userPayModal, setUserPayModal] = useState<{
@@ -344,10 +351,12 @@ export default function App() {
   };
 
   const handleToggleBookmark = (videoId: string) => {
+    let nextBookmarkedState = false;
     setVideos((prev) =>
       prev.map((v) => {
         if (v.id !== videoId) return v;
         const nextSaved = !v.isBookmarked;
+        nextBookmarkedState = nextSaved;
         return {
           ...v,
           isBookmarked: nextSaved,
@@ -355,14 +364,21 @@ export default function App() {
         };
       })
     );
+    fetch(`/api/feed/${encodeURIComponent(videoId)}/bookmark`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bookmarked: nextBookmarkedState }),
+    }).catch(() => {});
   };
 
   const handleToggleFollow = (videoId: string) => {
     let delta = 0;
+    let nextFollowState = false;
     setVideos((prev) =>
       prev.map((v) => {
         if (v.id !== videoId) return v;
         const nextFollow = !v.isFollowed;
+        nextFollowState = nextFollow;
         delta = nextFollow ? 1 : -1;
         return { ...v, isFollowed: nextFollow };
       })
@@ -371,6 +387,11 @@ export default function App() {
       ...prev,
       followingCount: Math.max(0, prev.followingCount + delta),
     }));
+    fetch(`/api/feed/${encodeURIComponent(videoId)}/follow`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ followed: nextFollowState }),
+    }).catch(() => {});
   };
 
   const handleAddComment = (videoId: string, text: string) => {
@@ -519,6 +540,9 @@ export default function App() {
     setThreads((prev) =>
       prev.map((t) => (t.id === threadId ? { ...t, unreadCount: 0 } : t))
     );
+    fetch(`/api/messages/${encodeURIComponent(threadId)}/read`, {
+      method: 'POST',
+    }).catch(() => {});
   };
 
   const handleChangeCountry = (code: EligibleCountryCode) => {
@@ -937,6 +961,8 @@ export default function App() {
             videos={videos}
             mode={activeTab === 'friends' ? 'friends' : 'home'}
             activeFeedTab={homeFeedTab}
+            focusedVideoId={focusedVideoId}
+            onConsumeFocusedVideo={() => setFocusedVideoId(null)}
             onChangeFeedTab={setHomeFeedTab}
             onToggleLike={handleToggleLike}
             onToggleBookmark={handleToggleBookmark}
@@ -962,7 +988,11 @@ export default function App() {
             onOpenCreatorEarnings={() => setActiveTab('creator_earnings')}
             onSwitchAccount={() => setAccountModalOpen(true)}
             onChangeCountry={handleChangeCountry}
-            onSelectVideo={() => setActiveTab('home')}
+            onSelectVideo={(videoId) => {
+              setFocusedVideoId(videoId);
+              setHomeFeedTab('Pour toi');
+              setActiveTab('home');
+            }}
             onLoadDraft={(draftId) => {
               const found = drafts.find((d) => d.id === draftId) ?? null;
               setActiveDraft(found);
@@ -1035,9 +1065,45 @@ export default function App() {
                   })
                     .then((res) => (res.ok ? res.json() : null))
                     .then((updated: CreatorEarningsState | null) => {
-                      if (updated) setCreatorLedger(updated);
+                      if (updated) {
+                        setCreatorLedger(updated);
+                      } else {
+                        setCreatorLedger((prev) => ({
+                          ...prev,
+                          balanceUsd: Math.round((prev.balanceUsd + earnedUsd) * 100) / 100,
+                          videoRewardsUsd: Math.round((prev.videoRewardsUsd + earnedUsd) * 100) / 100,
+                          history: [
+                            {
+                              id: `cr-${Date.now()}`,
+                              date: "Aujourd'hui",
+                              sourceLabel: `Récompense ${profile.monthlyViewsCount.toLocaleString('fr-FR')} vues`,
+                              amountUsd: earnedUsd,
+                              paymentMethodName: 'Solde créateur',
+                              kind: 'earning',
+                            },
+                            ...prev.history,
+                          ],
+                        }));
+                      }
                     })
-                    .catch(() => {});
+                    .catch(() => {
+                      setCreatorLedger((prev) => ({
+                        ...prev,
+                        balanceUsd: Math.round((prev.balanceUsd + earnedUsd) * 100) / 100,
+                        videoRewardsUsd: Math.round((prev.videoRewardsUsd + earnedUsd) * 100) / 100,
+                        history: [
+                          {
+                            id: `cr-${Date.now()}`,
+                            date: "Aujourd'hui",
+                            sourceLabel: `Récompense ${profile.monthlyViewsCount.toLocaleString('fr-FR')} vues`,
+                            amountUsd: earnedUsd,
+                            paymentMethodName: 'Solde créateur',
+                            kind: 'earning',
+                          },
+                          ...prev.history,
+                        ],
+                      }));
+                    });
                 }
               }
             }}

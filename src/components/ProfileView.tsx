@@ -68,7 +68,12 @@ export function ProfileView({
 
   const country = getCountryByCode(profile.countryCode);
 
-  const myVideos = videos.filter((v) => v.isOwner);
+  const myVideos = videos.filter(
+    (v) =>
+      v.authorHandle.toLowerCase() === profile.handle.toLowerCase() ||
+      (profile.handle === '@comtenu1234' && v.isOwner) ||
+      (profile.role === 'owner' && v.isOwner)
+  );
   const savedVideos = videos.filter((v) => v.isBookmarked);
   const likedVideos = videos.filter((v) => v.isLiked);
 
@@ -140,7 +145,24 @@ export function ProfileView({
 
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
+                const profileUrl = `${window.location.origin}/`;
+                if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+                  try {
+                    await navigator.share({
+                      title: `${profile.displayName} (${profile.handle}) · NEXORA`,
+                      url: profileUrl,
+                    });
+                    return;
+                  } catch {
+                    // Fallback to clipboard
+                  }
+                }
+                try {
+                  await navigator.clipboard.writeText(profileUrl);
+                } catch {
+                  // Ignore clipboard unavailability
+                }
                 setShareCopied(true);
                 setTimeout(() => setShareCopied(false), 2000);
               }}
@@ -203,7 +225,12 @@ export function ProfileView({
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5 w-full max-w-lg">
           <button
             type="button"
-            onClick={() => setEditOpen(true)}
+            onClick={() => {
+              setEditName(profile.displayName);
+              setEditHandle(profile.handle);
+              setEditBio(profile.bio);
+              setEditOpen(true);
+            }}
             className="h-10 px-4 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-950 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
           >
             <Edit3 className="w-3.5 h-3.5" />

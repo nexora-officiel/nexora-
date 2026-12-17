@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   ChevronDown,
@@ -27,6 +27,8 @@ interface HomeFeedViewProps {
   videos: VideoPost[];
   mode: 'home' | 'friends';
   activeFeedTab: HomeFeedTab;
+  focusedVideoId?: string | null;
+  onConsumeFocusedVideo?: () => void;
   onChangeFeedTab: (tab: HomeFeedTab) => void;
   onToggleLike: (videoId: string) => void;
   onToggleBookmark: (videoId: string) => void;
@@ -61,6 +63,8 @@ export function HomeFeedView({
   videos,
   mode,
   activeFeedTab,
+  focusedVideoId,
+  onConsumeFocusedVideo,
   onChangeFeedTab,
   onToggleLike,
   onToggleBookmark,
@@ -135,13 +139,46 @@ export function HomeFeedView({
     el.scrollTo({ top: nextIdx * el.clientHeight, behavior: 'smooth' });
   };
 
+  useEffect(() => {
+    if (!focusedVideoId) return;
+    const idx = filteredVideos.findIndex((v) => v.id === focusedVideoId);
+    if (idx >= 0) {
+      setActiveIndex(idx);
+      const el = scrollContainerRef.current;
+      if (el && el.clientHeight > 0) {
+        el.scrollTo({ top: idx * el.clientHeight });
+      }
+      onConsumeFocusedVideo?.();
+    }
+  }, [focusedVideoId, filteredVideos, onConsumeFocusedVideo]);
+
   const togglePlay = (id: string) => {
     setPausedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const triggerShare = (videoId: string) => {
+  const triggerShare = async (videoId: string) => {
     onShareVideo(videoId);
-    setShareToast('Lien vidéo copié · Prêt à partager');
+    const shareUrl = `${window.location.origin}/?video=${encodeURIComponent(videoId)}`;
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: 'NEXORA',
+          text: 'Regarde cette vidéo sur NEXORA :',
+          url: shareUrl,
+        });
+        setShareToast('Vidéo partagée');
+        setTimeout(() => setShareToast(null), 2400);
+        return;
+      } catch {
+        // Fallback to clipboard
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setShareToast('Lien vidéo copié · Prêt à partager');
+    } catch {
+      setShareToast('Partage enregistré');
+    }
     setTimeout(() => setShareToast(null), 2400);
   };
 
@@ -259,8 +296,9 @@ export function HomeFeedView({
               </button>
             </div>
           ) : (
-            filteredVideos.map((video) => {
+            filteredVideos.map((video, idx) => {
               const isPaused = !!pausedIds[video.id];
+              const isCurrentSlide = idx === activeIndex;
               const country = getCountryByCode(video.countryCode);
 
               return (
@@ -278,13 +316,13 @@ export function HomeFeedView({
                         src={video.videoDataUrl}
                         ref={(el) => {
                           if (!el) return;
-                          if (isPaused && !el.paused) {
+                          if ((!isCurrentSlide || isPaused) && !el.paused) {
                             el.pause();
-                          } else if (!isPaused && el.paused) {
+                          } else if (isCurrentSlide && !isPaused && el.paused) {
                             el.play().catch(() => {});
                           }
                         }}
-                        autoPlay
+                        autoPlay={isCurrentSlide}
                         loop
                         muted
                         playsInline
