@@ -1,0 +1,225 @@
+export type EligibleCountryCode =
+  | 'CI'
+  | 'ML'
+  | 'GH'
+  | 'SN'
+  | 'CM'
+  | 'MA'
+  | 'NG'
+  | 'GN'
+  | 'FR'
+  | 'ES'
+  | 'IT'
+  | 'DE'
+  | 'CA'
+  | 'US'
+  | 'BR';
+
+export interface PaymentMethodDef {
+  id: string;
+  name: string;
+  type: 'mobile_money' | 'card' | 'wallet' | 'bank';
+  placeholder: string;
+  inputLabel: string;
+  processingTime: string;
+  accentColor: string;
+}
+
+export interface EligibleCountry {
+  code: EligibleCountryCode;
+  name: string;
+  dialCode: string;
+  currency: string;
+  currencySymbol: string;
+  flag: string;
+  region: string;
+  paymentMethods: PaymentMethodDef[];
+}
+
+export type HomeFeedTab =
+  | 'LIVE'
+  | 'Communauté'
+  | 'Paris'
+  | 'Suivis'
+  | 'Pour toi';
+
+export type AppTab =
+  | 'home'
+  | 'friends'
+  | 'create'
+  | 'messages'
+  | 'profile'
+  | 'studio'
+  | 'monetization'
+  | 'payments'
+  | 'owner_earnings'
+  | 'owner_connect'
+  | 'creator_earnings';
+
+export type CreateMode = 'CAMÉRA' | 'LIVE' | 'CRÉER' | 'PHOTO' | 'TEXTE';
+
+export interface VideoComment {
+  id: string;
+  authorHandle: string;
+  text: string;
+  timeAgo: string;
+  likes: number;
+}
+
+export interface VideoPost {
+  id: string;
+  authorName: string;
+  authorHandle: string;
+  authorAvatar?: string;
+  isOwner?: boolean;
+  isFollowed: boolean;
+  isLive?: boolean;
+  liveViewers?: number;
+  imageUrl?: string;
+  videoDataUrl?: string;
+  svgMarkup?: string;
+  textOverlay?: string;
+  bgGradient?: string;
+  durationSec: number;
+  categories: HomeFeedTab[];
+  isFriendPost?: boolean;
+  description: string;
+  musicTitle: string;
+  likesCount: number;
+  commentsCount: number;
+  bookmarksCount: number;
+  sharesCount: number;
+  viewsCount: number;
+  isLiked: boolean;
+  isBookmarked: boolean;
+  comments: VideoComment[];
+  countryCode: EligibleCountryCode;
+}
+
+export interface DraftPost {
+  id: string;
+  mode: CreateMode;
+  description: string;
+  musicTitle: string;
+  imageUrl?: string;
+  svgMarkup?: string;
+  textOverlay?: string;
+  durationSec: number;
+  savedAt: string;
+}
+
+export interface MessageThread {
+  id: string;
+  name: string;
+  handle: string;
+  lastMessage: string;
+  timeAgo: string;
+  unreadCount: number;
+  category: 'message' | 'activity';
+  messages: Array<{
+    id: string;
+    sender: 'them' | 'me';
+    text: string;
+    time: string;
+  }>;
+}
+
+export interface PaymentTransaction {
+  id: string;
+  methodName: string;
+  accountLabel: string;
+  amount: number;
+  currencySymbol: string;
+  kind: 'retrait' | 'recharge';
+  date: string;
+  status: 'Confirmé';
+}
+
+export type IdentityDocType = 'carte_identite' | 'visa' | 'passeport';
+
+export type UserRole = 'owner' | 'creator';
+
+export interface UserProfile {
+  registered: boolean;
+  role: UserRole;
+  displayName: string;
+  handle: string;
+  bio: string;
+  countryCode: EligibleCountryCode;
+  is18Plus: boolean;
+  followingCount: number;
+  followersCount: number;
+  likesCount: number;
+  monthlyViewsCount: number;
+  monetizationNotifyEnabled: boolean;
+  identityVerified: boolean;
+  identityDocType?: IdentityDocType;
+  identityPhotoDataUrl?: string;
+  identityVerifiedAt?: string;
+  linkedPaymentAccounts: Record<string, string>;
+  preferredPaymentMethodId: string;
+  creatorBalanceLocal: number;
+  transactions: PaymentTransaction[];
+}
+
+export interface CreatorHistoryItem {
+  id: string;
+  date: string;
+  sourceLabel: string;
+  amountUsd: number;
+  paymentMethodName: string;
+  destinationMasked?: string;
+  kind: 'earning' | 'withdrawal';
+}
+
+export interface CreatorEarningsState {
+  creatorHandle: string;
+  creatorName: string;
+  countryCode: EligibleCountryCode;
+  balanceUsd: number;
+  videoRewardsUsd: number;
+  giftsReceivedUsd: number;
+  payoutAccountMasked?: string;
+  payoutMethodName?: string;
+  history: CreatorHistoryItem[];
+}
+
+export type OwnerRevenueCategory =
+  | 'ads'
+  | 'subscriptions'
+  | 'live_gifts'
+  | 'shop';
+
+export interface OwnerHistoryItem {
+  id: string;
+  date: string;
+  payerName: string;
+  category: OwnerRevenueCategory | 'withdrawal';
+  categoryLabel: string;
+  amountUsd: number;
+  originalAmount: number;
+  originalCurrencySymbol: string;
+  paymentMethodName: string;
+  countryCode: EligibleCountryCode;
+  kind: 'incoming' | 'withdrawal';
+  destinationAccount?: string;
+}
+
+export interface OwnerConfig {
+  ownerName: string;
+  ownerCountryCode: EligibleCountryCode;
+  payoutAccounts: Record<string, string>;
+}
+
+export interface OwnerLedgerState {
+  config: OwnerConfig;
+  totalBalanceUsd: number;
+  breakdownUsd: {
+    ads: number;
+    subscriptions: number;
+    live_gifts: number;
+    shop: number;
+  };
+  history: OwnerHistoryItem[];
+}
+
