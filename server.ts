@@ -1545,10 +1545,67 @@ async function createServer() {
     const allowedOwnerEmail = getAllowedOwnerEmail();
 
     if (email && safeEqualStrings(email, allowedOwnerEmail)) {
+      const envOwnerPasscode = process.env.OWNER_PASSCODE?.trim();
+      const ownerAlreadyClaimed =
+        Boolean(envOwnerPasscode) ||
+        Boolean(
+          cachedUsers.ownerAccount &&
+            safeEqualStrings(cachedUsers.ownerAccount.email.toLowerCase(), allowedOwnerEmail)
+        );
+      if (!ownerAlreadyClaimed) {
+        if (password.length < 6) {
+          return res.status(400).json({
+            error:
+              'Choisissez un mot de passe d’au moins 6 caractères pour activer votre compte Propriétaire & Créateur.',
+          });
+        }
+        if (!is18Plus) {
+          return res.status(400).json({
+            error: 'Vous devez avoir au moins 18 ans pour créer un compte sur NEXORA.',
+          });
+        }
+        const { salt, hash } = hashPassword(password);
+        const ownerDisplayName =
+          rawDisplayName || cachedLedger.config.ownerName || 'NEXORA';
+        cachedUsers.ownerAccount = {
+          email: allowedOwnerEmail,
+          displayName: ownerDisplayName,
+          countryCode: countryCode || cachedLedger.config.ownerCountryCode || 'CI',
+          isProfessional: true,
+          proCategory: 'Propriétaire & Fondateur',
+          isVerified: true,
+          passwordSalt: salt,
+          passwordHash: hash,
+          claimedAt: Date.now(),
+        };
+        saveUsersToDisk(cachedUsers);
+        if (ownerDisplayName !== cachedLedger.config.ownerName) {
+          saveLedgerToDisk({
+            ...cachedLedger,
+            config: {
+              ...cachedLedger.config,
+              ownerName: ownerDisplayName,
+              ownerCountryCode: countryCode || cachedLedger.config.ownerCountryCode || 'CI',
+            },
+          });
+        }
+        const ownerSessionUser = enrichSessionUser({
+          role: 'owner',
+          email: allowedOwnerEmail,
+          displayName: ownerDisplayName,
+          handle: '@nexora',
+          countryCode: countryCode || cachedLedger.config.ownerCountryCode || 'CI',
+          is18Plus: true,
+        });
+        const token = signSessionToken(ownerSessionUser);
+        setSessionCookie(req, res, token);
+        return res.json({ ok: true, user: ownerSessionUser, token });
+      }
+
       return res.status(409).json({
         ownerReserved: true,
         error:
-          'Cet e-mail est votre compte Propriétaire NEXORA. Connectez-vous avec votre mot de passe ci-dessous : il inclut déjà toutes les fonctionnalités Créateur (publier vidéos, stories, LIVE et Studio).',
+          'Votre compte Propriétaire NEXORA est déjà activé. Connectez-vous avec votre mot de passe : il inclut déjà toutes les fonctionnalités Créateur (publier vidéos, stories, LIVE et Studio).',
       });
     }
 
@@ -1584,7 +1641,12 @@ async function createServer() {
     let handle = '';
     if (rawHandle) {
       handle = normalizeCreatorHandle(rawHandle);
-      if (handle.length < 3 || handle === '@nexora') {
+      if (handle === '@nexora') {
+        return res.status(400).json({
+          error: 'L’identifiant @nexora est réservé au compte officiel du Propriétaire.',
+        });
+      }
+      if (handle.length < 3) {
         return res.status(400).json({
           error: 'Identifiant invalide (minimum 3 caractères, ex: @moncompte).',
         });
@@ -1710,8 +1772,15 @@ async function createServer() {
           cachedUsers.ownerAccount.passwordSalt,
           cachedUsers.ownerAccount.passwordHash
         );
-      } else if (password.length >= 6) {
+      } else {
         // First-run owner claim strictly bound to allowedOwnerEmail
+        if (password.length < 6) {
+          return res.status(400).json({
+            ownerReserved: true,
+            error:
+              'Première configuration propriétaire : choisissez un mot de passe d’au moins 6 caractères.',
+          });
+        }
         const { salt, hash } = hashPassword(password);
         cachedUsers.ownerAccount = {
           email: allowedOwnerEmail,

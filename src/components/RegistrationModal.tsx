@@ -154,12 +154,14 @@ export function RegistrationModal({
     }
   });
   const [errorMsg, setErrorMsg] = useState('');
+  const [infoMsg, setInfoMsg] = useState('');
   const [verifying, setVerifying] = useState(false);
 
   useBackHandler(countryPickerOpen, () => setCountryPickerOpen(false));
   useBackHandler(helpOpen, () => setHelpOpen(false));
   useBackHandler(screen !== 'landing', () => {
     setErrorMsg('');
+    setInfoMsg('');
     setScreen('landing');
   });
 
@@ -225,6 +227,22 @@ export function RegistrationModal({
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (screen !== 'owner') return;
+    let active = true;
+    apiFetch('/api/auth/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { ownerClaimed?: boolean } | null) => {
+        if (active && data && typeof data.ownerClaimed === 'boolean') {
+          setOwnerClaimed(data.ownerClaimed);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [screen]);
 
   useEffect(() => {
     const onOAuthMessage = async (event: MessageEvent) => {
@@ -382,6 +400,7 @@ export function RegistrationModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+    setInfoMsg('');
 
     if (screen === 'owner') {
       const cleanEmail = ownerEmail.trim().toLowerCase();
@@ -552,7 +571,12 @@ export function RegistrationModal({
       if (!res.ok || !data?.user || !data.token) {
         if (data?.ownerReserved && screen === 'register') {
           setOwnerEmail(email.trim().toLowerCase());
+          setInfoMsg(
+            data.error ||
+              'Votre compte Propriétaire NEXORA inclut déjà toutes les fonctionnalités Créateur. Connectez-vous avec votre mot de passe.'
+          );
           setScreen('owner');
+          return;
         }
         setErrorMsg(
           data?.error ||
@@ -604,6 +628,7 @@ export function RegistrationModal({
             type="button"
             onClick={() => {
               setErrorMsg('');
+              setInfoMsg('');
               setScreen('landing');
             }}
             aria-label="Retour"
@@ -1196,6 +1221,14 @@ export function RegistrationModal({
           {/* Sticky Submit Footer */}
           <div className="shrink-0 border-t border-neutral-100 bg-white px-6 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))]">
             <div className="w-full max-w-md mx-auto space-y-2.5">
+              {infoMsg && (
+                <p
+                  role="status"
+                  className="text-xs font-semibold text-cyan-800 bg-[#20D5EC]/15 px-3.5 py-2.5 rounded-2xl"
+                >
+                  {infoMsg}
+                </p>
+              )}
               {errorMsg && (
                 <p
                   role="alert"

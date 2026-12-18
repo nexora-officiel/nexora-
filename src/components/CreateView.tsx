@@ -75,7 +75,7 @@ interface CreateViewProps {
     effectLabel?: string;
     duetFromHandle?: string;
     durationSec: number;
-  }) => Promise<boolean>;
+  }) => Promise<{ ok: boolean; error?: string }>;
   onPublishStory: (payload: {
     mediaType: 'image' | 'video' | 'text';
     imageUrl?: string;
@@ -83,7 +83,7 @@ interface CreateViewProps {
     textOverlay?: string;
     filterCss?: string;
     bgGradient?: string;
-  }) => Promise<boolean>;
+  }) => Promise<{ ok: boolean; error?: string }>;
   onSaveDraft: (draft: Omit<DraftPost, 'id' | 'savedAt'>) => void;
   onLoadDraft: (draft: DraftPost) => void;
   onClose: () => void;
@@ -602,15 +602,15 @@ export function CreateView({
           : uploadedImage
             ? 'image'
             : 'text';
-        const ok = await onPublishStory({
+        const result = await onPublishStory({
           mediaType,
           imageUrl: mediaType === 'image' ? uploadedImage : undefined,
           videoUrl: mediaType === 'video' ? uploadedVideoUrl : undefined,
           textOverlay: textOverlay.trim() || description.trim() || undefined,
           filterCss: activeFilter.css || undefined,
         });
-        if (!ok) {
-          setStatusMsg('Publication de story impossible.');
+        if (!result.ok) {
+          setStatusMsg(result.error || 'Publication de story impossible.');
         } else {
           setPublishSheetOpen(false);
         }
@@ -658,7 +658,7 @@ export function CreateView({
 
     setPublishing(true);
     try {
-      const ok = await onPublish({
+      const result = await onPublish({
         mode,
         description: finalDescription,
         musicTitle:
@@ -666,10 +666,7 @@ export function CreateView({
             ? 'Son original · NEXORA'
             : selectedSound,
         imageUrl: mode === 'TEXTE' || mode === 'CRÉER' ? undefined : uploadedImage,
-        videoUrl:
-          mode === 'CAMÉRA' || mode === 'MONTAGE' || mode === 'MODÈLES'
-            ? uploadedVideoUrl
-            : undefined,
+        videoUrl: mode === 'TEXTE' || mode === 'CRÉER' ? undefined : uploadedVideoUrl,
         svgMarkup: mode === 'CRÉER' ? svgMarkup : undefined,
         textOverlay:
           mode === 'TEXTE' || mode === 'MONTAGE' ? textOverlay.trim() || undefined : undefined,
@@ -686,8 +683,8 @@ export function CreateView({
         duetFromHandle: duetSource?.video.authorHandle,
         durationSec,
       });
-      if (!ok) {
-        setStatusMsg('Publication impossible. Vérifiez votre connexion.');
+      if (!result.ok) {
+        setStatusMsg(result.error || 'Publication impossible. Vérifiez votre connexion.');
       } else {
         onClearDuetSource?.();
         setPublishSheetOpen(false);
@@ -715,15 +712,15 @@ export function CreateView({
         : uploadedImage
           ? 'image'
           : 'text';
-      const ok = await onPublishStory({
+      const result = await onPublishStory({
         mediaType,
         imageUrl: mediaType === 'image' ? uploadedImage : undefined,
         videoUrl: mediaType === 'video' ? uploadedVideoUrl : undefined,
         textOverlay: textOverlay.trim() || undefined,
         filterCss: activeFilterCss,
       });
-      if (!ok) {
-        setStatusMsg('Publication de story impossible.');
+      if (!result.ok) {
+        setStatusMsg(result.error || 'Publication de story impossible.');
       } else {
         setStatusMsg('Story publiée pour 24h !');
         setTimeout(() => setStatusMsg(null), 2000);

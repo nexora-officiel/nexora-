@@ -1258,10 +1258,10 @@ export default function App() {
     effectLabel?: string;
     duetFromHandle?: string;
     durationSec: number;
-  }): Promise<boolean> => {
+  }): Promise<{ ok: boolean; error?: string }> => {
     if (!isAuthenticated) {
       setAccountModalOpen(true);
-      return false;
+      return { ok: false, error: 'Veuillez vous connecter avant de publier.' };
     }
     const res = await apiFetch('/api/feed', {
       method: 'POST',
@@ -1294,12 +1294,15 @@ export default function App() {
       }),
     }).catch(() => null);
 
-    if (!res) return false;
+    if (!res) return { ok: false, error: 'Impossible de contacter le serveur.' };
     if (res.status === 401) {
       setAccountModalOpen(true);
-      return false;
+      return { ok: false, error: 'Session expirée : reconnectez-vous.' };
     }
-    if (!res.ok) return false;
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => null)) as { error?: string } | null;
+      return { ok: false, error: errBody?.error || 'Publication impossible.' };
+    }
 
     const saved = (await res.json()) as VideoPost;
     setVideos((prev) => [saved, ...prev]);
@@ -1309,7 +1312,7 @@ export default function App() {
     setHomeFeedTab(payload.mode === 'LIVE' ? 'LIVE' : 'Pour toi');
     setFocusedVideoId(saved.id);
     setActiveTab('home');
-    return true;
+    return { ok: true };
   };
 
   const handlePublishStory = async (payload: {
@@ -1319,10 +1322,10 @@ export default function App() {
     textOverlay?: string;
     filterCss?: string;
     bgGradient?: string;
-  }): Promise<boolean> => {
+  }): Promise<{ ok: boolean; error?: string }> => {
     if (!isAuthenticated) {
       setAccountModalOpen(true);
-      return false;
+      return { ok: false, error: 'Veuillez vous connecter pour publier une story.' };
     }
     const res = await apiFetch('/api/stories', {
       method: 'POST',
@@ -1330,19 +1333,22 @@ export default function App() {
       body: JSON.stringify(payload),
     }).catch(() => null);
 
-    if (!res) return false;
+    if (!res) return { ok: false, error: 'Impossible de contacter le serveur.' };
     if (res.status === 401) {
       setAccountModalOpen(true);
-      return false;
+      return { ok: false, error: 'Session expirée : reconnectez-vous.' };
     }
-    if (!res.ok) return false;
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => null)) as { error?: string } | null;
+      return { ok: false, error: errBody?.error || 'Publication de story impossible.' };
+    }
 
     const saved = (await res.json()) as StoryItem;
     setStories((prev) => [saved, ...prev]);
     setCreateInitialMode('CAMÉRA');
     setActiveTab('friends');
     setStoryViewerIndex(0);
-    return true;
+    return { ok: true };
   };
 
   const handleDeleteStory = async (storyId: string) => {
@@ -1748,9 +1754,7 @@ export default function App() {
             {[
               { id: 'home' as AppTab, label: 'Accueil', icon: Home },
               { id: 'friends' as AppTab, label: 'Amis', icon: Users },
-              ...(profile.role === 'owner'
-                ? []
-                : [{ id: 'create' as AppTab, label: 'Créer', icon: Plus }]),
+              { id: 'create' as AppTab, label: 'Créer', icon: Plus },
               {
                 id: 'messages' as AppTab,
                 label: 'Messages',
