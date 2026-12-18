@@ -2115,6 +2115,7 @@ export default function App() {
               initialMode={createInitialMode}
               duetSource={duetSource}
               onClearDuetSource={() => setDuetSource(null)}
+              currentUserAvatar={profile.avatarUrl}
               isAuthenticated={isAuthenticated}
               onRequireAuth={() => setAccountModalOpen(true)}
               onStartLive={handleStartLive}

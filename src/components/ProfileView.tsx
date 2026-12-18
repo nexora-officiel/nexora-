@@ -5,7 +5,9 @@ import {
   BarChart3,
   Bookmark,
   Briefcase,
+  Calendar,
   Camera,
+  ChevronDown,
   ChevronRight,
   Clapperboard,
   Clock,
@@ -17,6 +19,7 @@ import {
   Grid3X3,
   Heart,
   Loader2,
+  Lock,
   LogIn,
   LogOut,
   Megaphone,
@@ -25,6 +28,7 @@ import {
   Play,
   Plus,
   QrCode,
+  Repeat2,
   Search,
   Settings,
   Settings2,
@@ -35,6 +39,7 @@ import {
   Trash2,
   UserCheck,
   UserMinus,
+  UserPlus,
   Users,
   Wallet,
   X,
@@ -97,7 +102,7 @@ interface ProfileViewProps {
   onStartChatWithPerson?: (person: CreatorDirectoryItem) => void;
 }
 
-type ProfileSubTab = 'videos' | 'drafts' | 'saved' | 'liked';
+type ProfileSubTab = 'videos' | 'drafts' | 'reposted' | 'saved' | 'liked';
 
 export function ProfileView({
   profile,
@@ -223,15 +228,18 @@ export function ProfileView({
       v.authorHandle.toLowerCase() === profile.handle.toLowerCase() ||
       (profile.role === 'owner' && v.isOwner)
   );
+  const repostedVideos = videos.filter((v) => Boolean(v.isReposted));
   const savedVideos = videos.filter((v) => v.isBookmarked);
   const likedVideos = videos.filter((v) => v.isLiked);
 
   const displayedVideos =
     subTab === 'videos'
       ? myVideos
-      : subTab === 'saved'
-        ? savedVideos
-        : likedVideos;
+      : subTab === 'reposted'
+        ? repostedVideos
+        : subTab === 'saved'
+          ? savedVideos
+          : likedVideos;
 
   const canManageVideo = (vid: VideoPost) => {
     if (!isAuthenticated) return false;
@@ -315,221 +323,9 @@ export function ProfileView({
 
   return (
     <div className="min-h-[calc(100dvh-64px)] bg-white text-neutral-950 pb-28">
-      {/* Top Header */}
-      <header className="sticky top-0 z-20 bg-white border-b border-neutral-100 pt-[env(safe-area-inset-top)]">
-        <div className="max-w-4xl mx-auto h-14 px-3 sm:px-4 flex items-center justify-between gap-2">
-          {isOwnerAccount ? (
-            <div className="w-10 shrink-0" aria-hidden="true" />
-          ) : (
-            <button
-              type="button"
-              onClick={onAddStoryClick}
-              className="min-h-[38px] px-3 rounded-xl bg-gradient-to-r from-[#25F4EE]/15 to-[#FE2C55]/15 hover:from-[#25F4EE]/25 hover:to-[#FE2C55]/25 border border-[#FE2C55]/30 text-xs font-bold text-neutral-950 inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5 text-[#FE2C55]" />
-              <span>Story</span>
-            </button>
-          )}
-
-          <h1 className="font-display font-bold text-sm sm:text-base tracking-tight truncate inline-flex items-center gap-1.5">
-            <span className="truncate">{profile.displayName}</span>
-            {isVerifiedAccount && <VerifiedBadge size={15} />}
-          </h1>
-
-          <div className="flex items-center gap-1 shrink-0">
-            <PWAInstallButton compact />
-
-            <button
-              type="button"
-              onClick={onSwitchAccount}
-              aria-label="Changer de compte"
-              className="h-9 px-2.5 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-xs font-semibold text-black inline-flex items-center gap-1 cursor-pointer"
-            >
-              <LogIn className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">
-                {isAuthenticated ? 'Compte' : 'Connexion'}
-              </span>
-            </button>
-
-            {isAuthenticated && (
-              <button
-                type="button"
-                onClick={onLogout}
-                aria-label="Se déconnecter"
-                title="Se déconnecter"
-                className="w-9 h-9 rounded-xl hover:bg-neutral-100 flex items-center justify-center text-neutral-700 cursor-pointer"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={async () => {
-                const profileUrl = `${window.location.origin}/`;
-                if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-                  try {
-                    await navigator.share({
-                      title: `${profile.displayName} (${profile.handle}) · NEXORA`,
-                      url: profileUrl,
-                    });
-                    return;
-                  } catch {
-                    // Fallback to clipboard
-                  }
-                }
-                try {
-                  await navigator.clipboard.writeText(profileUrl);
-                } catch {
-                  // Ignore clipboard unavailability
-                }
-                setShareCopied(true);
-                setTimeout(() => setShareCopied(false), 2000);
-              }}
-              aria-label="Partager le profil"
-              className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl hover:bg-neutral-100 cursor-pointer"
-            >
-              <Share2 className="w-5 h-5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setProfileDrawerOpen(true)}
-              aria-label="Menu du profil"
-              title="Menu du profil"
-              className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-neutral-100 cursor-pointer"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {shareCopied && (
-        <div className="max-w-md mx-auto mt-3 px-4">
-          <div className="py-2 px-4 rounded-xl bg-neutral-950 text-white text-xs font-semibold text-center">
-            Lien du profil {profile.handle} copié !
-          </div>
-        </div>
-      )}
-
-      {/* Profile Identity & Stats */}
-      <div className="max-w-4xl mx-auto px-4 pt-6 pb-5 flex flex-col items-center text-center">
-        <div className="relative inline-flex items-center justify-center">
-          <button
-            type="button"
-            onClick={() => {
-              if (userStories.length > 0) {
-                onOpenStory(userStories[0].id);
-              } else {
-                setEditName(profile.displayName);
-                setEditBio(profile.bio);
-                setEditAvatar(profile.avatarUrl);
-                setEditIsPro(isProAccount);
-                setEditProCategory(
-                  profile.proCategory || (isOwnerAccount ? 'Propriétaire & Fondateur' : 'Créateur vidéo')
-                );
-                setEditIsVerified(isVerifiedAccount);
-                setEditOpen(true);
-              }
-            }}
-            aria-label={userStories.length > 0 ? 'Voir ma story' : 'Modifier la photo de profil'}
-            className={`rounded-full p-[3px] cursor-pointer transition-transform active:scale-95 ${
-              userStories.length > 0
-                ? 'bg-gradient-to-tr from-[#25F4EE] via-[#FE2C55] to-amber-400'
-                : 'bg-neutral-200'
-            }`}
-          >
-            <div className="w-[92px] h-[92px] rounded-full overflow-hidden bg-black border-2 border-white flex items-center justify-center">
-              {profile.avatarUrl ? (
-                <img
-                  src={profile.avatarUrl}
-                  alt={profile.displayName}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <NexoraAvatarCrest size={88} />
-              )}
-            </div>
-          </button>
-
-          {!isOwnerAccount && (
-            <button
-              type="button"
-              onClick={onAddStoryClick}
-              aria-label="Ajouter une story"
-              title="Ajouter une story"
-              className="absolute -bottom-0.5 -right-0.5 w-7 h-7 rounded-full bg-[#25F4EE] hover:bg-[#19d6d0] text-black border-2 border-white flex items-center justify-center shadow cursor-pointer"
-            >
-              <Plus className="w-4 h-4" strokeWidth={3} />
-            </button>
-          )}
-        </div>
-
-        {userStories.length > 0 && (
-          <button
-            type="button"
-            onClick={() => onOpenStory(userStories[0].id)}
-            className="mt-2 text-[11px] font-bold text-[#FE2C55] hover:underline cursor-pointer"
-          >
-            Voir ma story ({userStories.length})
-          </button>
-        )}
-
-        <h2 className="mt-3 font-display font-extrabold text-xl text-neutral-950 inline-flex items-center justify-center gap-1.5">
-          <span>{profile.displayName}</span>
-          {isVerifiedAccount && <VerifiedBadge size={18} />}
-        </h2>
-        <p className="text-sm font-medium text-neutral-600 mt-0.5">
-          {profile.handle}
-        </p>
-        {isProAccount && (
-          <p className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-700">
-            <Briefcase className="w-3.5 h-3.5 text-[#20D5EC]" />
-            <span>
-              Compte Professionnel ·{' '}
-              {profile.proCategory ||
-                (isOwnerAccount ? 'Propriétaire & Fondateur' : 'Créateur vidéo')}
-            </span>
-          </p>
-        )}
-
-        {/* Stats Row (3 columns: Suivis, Abonnés, J'aime) */}
-        <div className="mt-4 grid grid-cols-3 gap-8">
-          <button
-            type="button"
-            onClick={() => setSocialModalTab('following')}
-            className="flex flex-col items-center hover:opacity-75 cursor-pointer"
-          >
-            <span className="font-display font-bold text-lg text-neutral-950 font-mono-num">
-              {formatStat(followingCountDisplay)}
-            </span>
-            <span className="text-xs text-neutral-500">Suivis</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSocialModalTab('followers')}
-            className="flex flex-col items-center hover:opacity-75 cursor-pointer"
-          >
-            <span className="font-display font-bold text-lg text-neutral-950 font-mono-num">
-              {formatStat(followersCountDisplay)}
-            </span>
-            <span className="text-xs text-neutral-500">Abonnés</span>
-          </button>
-          <div className="flex flex-col items-center">
-            <span className="font-display font-bold text-lg text-neutral-950 font-mono-num">
-              {formatStat(profile.likesCount)}
-            </span>
-            <span className="text-xs text-neutral-500">J&apos;aime</span>
-          </div>
-        </div>
-
-        <p className="mt-3 text-sm font-medium text-neutral-800">
-          {profile.bio}
-        </p>
-
-        {/* Primary Action Buttons (Programme de récompenses déplacé dans NEXORA Studio) */}
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5 w-full max-w-lg">
+      {/* Top Header matching TikTok profile screenshot */}
+      <header className="sticky top-0 z-20 bg-white pt-[env(safe-area-inset-top)]">
+        <div className="max-w-4xl mx-auto h-13 px-4 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => {
@@ -538,23 +334,193 @@ export function ProfileView({
               setEditAvatar(profile.avatarUrl);
               setEditIsPro(isProAccount);
               setEditProCategory(
-                profile.proCategory || (isOwnerAccount ? 'Propriétaire & Fondateur' : 'Créateur vidéo')
+                profile.proCategory ||
+                  (isOwnerAccount ? 'Propriétaire & Fondateur' : 'Créateur vidéo')
               );
               setEditIsVerified(isVerifiedAccount);
               setEditOpen(true);
             }}
-            className="h-10 px-4 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-950 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            aria-label="Modifier le profil"
+            className="w-10 h-10 -ml-2 flex items-center justify-center rounded-full hover:bg-neutral-100 cursor-pointer"
           >
-            <Edit3 className="w-3.5 h-3.5" />
-            <span>Modifier le profil</span>
+            <Edit3 className="w-5 h-5 text-neutral-950" />
           </button>
 
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenStudio}
+              aria-label="NEXORA Studio"
+              title="NEXORA Studio"
+              className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-neutral-100 cursor-pointer"
+            >
+              <Calendar className="w-5 h-5 text-neutral-950" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSocialModalTab('discover')}
+              aria-label="Découvrir des amis"
+              title="Découvrir des amis"
+              className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-neutral-100 cursor-pointer"
+            >
+              <UserPlus className="w-5 h-5 text-neutral-950" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setProfileDrawerOpen(true)}
+              aria-label="Menu du profil"
+              title="Menu du profil"
+              className="w-10 h-10 -mr-2 flex items-center justify-center rounded-full hover:bg-neutral-100 cursor-pointer"
+            >
+              <Menu className="w-6 h-6 text-neutral-950" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {shareCopied && (
+        <div className="max-w-md mx-auto mt-2 px-4">
+          <div className="py-2 px-4 rounded-xl bg-neutral-950 text-white text-xs font-semibold text-center">
+            Lien du profil {profile.handle} copié !
+          </div>
+        </div>
+      )}
+
+      {/* Asymmetric TikTok Profile Identity */}
+      <div className="max-w-4xl mx-auto px-4 pt-3 pb-4 space-y-3">
+        <div className="flex items-start justify-between gap-4">
+          {/* Left: Name + @handle + 3 Stats */}
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <button
+              type="button"
+              onClick={onSwitchAccount}
+              className="max-w-full inline-flex items-center gap-1 font-display font-extrabold text-[26px] leading-tight text-neutral-950 cursor-pointer text-left"
+            >
+              <span className="truncate">{profile.displayName}</span>
+              {isVerifiedAccount && <VerifiedBadge size={18} />}
+              <ChevronDown className="w-4 h-4 text-neutral-800 shrink-0" />
+            </button>
+
+            <p className="text-sm font-medium text-neutral-500 truncate">
+              {profile.handle}
+            </p>
+
+            <div className="pt-2 flex items-center gap-6">
+              <button
+                type="button"
+                onClick={() => setSocialModalTab('following')}
+                className="flex flex-col items-start hover:opacity-75 cursor-pointer"
+              >
+                <span className="font-display font-extrabold text-lg text-neutral-950 font-mono-num leading-tight">
+                  {formatStat(followingCountDisplay)}
+                </span>
+                <span className="text-xs text-neutral-500">Suivis</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSocialModalTab('followers')}
+                className="flex flex-col items-start hover:opacity-75 cursor-pointer"
+              >
+                <span className="font-display font-extrabold text-lg text-neutral-950 font-mono-num leading-tight">
+                  {formatStat(followersCountDisplay)}
+                </span>
+                <span className="text-xs text-neutral-500">Abonnés</span>
+              </button>
+
+              <div className="flex flex-col items-start">
+                <span className="font-display font-extrabold text-lg text-neutral-950 font-mono-num leading-tight">
+                  {formatStat(profile.likesCount)}
+                </span>
+                <span className="text-xs text-neutral-500">J&apos;aime</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Right: Speech bubble + Avatar with cyan ring & + badge */}
+          <div className="relative flex flex-col items-center shrink-0 pt-5">
+            {!isOwnerAccount && (
+              <button
+                type="button"
+                onClick={onAddStoryClick}
+                className="absolute -top-0.5 right-0 px-2.5 py-1 rounded-2xl bg-neutral-100 border border-neutral-200/80 text-[10px] font-semibold text-neutral-600 leading-tight shadow-xs whitespace-nowrap cursor-pointer"
+              >
+                Dis-nous tout
+              </button>
+            )}
+
+            <div className="relative inline-flex items-center justify-center">
+              <button
+                type="button"
+                onClick={() => {
+                  if (userStories.length > 0) {
+                    onOpenStory(userStories[0].id);
+                  } else {
+                    setEditName(profile.displayName);
+                    setEditBio(profile.bio);
+                    setEditAvatar(profile.avatarUrl);
+                    setEditIsPro(isProAccount);
+                    setEditProCategory(
+                      profile.proCategory ||
+                        (isOwnerAccount ? 'Propriétaire & Fondateur' : 'Créateur vidéo')
+                    );
+                    setEditIsVerified(isVerifiedAccount);
+                    setEditOpen(true);
+                  }
+                }}
+                aria-label={
+                  userStories.length > 0 ? 'Voir ma story' : 'Modifier la photo de profil'
+                }
+                className={`rounded-full p-[3px] cursor-pointer active:scale-95 ${
+                  userStories.length > 0
+                    ? 'bg-gradient-to-tr from-[#25F4EE] via-[#FE2C55] to-amber-400'
+                    : 'bg-[#20D5EC]/70'
+                }`}
+              >
+                <div className="w-[82px] h-[82px] rounded-full overflow-hidden bg-black border-2 border-white flex items-center justify-center">
+                  {profile.avatarUrl ? (
+                    <img
+                      src={profile.avatarUrl}
+                      alt={profile.displayName}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <NexoraAvatarCrest size={78} />
+                  )}
+                </div>
+              </button>
+
+              {!isOwnerAccount && (
+                <button
+                  type="button"
+                  onClick={onAddStoryClick}
+                  aria-label="Ajouter une story"
+                  className="absolute -bottom-0.5 -right-0.5 w-7 h-7 rounded-full bg-[#20D5EC] hover:bg-[#19c3d8] text-white border-2 border-white flex items-center justify-center shadow cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" strokeWidth={3} />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Bio */}
+        {profile.bio && (
+          <p className="text-sm text-neutral-900 whitespace-pre-line leading-snug">
+            {profile.bio}
+          </p>
+        )}
+
+        {/* Primary Pill Button: NEXORA Studio */}
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={onOpenStudio}
-            className="h-10 px-5 rounded-xl bg-[#FE2C55] hover:bg-[#e8244b] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+            className="h-9 px-3.5 rounded-full bg-white hover:bg-neutral-50 border border-neutral-200 text-neutral-950 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <Sparkles className="w-3.5 h-3.5" />
+            <Sparkles className="w-3.5 h-3.5 text-[#FE2C55]" />
             <span>NEXORA Studio</span>
           </button>
 
@@ -562,38 +528,76 @@ export function ProfileView({
             <button
               type="button"
               onClick={onOpenOwnerEarnings}
-              className="h-10 px-4 rounded-xl bg-black hover:bg-neutral-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="h-9 px-3.5 rounded-full bg-black text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Wallet className="w-3.5 h-3.5" />
-              <span>Mes Gains - Propriétaire</span>
+              <span>Paiements Propriétaire</span>
             </button>
           ) : (
-            <>
-              <button
-                type="button"
-                onClick={onOpenCreatorEarnings}
-                className="h-10 px-4 rounded-xl bg-black hover:bg-neutral-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <Wallet className="w-3.5 h-3.5" />
-                <span>Mes Gains</span>
-              </button>
-              {onOpenRewards && (
-                <button
-                  type="button"
-                  onClick={onOpenRewards}
-                  className="h-10 px-4 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-950 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <BarChart3 className="w-3.5 h-3.5 text-[#FE2C55]" />
-                  <span>Récompenses</span>
-                </button>
-              )}
-            </>
+            <button
+              type="button"
+              onClick={onOpenCreatorEarnings}
+              className="h-9 px-3.5 rounded-full bg-neutral-100 hover:bg-neutral-200 text-neutral-900 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Wallet className="w-3.5 h-3.5" />
+              <span>Portefeuille</span>
+            </button>
           )}
         </div>
 
-        <div className="mt-3 w-full max-w-xs">
-          <PWAInstallButton compact label="Installer sur Android" />
-        </div>
+        {/* Story Highlights Strip (+ Nouveau + real stories) */}
+        {!isOwnerAccount && (
+          <div className="flex items-start gap-3 overflow-x-auto no-scrollbar pt-1 pb-1">
+            <button
+              type="button"
+              onClick={onAddStoryClick}
+              className="flex flex-col items-center gap-1.5 shrink-0 cursor-pointer"
+            >
+              <span className="w-16 h-16 rounded-2xl bg-neutral-50 border border-neutral-200 flex items-center justify-center">
+                <Plus className="w-6 h-6 text-neutral-950" />
+              </span>
+              <span className="text-[11px] font-medium text-neutral-800">
+                Nouveau
+              </span>
+            </button>
+
+            {userStories.map((st, idx) => (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => onOpenStory(st.id)}
+                className="flex flex-col items-center gap-1.5 shrink-0 cursor-pointer"
+              >
+                <span className="w-16 h-16 rounded-2xl p-[2px] bg-gradient-to-tr from-[#20D5EC] to-[#FE2C55] flex items-center justify-center overflow-hidden">
+                  <span className="w-full h-full rounded-[14px] overflow-hidden bg-neutral-900 border border-white flex items-center justify-center">
+                    {st.imageUrl ? (
+                      <img
+                        src={st.imageUrl}
+                        alt={st.textOverlay || `Story ${idx + 1}`}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : st.videoUrl ? (
+                      <video
+                        src={st.videoUrl}
+                        muted
+                        playsInline
+                        preload="none"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <span className="text-[10px] font-bold text-white px-1 text-center line-clamp-2">
+                        {st.textOverlay || 'Story'}
+                      </span>
+                    )}
+                  </span>
+                </span>
+                <span className="text-[11px] font-medium text-neutral-800 max-w-[64px] truncate">
+                  {st.textOverlay || 'Temps fort'}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {isOwnerAccount && ownerLedger ? (
@@ -679,60 +683,34 @@ export function ProfileView({
         </div>
       ) : (
         <>
-      {/* Sub-navigation Tabs */}
-      <div className="border-y border-neutral-200 bg-white sticky top-14 z-10">
-        <div className="max-w-4xl mx-auto grid grid-cols-4">
-          <button
-            type="button"
-            onClick={() => setSubTab('videos')}
-            className={`h-11 flex items-center justify-center gap-1.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
-              subTab === 'videos'
-                ? 'border-neutral-950 text-neutral-950'
-                : 'border-transparent text-neutral-400 hover:text-neutral-700'
-            }`}
-          >
-            <Grid3X3 className="w-4 h-4" />
-            <span className="hidden sm:inline">Vidéos ({myVideos.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSubTab('drafts')}
-            className={`h-11 flex items-center justify-center gap-1.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
-              subTab === 'drafts'
-                ? 'border-neutral-950 text-neutral-950'
-                : 'border-transparent text-neutral-400 hover:text-neutral-700'
-            }`}
-          >
-            <FileEdit className="w-4 h-4" />
-            <span className="hidden sm:inline">Brouillons ({drafts.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSubTab('saved')}
-            className={`h-11 flex items-center justify-center gap-1.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
-              subTab === 'saved'
-                ? 'border-neutral-950 text-neutral-950'
-                : 'border-transparent text-neutral-400 hover:text-neutral-700'
-            }`}
-          >
-            <Bookmark className="w-4 h-4" />
-            <span className="hidden sm:inline">Enregistrées ({savedVideos.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSubTab('liked')}
-            className={`h-11 flex items-center justify-center gap-1.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
-              subTab === 'liked'
-                ? 'border-neutral-950 text-neutral-950'
-                : 'border-transparent text-neutral-400 hover:text-neutral-700'
-            }`}
-          >
-            <Heart className="w-4 h-4" />
-            <span className="hidden sm:inline">J&apos;aime ({likedVideos.length})</span>
-          </button>
+      {/* 5-icon Sub-navigation Tabs matching TikTok profile screenshot */}
+      <div className="border-b border-neutral-200 bg-white sticky top-13 z-10">
+        <div className="max-w-4xl mx-auto grid grid-cols-5">
+          {[
+            { id: 'videos' as ProfileSubTab, label: 'Vidéos', icon: Grid3X3 },
+            { id: 'drafts' as ProfileSubTab, label: 'Privées / Brouillons', icon: Lock },
+            { id: 'reposted' as ProfileSubTab, label: 'Rediffusions', icon: Repeat2 },
+            { id: 'saved' as ProfileSubTab, label: 'Favoris', icon: Bookmark },
+            { id: 'liked' as ProfileSubTab, label: "J'aime", icon: Heart },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const active = subTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-label={tab.label}
+                onClick={() => setSubTab(tab.id)}
+                className={`h-11 flex items-center justify-center border-b-2 transition-colors cursor-pointer ${
+                  active
+                    ? 'border-neutral-950 text-neutral-950'
+                    : 'border-transparent text-neutral-400 hover:text-neutral-700'
+                }`}
+              >
+                <Icon className="w-5 h-5" />
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -799,7 +777,13 @@ export function ProfileView({
           )
         ) : displayedVideos.length === 0 ? (
           <div className="py-16 text-center text-sm text-neutral-500">
-            Aucune vidéo dans cette section pour le moment.
+            {subTab === 'reposted'
+              ? 'Aucune vidéo rediffusée pour le moment.'
+              : subTab === 'saved'
+                ? 'Aucune vidéo enregistrée en favoris.'
+                : subTab === 'liked'
+                  ? 'Aucune vidéo aimée pour le moment.'
+                  : 'Aucune vidéo publiée pour le moment.'}
           </div>
         ) : (
           <div className="grid grid-cols-3 gap-1 sm:gap-3">
@@ -842,14 +826,6 @@ export function ProfileView({
                             USE_PROFILES: { svg: true },
                           }),
                         }}
-                      />
-                    ) : vid.imageUrl ? (
-                      <img
-                        src={vid.imageUrl}
-                        alt={vid.description}
-                        loading="lazy"
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       />
                     ) : (
                       <div className="w-full h-full bg-gradient-to-br from-neutral-900 to-[#FE2C55]/40 flex items-center justify-center p-3 text-white text-xs font-bold text-center">

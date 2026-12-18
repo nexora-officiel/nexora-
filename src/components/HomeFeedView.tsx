@@ -851,9 +851,9 @@ export function HomeFeedView({
     <div className="relative w-full h-[calc(100dvh-64px)] bg-black text-white flex overflow-hidden">
       {/* Main Vertical Snap-Scroll Video Viewport */}
       <div className="relative flex-1 h-full flex items-center justify-center bg-black">
-        {/* Top Overlay Bar: LIVE | Communauté | Explorer | Suivis | Pour toi + Loupe */}
+        {/* Top Overlay Bar: [TV LIVE]  Communauté  Explorer  Suivis  Pour toi  [Loupe] */}
         {!clearDisplayMode && (
-        <header className="absolute top-0 left-0 right-0 z-30 bg-gradient-to-b from-black/85 via-black/40 to-transparent pt-[max(0.75rem,env(safe-area-inset-top))] pb-5 px-3 sm:px-6">
+        <header className="absolute top-0 left-0 right-0 z-30 bg-gradient-to-b from-black/70 via-black/25 to-transparent pt-[max(0.75rem,env(safe-area-inset-top))] pb-5 px-3 sm:px-5">
           <div className="max-w-lg mx-auto flex items-center justify-between gap-2">
             {mode === 'friends' ? (
               <div className="flex-1 flex items-center justify-center gap-2">
@@ -887,55 +887,105 @@ export function HomeFeedView({
                 </button>
               </div>
             ) : (
-              <div className="flex-1 flex items-center justify-between sm:justify-center sm:gap-4 overflow-x-auto no-scrollbar">
-                {TOP_TABS.map((tab) => {
-                  const isActive = activeFeedTab === tab;
-                  return (
-                    <button
-                      key={tab}
-                      type="button"
-                      onClick={() => {
-                        onChangeFeedTab(tab);
-                        setActiveIndex(0);
-                        scrollContainerRef.current?.scrollTo({ top: 0 });
-                      }}
-                      className={`relative py-2 px-1 text-[13px] sm:text-sm whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                        isActive
-                          ? 'text-white font-bold'
-                          : 'text-white/70 font-medium hover:text-white'
-                      }`}
+              <>
+                {/* Left TikTok-style TV LIVE Icon */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChangeFeedTab('LIVE');
+                    setActiveIndex(0);
+                    scrollContainerRef.current?.scrollTo({ top: 0 });
+                  }}
+                  aria-label="Directs LIVE"
+                  className={`relative min-w-[38px] min-h-[38px] flex items-center justify-center shrink-0 cursor-pointer transition-transform active:scale-95 ${
+                    activeFeedTab === 'LIVE' ? 'text-[#FE2C55]' : 'text-white'
+                  }`}
+                >
+                  <svg
+                    width="24"
+                    height="24"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    aria-hidden="true"
+                    className="drop-shadow-[0_1px_3px_rgba(0,0,0,0.65)]"
+                  >
+                    <path
+                      d="M8.5 3.5L12 6.8L15.5 3.5"
+                      stroke="currentColor"
+                      strokeWidth="1.9"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <rect
+                      x="3"
+                      y="6.8"
+                      width="18"
+                      height="13.2"
+                      rx="3"
+                      stroke="currentColor"
+                      strokeWidth="1.9"
+                    />
+                    <text
+                      x="12"
+                      y="15.8"
+                      textAnchor="middle"
+                      fill="currentColor"
+                      fontSize="6.4"
+                      fontWeight="800"
+                      fontFamily="system-ui, sans-serif"
+                      letterSpacing="0.2"
                     >
-                      <span className="inline-flex items-center gap-1">
-                        {tab === 'LIVE' && (
-                          <Radio className="w-3.5 h-3.5 text-[#FE2C55]" />
-                        )}
+                      LIVE
+                    </text>
+                  </svg>
+                  {liveRooms.length > 0 && (
+                    <span className="absolute top-0.5 right-0 min-w-[15px] h-[15px] px-1 rounded-full bg-[#FE2C55] text-white text-[9px] font-bold flex items-center justify-center leading-none">
+                      {liveRooms.length}
+                    </span>
+                  )}
+                </button>
+
+                {/* Center minimal text tabs */}
+                <div className="flex-1 flex items-center justify-center gap-3.5 sm:gap-5 overflow-x-auto no-scrollbar">
+                  {TOP_TABS.filter((t) => t !== 'LIVE').map((tab) => {
+                    const isActive = activeFeedTab === tab;
+                    return (
+                      <button
+                        key={tab}
+                        type="button"
+                        onClick={() => {
+                          onChangeFeedTab(tab);
+                          setActiveIndex(0);
+                          scrollContainerRef.current?.scrollTo({ top: 0 });
+                        }}
+                        className={`relative py-2 text-[13.5px] sm:text-[15px] whitespace-nowrap shrink-0 transition-colors cursor-pointer drop-shadow-[0_1px_3px_rgba(0,0,0,0.65)] ${
+                          isActive
+                            ? 'text-white font-bold'
+                            : 'text-white/75 font-semibold hover:text-white'
+                        }`}
+                      >
                         {tab}
-                        {tab === 'LIVE' && liveRooms.length > 0 && (
-                          <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-[#FE2C55] text-[10px] font-bold leading-none">
-                            {liveRooms.length}
-                          </span>
+                        {isActive && (
+                          <span className="absolute left-1/2 -translate-x-1/2 bottom-0.5 w-7 h-[2.5px] rounded-full bg-white shadow" />
                         )}
-                      </span>
-                      {isActive && (
-                        <span className="absolute left-1/2 -translate-x-1/2 bottom-0.5 w-6 h-[2.5px] rounded-full bg-white" />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
             )}
 
             <div className="flex items-center gap-0.5 shrink-0">
-              <div className="lg:hidden">
+              <div className="hidden sm:block lg:hidden">
                 <PWAInstallButton iconOnly dark />
               </div>
               <button
                 type="button"
                 onClick={() => setSearchOpen((v) => !v)}
                 aria-label="Rechercher une vidéo"
-                className="min-w-[40px] min-h-[40px] flex items-center justify-center text-white hover:text-[#FE2C55] transition-colors shrink-0 cursor-pointer"
+                className="min-w-[38px] min-h-[38px] flex items-center justify-center text-white hover:text-[#FE2C55] transition-colors shrink-0 cursor-pointer drop-shadow-[0_1px_3px_rgba(0,0,0,0.65)]"
               >
-                {searchOpen ? <X className="w-5 h-5" /> : <Search className="w-5 h-5" />}
+                {searchOpen ? <X className="w-5 h-5" /> : <Search className="w-[22px] h-[22px]" strokeWidth={2.2} />}
               </button>
             </div>
           </div>
@@ -1857,9 +1907,9 @@ export function HomeFeedView({
 
                   {/* RIGHT ACTION RAIL: Profil +, Cœur, Commentaire, Enregistrer, Partage, Plus/Télécharger */}
                   {!clearDisplayMode && (
-                  <div className="absolute right-2.5 bottom-6 z-20 flex flex-col items-center gap-2.5">
+                  <div className="absolute right-2.5 bottom-5 z-20 flex flex-col items-center gap-3.5">
                     {/* 1. Photo de profil (ou Story) + bouton + */}
-                    <div className="relative mb-1">
+                    <div className="relative mb-1.5">
                       <button
                         type="button"
                         onClick={() => {
@@ -1870,10 +1920,10 @@ export function HomeFeedView({
                           }
                         }}
                         aria-label={`Profil de ${video.authorName}`}
-                        className={`w-12 h-12 rounded-full overflow-hidden bg-black flex items-center justify-center cursor-pointer ${
+                        className={`w-12 h-12 rounded-full overflow-hidden bg-black flex items-center justify-center cursor-pointer shadow-md ${
                           authorStory
                             ? 'p-[2px] bg-gradient-to-tr from-[#25F4EE] via-[#FE2C55] to-amber-400'
-                            : 'border-2 border-white'
+                            : 'border-[1.5px] border-white'
                         }`}
                       >
                         <div className="w-full h-full rounded-full overflow-hidden bg-black flex items-center justify-center">
@@ -1900,7 +1950,7 @@ export function HomeFeedView({
                             video.isFollowed ? 'Se désabonner' : 'Suivre le créateur'
                           }
                           title={video.isFollowed ? 'Se désabonner' : 'Suivre'}
-                          className={`absolute -bottom-2 left-1/2 -translate-x-1/2 w-5 h-5 rounded-full flex items-center justify-center text-white shadow cursor-pointer transition-colors ${
+                          className={`absolute -bottom-2 left-1/2 -translate-x-1/2 w-[22px] h-[22px] rounded-full flex items-center justify-center text-white shadow cursor-pointer transition-colors ${
                             video.isFollowed ? 'bg-neutral-800' : 'bg-[#FE2C55]'
                           }`}
                         >
@@ -1917,16 +1967,16 @@ export function HomeFeedView({
                     <button
                       type="button"
                       onClick={() => onToggleLike(video.id)}
-                      className="min-w-[44px] min-h-[38px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
+                      className="min-w-[44px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
                     >
                       <Heart
-                        className={`w-7 h-7 sm:w-8 sm:h-8 drop-shadow ${
+                        className={`w-8 h-8 drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)] ${
                           video.isLiked
                             ? 'text-[#FE2C55] fill-[#FE2C55]'
-                            : 'text-white fill-white/10'
+                            : 'text-white fill-white'
                         }`}
                       />
-                      <span className="text-[11px] font-semibold font-mono-num drop-shadow">
+                      <span className="text-[11px] font-semibold font-mono-num drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]">
                         {formatCompactCount(video.likesCount)}
                       </span>
                     </button>
@@ -1935,10 +1985,10 @@ export function HomeFeedView({
                     <button
                       type="button"
                       onClick={() => setCommentDrawerVideoId(video.id)}
-                      className="min-w-[44px] min-h-[38px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
+                      className="min-w-[44px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
                     >
-                      <MessageCircle className="w-7 h-7 sm:w-8 sm:h-8 text-white fill-white/10 drop-shadow" />
-                      <span className="text-[11px] font-semibold font-mono-num drop-shadow">
+                      <MessageCircle className="w-8 h-8 text-white fill-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]" />
+                      <span className="text-[11px] font-semibold font-mono-num drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]">
                         {formatCompactCount(video.commentsCount)}
                       </span>
                     </button>
@@ -1947,16 +1997,16 @@ export function HomeFeedView({
                     <button
                       type="button"
                       onClick={() => onToggleBookmark(video.id)}
-                      className="min-w-[44px] min-h-[38px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
+                      className="min-w-[44px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
                     >
                       <Bookmark
-                        className={`w-7 h-7 sm:w-8 sm:h-8 drop-shadow ${
+                        className={`w-8 h-8 drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)] ${
                           video.isBookmarked
                             ? 'text-amber-400 fill-amber-400'
-                            : 'text-white fill-white/10'
+                            : 'text-white fill-white'
                         }`}
                       />
-                      <span className="text-[11px] font-semibold font-mono-num drop-shadow">
+                      <span className="text-[11px] font-semibold font-mono-num drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]">
                         {formatCompactCount(video.bookmarksCount)}
                       </span>
                     </button>
@@ -1965,34 +2015,42 @@ export function HomeFeedView({
                     <button
                       type="button"
                       onClick={() => setShareModalVideo(video)}
-                      className="min-w-[44px] min-h-[38px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
+                      className="min-w-[44px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
                     >
-                      <Share2 className="w-6 h-6 sm:w-7 sm:h-7 text-white drop-shadow" />
-                      <span className="text-[11px] font-semibold font-mono-num drop-shadow">
+                      <Share2 className="w-7 h-7 text-white fill-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]" />
+                      <span className="text-[11px] font-semibold font-mono-num drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]">
                         {formatCompactCount(video.sharesCount)}
                       </span>
                     </button>
 
-                    {/* 6. Télécharger / Menu TikTok */}
+                    {/* 6. Options / Télécharger */}
                     <button
                       type="button"
                       onClick={() => setLongPressVideo(video)}
                       aria-label="Options & Télécharger cette vidéo"
-                      className="min-w-[44px] min-h-[38px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
+                      className="min-w-[44px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
                     >
-                      <Download className="w-6 h-6 text-[#25F4EE] drop-shadow" />
-                      <span className="text-[10px] font-semibold drop-shadow">
+                      <Download className="w-6 h-6 text-[#25F4EE] drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]" />
+                      <span className="text-[10px] font-semibold drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]">
                         Téléch.
                       </span>
                     </button>
 
                     {/* Disque musical animé */}
                     <div
-                      className={`w-9 h-9 rounded-full border-[5px] border-neutral-800 bg-neutral-950 flex items-center justify-center shadow-md ${
+                      className={`w-10 h-10 rounded-full border-[6px] border-neutral-900 bg-neutral-800 overflow-hidden flex items-center justify-center shadow-lg ${
                         isPaused ? '' : 'animate-spin-slow'
                       }`}
                     >
-                      <Music className="w-3.5 h-3.5 text-white" />
+                      {video.authorAvatar ? (
+                        <img
+                          src={video.authorAvatar}
+                          alt=""
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <Music className="w-3.5 h-3.5 text-white" />
+                      )}
                     </div>
                   </div>
                   )}
