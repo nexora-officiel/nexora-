@@ -1,5 +1,5 @@
 import React from 'react';
-import { Home, MessageCircle, Plus, User, Users } from 'lucide-react';
+import { Home, MessageCircle, Plus, User, Users, Wallet } from 'lucide-react';
 import { AppTab } from '../types/nexora';
 
 interface BottomNavBarProps {
@@ -7,6 +7,7 @@ interface BottomNavBarProps {
   onSelectTab: (tab: AppTab) => void;
   unreadMessagesCount: number;
   isDarkTheme: boolean;
+  isOwner?: boolean;
 }
 
 export function BottomNavBar({
@@ -14,6 +15,7 @@ export function BottomNavBar({
   onSelectTab,
   unreadMessagesCount,
   isDarkTheme,
+  isOwner = false,
 }: BottomNavBarProps) {
   const badgeText = unreadMessagesCount > 99 ? '99+' : String(unreadMessagesCount);
 
@@ -54,22 +56,47 @@ export function BottomNavBar({
         </button>
 
         <div className="flex items-center justify-center">
-          <button
-            type="button"
-            onClick={() => onSelectTab('create')}
-            aria-label="Créer une vidéo"
-            className="relative w-12 h-8 flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
-          >
-            <span className="absolute left-0 w-9 h-8 rounded-lg bg-[#25F4EE]" />
-            <span className="absolute right-0 w-9 h-8 rounded-lg bg-[#FE2C55]" />
-            <span
-              className={`relative z-10 w-9 h-8 rounded-lg flex items-center justify-center ${
-                isDarkTheme ? 'bg-white text-black' : 'bg-neutral-950 text-white'
+          {isOwner ? (
+            <button
+              type="button"
+              onClick={() => onSelectTab('owner_earnings')}
+              aria-label="Paiements et Gains"
+              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-opacity cursor-pointer ${
+                activeTab === 'owner_earnings' || activeTab === 'owner_connect'
+                  ? 'opacity-100 font-semibold text-[#FE2C55]'
+                  : 'opacity-80 hover:opacity-100'
               }`}
             >
-              <Plus className="w-5 h-5" strokeWidth={2.75} />
-            </span>
-          </button>
+              <Wallet
+                className="w-5 h-5"
+                strokeWidth={
+                  activeTab === 'owner_earnings' || activeTab === 'owner_connect'
+                    ? 2.5
+                    : 2
+                }
+              />
+              <span className="text-[11px] leading-none whitespace-nowrap">
+                Paiements
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onSelectTab('create')}
+              aria-label="Créer une vidéo"
+              className="relative w-12 h-8 flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
+            >
+              <span className="absolute left-0 w-9 h-8 rounded-lg bg-[#25F4EE]" />
+              <span className="absolute right-0 w-9 h-8 rounded-lg bg-[#FE2C55]" />
+              <span
+                className={`relative z-10 w-9 h-8 rounded-lg flex items-center justify-center ${
+                  isDarkTheme ? 'bg-white text-black' : 'bg-neutral-950 text-white'
+                }`}
+              >
+                <Plus className="w-5 h-5" strokeWidth={2.75} />
+              </span>
+            </button>
+          )}
         </div>
 
         <button
@@ -103,9 +130,8 @@ export function BottomNavBar({
             activeTab === 'studio' ||
             activeTab === 'monetization' ||
             activeTab === 'payments' ||
-            activeTab === 'owner_earnings' ||
-            activeTab === 'owner_connect' ||
-            activeTab === 'creator_earnings'
+            activeTab === 'creator_earnings' ||
+            activeTab === 'settings'
               ? 'opacity-100 font-semibold'
               : 'opacity-60 hover:opacity-90'
           }`}
@@ -117,9 +143,8 @@ export function BottomNavBar({
               activeTab === 'studio' ||
               activeTab === 'monetization' ||
               activeTab === 'payments' ||
-              activeTab === 'owner_earnings' ||
-              activeTab === 'owner_connect' ||
-              activeTab === 'creator_earnings'
+              activeTab === 'creator_earnings' ||
+              activeTab === 'settings'
                 ? 2.5
                 : 1.9
             }

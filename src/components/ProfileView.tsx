@@ -1,23 +1,29 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUpRight,
   Bookmark,
   Briefcase,
   Camera,
   Clapperboard,
   Edit3,
   FileEdit,
+  Gift,
   Grid3X3,
   Heart,
   Loader2,
   LogIn,
   LogOut,
+  Megaphone,
+  Menu,
   MessageCircle,
   Play,
   Plus,
   Search,
+  Settings2,
   Share2,
   ShieldCheck,
+  ShoppingBag,
   Sparkles,
   Trash2,
   UserMinus,
@@ -29,6 +35,7 @@ import DOMPurify from 'dompurify';
 import {
   CreatorDirectoryItem,
   DraftPost,
+  OwnerLedgerState,
   StoryItem,
   UserProfile,
   VideoPost,
@@ -36,6 +43,12 @@ import {
 import { NexoraAvatarCrest, VerifiedBadge } from './NexoraLogo';
 import { PWAInstallButton } from './PWAInstallButton';
 import { apiFetch } from '../utils/apiClient';
+import {
+  formatFcfaAmount,
+  formatUsdAmount,
+  formatUsdAsLocal,
+  getCountryByCode,
+} from '../data/countriesAndPayments';
 
 interface ProfileViewProps {
   profile: UserProfile;
@@ -43,10 +56,15 @@ interface ProfileViewProps {
   drafts: DraftPost[];
   userStories: StoryItem[];
   people?: CreatorDirectoryItem[];
+  ownerLedger?: OwnerLedgerState;
   isAuthenticated: boolean;
   onOpenStudio: () => void;
   onOpenOwnerEarnings: () => void;
+  onOpenOwnerConnect?: () => void;
   onOpenCreatorEarnings: () => void;
+  onOpenSettings?: () => void;
+  initialEditOpen?: boolean;
+  onConsumeInitialEditOpen?: () => void;
   onSwitchAccount: () => void;
   onLogout: () => void;
   onAddStoryClick: () => void;
@@ -69,10 +87,15 @@ export function ProfileView({
   drafts,
   userStories,
   people = [],
+  ownerLedger,
   isAuthenticated,
   onOpenStudio,
   onOpenOwnerEarnings,
+  onOpenOwnerConnect,
   onOpenCreatorEarnings,
+  onOpenSettings,
+  initialEditOpen,
+  onConsumeInitialEditOpen,
   onSwitchAccount,
   onLogout,
   onAddStoryClick,
@@ -92,6 +115,22 @@ export function ProfileView({
   >(null);
   const [socialSearch, setSocialSearch] = useState('');
   const [editOpen, setEditOpen] = useState(false);
+
+  React.useEffect(() => {
+    if (initialEditOpen) {
+      setEditName(profile.displayName);
+      setEditBio(profile.bio);
+      setEditAvatar(profile.avatarUrl);
+      setEditIsPro(profile.role === 'owner' || Boolean(profile.isProfessional));
+      setEditProCategory(
+        profile.proCategory ||
+          (profile.role === 'owner' ? 'Propriétaire & Fondateur' : 'Créateur vidéo')
+      );
+      setEditIsVerified(profile.role === 'owner' || Boolean(profile.isVerified));
+      setEditOpen(true);
+      onConsumeInitialEditOpen?.();
+    }
+  }, [initialEditOpen, profile, onConsumeInitialEditOpen]);
   const [editName, setEditName] = useState(profile.displayName);
   const [editBio, setEditBio] = useState(profile.bio);
   const [editAvatar, setEditAvatar] = useState<string | undefined>(profile.avatarUrl);
@@ -222,14 +261,18 @@ export function ProfileView({
       {/* Top Header */}
       <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-neutral-100 pt-[env(safe-area-inset-top)]">
         <div className="max-w-4xl mx-auto h-14 px-3 sm:px-4 flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={onAddStoryClick}
-            className="min-h-[38px] px-3 rounded-xl bg-gradient-to-r from-[#25F4EE]/15 to-[#FE2C55]/15 hover:from-[#25F4EE]/25 hover:to-[#FE2C55]/25 border border-[#FE2C55]/30 text-xs font-bold text-neutral-950 inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5 text-[#FE2C55]" />
-            <span>Story</span>
-          </button>
+          {isOwnerAccount ? (
+            <div className="w-10 shrink-0" aria-hidden="true" />
+          ) : (
+            <button
+              type="button"
+              onClick={onAddStoryClick}
+              className="min-h-[38px] px-3 rounded-xl bg-gradient-to-r from-[#25F4EE]/15 to-[#FE2C55]/15 hover:from-[#25F4EE]/25 hover:to-[#FE2C55]/25 border border-[#FE2C55]/30 text-xs font-bold text-neutral-950 inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5 text-[#FE2C55]" />
+              <span>Story</span>
+            </button>
+          )}
 
           <h1 className="font-display font-bold text-sm sm:text-base tracking-tight truncate inline-flex items-center gap-1.5">
             <span className="truncate">{profile.displayName}</span>
@@ -287,10 +330,22 @@ export function ProfileView({
                 setTimeout(() => setShareCopied(false), 2000);
               }}
               aria-label="Partager le profil"
-              className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-neutral-100 cursor-pointer"
+              className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl hover:bg-neutral-100 cursor-pointer"
             >
               <Share2 className="w-5 h-5" />
             </button>
+
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                aria-label="Paramètres et confidentialité"
+                title="Paramètres et confidentialité"
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-neutral-100 cursor-pointer"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -343,15 +398,17 @@ export function ProfileView({
             </div>
           </button>
 
-          <button
-            type="button"
-            onClick={onAddStoryClick}
-            aria-label="Ajouter une story"
-            title="Ajouter une story"
-            className="absolute -bottom-0.5 -right-0.5 w-7 h-7 rounded-full bg-[#25F4EE] hover:bg-[#19d6d0] text-black border-2 border-white flex items-center justify-center shadow cursor-pointer"
-          >
-            <Plus className="w-4 h-4" strokeWidth={3} />
-          </button>
+          {!isOwnerAccount && (
+            <button
+              type="button"
+              onClick={onAddStoryClick}
+              aria-label="Ajouter une story"
+              title="Ajouter une story"
+              className="absolute -bottom-0.5 -right-0.5 w-7 h-7 rounded-full bg-[#25F4EE] hover:bg-[#19d6d0] text-black border-2 border-white flex items-center justify-center shadow cursor-pointer"
+            >
+              <Plus className="w-4 h-4" strokeWidth={3} />
+            </button>
+          )}
         </div>
 
         {userStories.length > 0 && (
@@ -472,6 +529,89 @@ export function ProfileView({
         </div>
       </div>
 
+      {isOwnerAccount && ownerLedger ? (
+        <div className="max-w-2xl mx-auto px-4 pt-2 pb-10 space-y-4">
+          <section className="rounded-2xl border border-neutral-200 bg-neutral-50 p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wide text-neutral-500">
+                  Espace Propriétaire · Paiements uniquement
+                </div>
+                <div className="font-display font-extrabold text-2xl sm:text-3xl text-black font-mono-num mt-1">
+                  {(() => {
+                    const c = getCountryByCode(ownerLedger.config.ownerCountryCode);
+                    const isFcfa = c.currency === 'XOF' || c.currency === 'XAF';
+                    return isFcfa
+                      ? formatFcfaAmount(ownerLedger.totalBalanceUsd)
+                      : formatUsdAsLocal(ownerLedger.totalBalanceUsd, c.code);
+                  })()}
+                </div>
+                <div className="text-xs font-semibold text-neutral-500 font-mono-num">
+                  {formatUsdAmount(ownerLedger.totalBalanceUsd)} USD
+                </div>
+              </div>
+              <div className="w-11 h-11 rounded-2xl bg-black text-white flex items-center justify-center shrink-0">
+                <Wallet className="w-5 h-5" />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              {[
+                { label: 'Publicités', val: ownerLedger.breakdownUsd.ads, icon: Megaphone },
+                { label: 'Abonnements', val: ownerLedger.breakdownUsd.subscriptions, icon: Sparkles },
+                { label: 'Cadeaux LIVE', val: ownerLedger.breakdownUsd.live_gifts, icon: Gift },
+                { label: 'Boutique', val: ownerLedger.breakdownUsd.shop, icon: ShoppingBag },
+              ].map((item) => {
+                const Icon = item.icon;
+                const c = getCountryByCode(ownerLedger.config.ownerCountryCode);
+                const isFcfa = c.currency === 'XOF' || c.currency === 'XAF';
+                return (
+                  <div
+                    key={item.label}
+                    className="rounded-xl bg-white border border-neutral-200 p-3"
+                  >
+                    <div className="flex items-center justify-between text-[11px] font-semibold text-neutral-500">
+                      <span>{item.label}</span>
+                      <Icon className="w-3.5 h-3.5 text-black" />
+                    </div>
+                    <div className="mt-1 font-display font-bold text-sm text-black font-mono-num">
+                      {isFcfa
+                        ? formatFcfaAmount(item.val)
+                        : formatUsdAsLocal(item.val, c.code)}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={onOpenOwnerEarnings}
+                className="h-11 px-4 rounded-xl bg-black hover:bg-neutral-800 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <ArrowUpRight className="w-4 h-4" />
+                <span>Retirer &amp; Voir mes paiements</span>
+              </button>
+              {onOpenOwnerConnect && (
+                <button
+                  type="button"
+                  onClick={onOpenOwnerConnect}
+                  className="h-11 px-4 rounded-xl bg-white hover:bg-neutral-100 border border-neutral-300 text-black text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Settings2 className="w-4 h-4" />
+                  <span>Connecter mes paiements</span>
+                </button>
+              )}
+            </div>
+
+            <p className="text-[11px] text-neutral-500 text-center">
+              Compte Propriétaire : la publication de vidéos est réservée aux comptes créateurs. Cet espace affiche uniquement l&apos;argent des paiements.
+            </p>
+          </section>
+        </div>
+      ) : (
+        <>
       {/* Sub-navigation Tabs */}
       <div className="border-y border-neutral-200 bg-white sticky top-14 z-10">
         <div className="max-w-4xl mx-auto grid grid-cols-4">
@@ -685,6 +825,8 @@ export function ProfileView({
           </div>
         )}
       </div>
+        </>
+      )}
 
       {/* Edit Profile Modal (Photo, Nom, Bio, Compte Professionnel & Certification) */}
       {editOpen && (

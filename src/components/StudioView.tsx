@@ -8,22 +8,31 @@ import {
   Crown,
   Eye,
   Heart,
+  Settings2,
   ShieldCheck,
   ShoppingBag,
   UserPlus,
   Wallet,
 } from 'lucide-react';
-import { OwnerRevenueCategory, UserProfile } from '../types/nexora';
-import { formatLocalAmount, getCountryByCode } from '../data/countriesAndPayments';
+import { OwnerLedgerState, OwnerRevenueCategory, UserProfile } from '../types/nexora';
+import {
+  formatFcfaAmount,
+  formatLocalAmount,
+  formatUsdAmount,
+  formatUsdAsLocal,
+  getCountryByCode,
+} from '../data/countriesAndPayments';
 import { VerifiedBadge } from './NexoraLogo';
 
 interface StudioViewProps {
   profile: UserProfile;
+  ownerLedger?: OwnerLedgerState;
   isAuthenticated: boolean;
   onRequireAuth: () => void;
   onBack: () => void;
   onOpenRewards: () => void;
   onOpenOwnerEarnings: () => void;
+  onOpenOwnerConnect?: () => void;
   onOpenCreatorEarnings: () => void;
   onOpenUserPayModal: (category: OwnerRevenueCategory) => void;
   onUpdateProfile: (patch: Partial<UserProfile>) => Promise<void> | void;
@@ -33,11 +42,13 @@ type StudioPanel = 'overview' | 'activities' | 'shop' | 'subscription';
 
 export function StudioView({
   profile,
+  ownerLedger,
   isAuthenticated,
   onRequireAuth,
   onBack,
   onOpenRewards,
   onOpenOwnerEarnings,
+  onOpenOwnerConnect,
   onOpenCreatorEarnings,
   onOpenUserPayModal,
   onUpdateProfile,
@@ -90,85 +101,127 @@ export function StudioView({
       <div className="max-w-4xl mx-auto p-4 sm:p-6 space-y-6">
         {activePanel === 'overview' && (
           <>
-            {/* Analytics KPI Header + Period Switcher */}
-            <section className="bg-white rounded-2xl border border-neutral-200 p-4 sm:p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="font-display font-bold text-base text-neutral-950">
-                    Données analytiques
-                  </h2>
-                  <p className="text-xs text-neutral-500">
-                    Performances du compte {profile.handle}
-                  </p>
+            {isOwnerAccount && ownerLedger ? (
+              <section className="bg-white rounded-2xl border border-neutral-200 p-4 sm:p-5 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display font-bold text-base text-neutral-950">
+                      Argent des paiements — Propriétaire
+                    </h2>
+                    <p className="text-xs text-neutral-500">
+                      Publicités, Abonnements, Cadeaux LIVE et Boutique uniquement
+                    </p>
+                  </div>
+                  <Wallet className="w-5 h-5 text-black shrink-0" />
                 </div>
-                <div className="flex items-center gap-1 p-1 rounded-xl bg-neutral-100">
+                <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200 flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-[11px] font-semibold uppercase text-neutral-500">
+                      Solde des paiements
+                    </div>
+                    <div className="font-display font-extrabold text-2xl font-mono-num text-neutral-950 mt-0.5">
+                      {(() => {
+                        const oc = getCountryByCode(ownerLedger.config.ownerCountryCode);
+                        const isFcfa = oc.currency === 'XOF' || oc.currency === 'XAF';
+                        return isFcfa
+                          ? formatFcfaAmount(ownerLedger.totalBalanceUsd)
+                          : formatUsdAsLocal(ownerLedger.totalBalanceUsd, oc.code);
+                      })()}
+                    </div>
+                    <div className="text-xs font-medium text-neutral-500 font-mono-num">
+                      {formatUsdAmount(ownerLedger.totalBalanceUsd)} USD
+                    </div>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setPeriod('7j')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                      period === '7j'
-                        ? 'bg-white text-neutral-950 shadow-xs'
-                        : 'text-neutral-600'
-                    }`}
+                    onClick={onOpenOwnerEarnings}
+                    className="h-10 px-4 rounded-xl bg-black text-white text-xs font-bold cursor-pointer shrink-0"
                   >
-                    7 jours
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPeriod('30j')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                      period === '30j'
-                        ? 'bg-white text-neutral-950 shadow-xs'
-                        : 'text-neutral-600'
-                    }`}
-                  >
-                    30 jours
+                    Ouvrir Mes Gains
                   </button>
                 </div>
-              </div>
-
-              {/* Exact 3 KPI Cards: Vues, Followers nets, J'aime */}
-              <div className="grid grid-cols-3 gap-3">
-                <div className="p-3.5 rounded-xl bg-neutral-50 border border-neutral-200/80">
-                  <div className="flex items-center gap-1.5 text-xs text-neutral-500 font-medium">
-                    <Eye className="w-3.5 h-3.5 text-[#FE2C55]" />
-                    <span>Vues</span>
+              </section>
+            ) : (
+              /* Analytics KPI Header + Period Switcher */
+              <section className="bg-white rounded-2xl border border-neutral-200 p-4 sm:p-5 space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="font-display font-bold text-base text-neutral-950">
+                      Données analytiques
+                    </h2>
+                    <p className="text-xs text-neutral-500">
+                      Performances du compte {profile.handle}
+                    </p>
                   </div>
-                  <div className="mt-2 font-display font-extrabold text-xl sm:text-2xl font-mono-num text-neutral-950">
-                    {viewsVal}
-                  </div>
-                  <div className="mt-1 text-[11px] font-semibold text-emerald-600">
-                    +18,4 %
-                  </div>
-                </div>
-
-                <div className="p-3.5 rounded-xl bg-neutral-50 border border-neutral-200/80">
-                  <div className="flex items-center gap-1.5 text-xs text-neutral-500 font-medium">
-                    <UserPlus className="w-3.5 h-3.5 text-[#FE2C55]" />
-                    <span>Followers nets</span>
-                  </div>
-                  <div className="mt-2 font-display font-extrabold text-xl sm:text-2xl font-mono-num text-neutral-950">
-                    {netFollowersVal}
-                  </div>
-                  <div className="mt-1 text-[11px] font-semibold text-emerald-600">
-                    +12,1 %
-                  </div>
-                </div>
-
-                <div className="p-3.5 rounded-xl bg-neutral-50 border border-neutral-200/80">
-                  <div className="flex items-center gap-1.5 text-xs text-neutral-500 font-medium">
-                    <Heart className="w-3.5 h-3.5 text-[#FE2C55]" />
-                    <span>J&apos;aime</span>
-                  </div>
-                  <div className="mt-2 font-display font-extrabold text-xl sm:text-2xl font-mono-num text-neutral-950">
-                    {likesVal}
-                  </div>
-                  <div className="mt-1 text-[11px] font-semibold text-emerald-600">
-                    +9,6 %
+                  <div className="flex items-center gap-1 p-1 rounded-xl bg-neutral-100">
+                    <button
+                      type="button"
+                      onClick={() => setPeriod('7j')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                        period === '7j'
+                          ? 'bg-white text-neutral-950 shadow-xs'
+                          : 'text-neutral-600'
+                      }`}
+                    >
+                      7 jours
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPeriod('30j')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                        period === '30j'
+                          ? 'bg-white text-neutral-950 shadow-xs'
+                          : 'text-neutral-600'
+                      }`}
+                    >
+                      30 jours
+                    </button>
                   </div>
                 </div>
-              </div>
-            </section>
+
+                {/* Exact 3 KPI Cards: Vues, Followers nets, J'aime */}
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="p-3.5 rounded-xl bg-neutral-50 border border-neutral-200/80">
+                    <div className="flex items-center gap-1.5 text-xs text-neutral-500 font-medium">
+                      <Eye className="w-3.5 h-3.5 text-[#FE2C55]" />
+                      <span>Vues</span>
+                    </div>
+                    <div className="mt-2 font-display font-extrabold text-xl sm:text-2xl font-mono-num text-neutral-950">
+                      {viewsVal}
+                    </div>
+                    <div className="mt-1 text-[11px] font-semibold text-emerald-600">
+                      +18,4 %
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-neutral-50 border border-neutral-200/80">
+                    <div className="flex items-center gap-1.5 text-xs text-neutral-500 font-medium">
+                      <UserPlus className="w-3.5 h-3.5 text-[#FE2C55]" />
+                      <span>Followers nets</span>
+                    </div>
+                    <div className="mt-2 font-display font-extrabold text-xl sm:text-2xl font-mono-num text-neutral-950">
+                      {netFollowersVal}
+                    </div>
+                    <div className="mt-1 text-[11px] font-semibold text-emerald-600">
+                      +12,1 %
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-neutral-50 border border-neutral-200/80">
+                    <div className="flex items-center gap-1.5 text-xs text-neutral-500 font-medium">
+                      <Heart className="w-3.5 h-3.5 text-[#FE2C55]" />
+                      <span>J&apos;aime</span>
+                    </div>
+                    <div className="mt-2 font-display font-extrabold text-xl sm:text-2xl font-mono-num text-neutral-950">
+                      {likesVal}
+                    </div>
+                    <div className="mt-1 text-[11px] font-semibold text-emerald-600">
+                      +9,6 %
+                    </div>
+                  </div>
+                </div>
+              </section>
+            )}
 
             {/* Compte Professionnel & Certification */}
             <section className="bg-white rounded-2xl border border-neutral-200 p-4 sm:p-5 space-y-4">
@@ -359,49 +412,76 @@ export function StudioView({
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={onOpenRewards}
-                className="w-full px-5 py-4 flex items-center justify-between gap-4 hover:bg-neutral-50 transition-colors text-left cursor-pointer"
-              >
-                <div className="flex items-center gap-3.5">
-                  <div className="w-10 h-10 rounded-xl bg-[#FE2C55]/10 text-[#FE2C55] flex items-center justify-center shrink-0">
-                    <Award className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="font-semibold text-sm text-neutral-950">
-                      Programme de récompenses
+              {isOwnerAccount ? (
+                onOpenOwnerConnect && (
+                  <button
+                    type="button"
+                    onClick={onOpenOwnerConnect}
+                    className="w-full px-5 py-4 flex items-center justify-between gap-4 hover:bg-neutral-50 transition-colors text-left cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3.5">
+                      <div className="w-10 h-10 rounded-xl bg-neutral-100 text-neutral-900 flex items-center justify-center shrink-0">
+                        <Settings2 className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <div className="font-semibold text-sm text-neutral-950">
+                          Connecter mes paiements
+                        </div>
+                        <div className="text-xs text-neutral-500">
+                          Orange Money, Wave, MTN MoMo, Stripe, Paystack
+                        </div>
+                      </div>
                     </div>
-                    <div className="text-xs text-neutral-500">
-                      {profile.identityVerified
-                        ? 'Identité vérifiée · Gains actifs par vues'
-                        : 'Vérifiez votre pièce d’identité pour être payé par vues'}
+                    <ChevronRight className="w-5 h-5 text-neutral-400 shrink-0" />
+                  </button>
+                )
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={onOpenRewards}
+                    className="w-full px-5 py-4 flex items-center justify-between gap-4 hover:bg-neutral-50 transition-colors text-left cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3.5">
+                      <div className="w-10 h-10 rounded-xl bg-[#FE2C55]/10 text-[#FE2C55] flex items-center justify-center shrink-0">
+                        <Award className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <div className="font-semibold text-sm text-neutral-950">
+                          Programme de récompenses
+                        </div>
+                        <div className="text-xs text-neutral-500">
+                          {profile.identityVerified
+                            ? 'Identité vérifiée · Gains actifs par vues'
+                            : 'Vérifiez votre pièce d’identité pour être payé par vues'}
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                </div>
-                <ChevronRight className="w-5 h-5 text-neutral-400 shrink-0" />
-              </button>
+                    <ChevronRight className="w-5 h-5 text-neutral-400 shrink-0" />
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => setActivePanel('activities')}
-                className="w-full px-5 py-4 flex items-center justify-between gap-4 hover:bg-neutral-50 transition-colors text-left cursor-pointer"
-              >
-                <div className="flex items-center gap-3.5">
-                  <div className="w-10 h-10 rounded-xl bg-neutral-100 text-neutral-900 flex items-center justify-center shrink-0">
-                    <Activity className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="font-semibold text-sm text-neutral-950">
-                      Activités
+                  <button
+                    type="button"
+                    onClick={() => setActivePanel('activities')}
+                    className="w-full px-5 py-4 flex items-center justify-between gap-4 hover:bg-neutral-50 transition-colors text-left cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3.5">
+                      <div className="w-10 h-10 rounded-xl bg-neutral-100 text-neutral-900 flex items-center justify-center shrink-0">
+                        <Activity className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <div className="font-semibold text-sm text-neutral-950">
+                          Activités
+                        </div>
+                        <div className="text-xs text-neutral-500">
+                          Portée des vidéos football, rétention et interactions
+                        </div>
+                      </div>
                     </div>
-                    <div className="text-xs text-neutral-500">
-                      Portée des vidéos football, rétention et interactions
-                    </div>
-                  </div>
-                </div>
-                <ChevronRight className="w-5 h-5 text-neutral-400 shrink-0" />
-              </button>
+                    <ChevronRight className="w-5 h-5 text-neutral-400 shrink-0" />
+                  </button>
+                </>
+              )}
 
               <button
                 type="button"

@@ -3,12 +3,14 @@ import {
   Home,
   MessageCircle,
   Plus,
+  Settings,
   Sparkles,
   User,
   Users,
   Wallet,
 } from 'lucide-react';
 import {
+  AppSettings,
   AppTab,
   AuthSessionUser,
   CreateMode,
@@ -56,6 +58,7 @@ import {
   PWAInstallButton,
 } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { SettingsPrivacyView } from './components/SettingsPrivacyView';
 import { apiFetch, getAuthToken, setAuthToken } from './utils/apiClient';
 import { useLiveSocket } from './hooks/useLiveSocket';
 
@@ -65,6 +68,28 @@ const STORAGE_KEYS = {
   drafts: 'nexora_drafts_v3',
   messages: 'nexora_messages_v3',
   ownerLedger: 'nexora_owner_ledger_v3',
+  settings: 'nexora_settings_v1',
+};
+
+const DEFAULT_APP_SETTINGS: AppSettings = {
+  privateAccount: false,
+  showActivityStatus: true,
+  suggestAccount: true,
+  allowVideoDownloads: true,
+  commentsAudience: 'everyone',
+  messagesAudience: 'everyone',
+  autoPlayVideos: true,
+  dataSaver: false,
+  appLanguage: 'fr',
+  screenTimeLimitMin: 0,
+  notifications: {
+    likes: true,
+    comments: true,
+    followers: true,
+    messages: true,
+    live: true,
+  },
+  blockedHandles: [],
 };
 
 function buildDefaultCreatorLedger(
@@ -128,6 +153,19 @@ export default function App() {
   );
 
   const [activeTab, setActiveTab] = useState<AppTab>('home');
+  const [openEditProfileFromSettings, setOpenEditProfileFromSettings] = useState(false);
+  const [settings, setSettings] = useState<AppSettings>(() => {
+    const loaded = loadJson<Partial<AppSettings>>(STORAGE_KEYS.settings, DEFAULT_APP_SETTINGS);
+    return {
+      ...DEFAULT_APP_SETTINGS,
+      ...loaded,
+      notifications: {
+        ...DEFAULT_APP_SETTINGS.notifications,
+        ...(loaded.notifications || {}),
+      },
+      blockedHandles: Array.isArray(loaded.blockedHandles) ? loaded.blockedHandles : [],
+    };
+  });
   const [homeFeedTab, setHomeFeedTab] = useState<HomeFeedTab>('Pour toi');
   const [focusedVideoId, setFocusedVideoId] = useState<string | null>(() => {
     try {
@@ -164,6 +202,14 @@ export default function App() {
       // Ignore quota errors
     }
   }, [profile]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [settings]);
 
   // Strip heavy base64 blobs from localStorage cache so Android storage stays fast
   useEffect(() => {
@@ -834,6 +880,10 @@ export default function App() {
     templateLabel?: string;
     durationSec: number;
   }): Promise<boolean> => {
+    if (profile.role === 'owner') {
+      setActiveTab('owner_earnings');
+      return false;
+    }
     if (!isAuthenticated) {
       setAccountModalOpen(true);
       return false;
@@ -885,6 +935,10 @@ export default function App() {
     filterCss?: string;
     bgGradient?: string;
   }): Promise<boolean> => {
+    if (profile.role === 'owner') {
+      setActiveTab('owner_earnings');
+      return false;
+    }
     if (!isAuthenticated) {
       setAccountModalOpen(true);
       return false;
@@ -1275,6 +1329,10 @@ export default function App() {
   };
 
   const handleStartLive = (title: string) => {
+    if (profile.role === 'owner') {
+      setActiveTab('owner_earnings');
+      return;
+    }
     if (!isAuthenticated) {
       setAccountModalOpen(true);
       return;
@@ -1309,7 +1367,9 @@ export default function App() {
             {[
               { id: 'home' as AppTab, label: 'Accueil', icon: Home },
               { id: 'friends' as AppTab, label: 'Amis', icon: Users },
-              { id: 'create' as AppTab, label: 'Créer', icon: Plus },
+              ...(profile.role === 'owner'
+                ? []
+                : [{ id: 'create' as AppTab, label: 'Créer', icon: Plus }]),
               {
                 id: 'messages' as AppTab,
                 label: 'Messages',
@@ -1334,6 +1394,7 @@ export default function App() {
                     label: 'Mes Gains - Créateur',
                     icon: Wallet,
                   },
+              { id: 'settings' as AppTab, label: 'Paramètres', icon: Settings },
             ].map((item) => {
               const Icon = item.icon;
               const isActive =
@@ -1457,7 +1518,7 @@ export default function App() {
             onShareVideo={handleShareVideo}
             onOpenProfile={() => setActiveTab('profile')}
             onOpenStory={openStoryById}
-            onAddStoryClick={openAddStory}
+            onAddStoryClick={profile.role === 'owner' ? undefined : openAddStory}
             onOpenLiveGift={() =>
               setUserPayModal({ open: true, category: 'live_gifts' })
             }
@@ -1471,6 +1532,8 @@ export default function App() {
             onStartLiveClick={() => handleStartLive('LIVE en direct sur NEXORA !')}
             onRequireAuth={() => setAccountModalOpen(true)}
             onViewVideo={handleViewVideo}
+            autoPlayVideos={settings.autoPlayVideos}
+            dataSaver={settings.dataSaver}
           />
         )}
 
@@ -1483,10 +1546,15 @@ export default function App() {
               (s) => s.authorHandle.toLowerCase() === profile.handle.toLowerCase()
             )}
             people={people}
+            ownerLedger={ownerLedger}
             isAuthenticated={isAuthenticated}
             onOpenStudio={() => setActiveTab('studio')}
             onOpenOwnerEarnings={() => setActiveTab('owner_earnings')}
+            onOpenOwnerConnect={() => setActiveTab('owner_connect')}
             onOpenCreatorEarnings={() => setActiveTab('creator_earnings')}
+            onOpenSettings={() => setActiveTab('settings')}
+            initialEditOpen={openEditProfileFromSettings}
+            onConsumeInitialEditOpen={() => setOpenEditProfileFromSettings(false)}
             onSwitchAccount={() => setAccountModalOpen(true)}
             onLogout={() => void handleLogout()}
             onAddStoryClick={openAddStory}
@@ -1514,11 +1582,13 @@ export default function App() {
         {activeTab === 'studio' && (
           <StudioView
             profile={profile}
+            ownerLedger={ownerLedger}
             isAuthenticated={isAuthenticated}
             onRequireAuth={() => setAccountModalOpen(true)}
             onBack={() => setActiveTab('profile')}
             onOpenRewards={() => setActiveTab('monetization')}
             onOpenOwnerEarnings={() => setActiveTab('owner_earnings')}
+            onOpenOwnerConnect={() => setActiveTab('owner_connect')}
             onOpenCreatorEarnings={() => setActiveTab('creator_earnings')}
             onOpenUserPayModal={(category) =>
               setUserPayModal({ open: true, category })
@@ -1585,7 +1655,19 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'create' && (
+        {activeTab === 'create' && profile.role === 'owner' && (
+          <OwnerEarningsView
+            ledger={ownerLedger}
+            onBack={() => setActiveTab('profile')}
+            onOpenConnectPayments={() => setActiveTab('owner_connect')}
+            onOpenUserPayModal={(category = 'live_gifts') =>
+              setUserPayModal({ open: true, category })
+            }
+            onWithdraw={handleOwnerWithdraw}
+          />
+        )}
+
+        {activeTab === 'create' && profile.role !== 'owner' && (
           <CreateView
             drafts={drafts}
             initialDraft={activeDraft}
@@ -1615,7 +1697,7 @@ export default function App() {
             initialThreadId={initialThreadId}
             onConsumeInitialThread={() => setInitialThreadId(null)}
             onOpenStory={openStoryById}
-            onAddStoryClick={openAddStory}
+            onAddStoryClick={profile.role === 'owner' ? undefined : openAddStory}
             onSendMessage={handleSendMessage}
             onMarkThreadRead={handleMarkThreadRead}
             onToggleFollowHandle={handleToggleFollowHandle}
@@ -1665,6 +1747,36 @@ export default function App() {
             onWithdrawCreator={handleCreatorWithdraw}
           />
         )}
+
+        {activeTab === 'settings' && (
+          <SettingsPrivacyView
+            profile={profile}
+            settings={settings}
+            isAuthenticated={isAuthenticated}
+            onBack={() => setActiveTab('profile')}
+            onUpdateSettings={(patch) =>
+              setSettings((prev) => ({ ...prev, ...patch }))
+            }
+            onChangeCountry={handleChangeCountry}
+            onOpenEditProfile={() => {
+              setOpenEditProfileFromSettings(true);
+              setActiveTab('profile');
+            }}
+            onOpenStudio={() => setActiveTab('studio')}
+            onOpenEarnings={() =>
+              setActiveTab(
+                profile.role === 'owner' ? 'owner_earnings' : 'creator_earnings'
+              )
+            }
+            onOpenConnectPayments={
+              profile.role === 'owner'
+                ? () => setActiveTab('owner_connect')
+                : undefined
+            }
+            onSwitchAccount={() => setAccountModalOpen(true)}
+            onLogout={() => void handleLogout()}
+          />
+        )}
       </main>
 
       {/* Android Direct 1-Tap Install Banner */}
@@ -1678,6 +1790,10 @@ export default function App() {
         activeTab={activeTab}
         onSelectTab={(tab) => {
           if (tab === 'create') {
+            if (profile.role === 'owner') {
+              setActiveTab('owner_earnings');
+              return;
+            }
             setActiveDraft(null);
             setCreateInitialMode('CAMÉRA');
           }
@@ -1685,6 +1801,7 @@ export default function App() {
         }}
         unreadMessagesCount={unreadMessagesCount}
         isDarkTheme={isDarkScreen}
+        isOwner={profile.role === 'owner'}
       />
 
       {/* Fullscreen 24h Story Viewer Modal */}

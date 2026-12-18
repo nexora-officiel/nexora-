@@ -74,6 +74,8 @@ interface HomeFeedViewProps {
   onStartLiveClick: () => void;
   onRequireAuth: () => void;
   onViewVideo?: (videoId: string) => void;
+  autoPlayVideos?: boolean;
+  dataSaver?: boolean;
 }
 
 const TOP_TABS: HomeFeedTab[] = [
@@ -128,6 +130,8 @@ export function HomeFeedView({
   onStartLiveClick,
   onRequireAuth,
   onViewVideo,
+  autoPlayVideos = true,
+  dataSaver = false,
 }: HomeFeedViewProps) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -617,14 +621,16 @@ export function HomeFeedView({
           {/* Real active WebSocket LIVE rooms strip when on LIVE tab */}
           {activeFeedTab === 'LIVE' && mode === 'home' && (
             <div className="max-w-lg mx-auto mt-2 flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-              <button
-                type="button"
-                onClick={onStartLiveClick}
-                className="h-9 px-3 rounded-xl bg-[#FE2C55] hover:bg-[#e8244b] text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer shadow"
-              >
-                <Radio className="w-3.5 h-3.5" />
-                <span>Lancer un LIVE</span>
-              </button>
+              {currentUserRole !== 'owner' && (
+                <button
+                  type="button"
+                  onClick={onStartLiveClick}
+                  className="h-9 px-3 rounded-xl bg-[#FE2C55] hover:bg-[#e8244b] text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer shadow"
+                >
+                  <Radio className="w-3.5 h-3.5" />
+                  <span>Lancer un LIVE</span>
+                </button>
+              )}
 
               {liveRooms.map((room) => (
                 <button
@@ -948,17 +954,21 @@ export function HomeFeedView({
                         src={videoSrc}
                         ref={(el) => {
                           if (!el) return;
-                          if ((!isCurrentSlide || isPaused) && !el.paused) {
+                          const wantPause = isPaused || (!autoPlayVideos && !el.dataset.userPlayed);
+                          if ((!isCurrentSlide || wantPause) && !el.paused) {
                             el.pause();
-                          } else if (isCurrentSlide && !isPaused && el.paused) {
+                          } else if (isCurrentSlide && !wantPause && el.paused) {
                             el.play().catch(() => {});
                           }
                         }}
-                        autoPlay={isCurrentSlide}
+                        onPlay={(e) => {
+                          e.currentTarget.dataset.userPlayed = '1';
+                        }}
+                        autoPlay={isCurrentSlide && autoPlayVideos}
                         loop
                         muted={mutedVideos}
                         playsInline
-                        preload="metadata"
+                        preload={dataSaver ? 'none' : 'metadata'}
                         style={{ filter: video.filterCss }}
                         onWaiting={() =>
                           setBufferingIds((prev) => ({ ...prev, [video.id]: true }))

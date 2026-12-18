@@ -1299,6 +1299,12 @@ async function createServer() {
       });
     }
     const authUser = enrichSessionUser(rawAuthUser);
+    if (authUser.role === 'owner') {
+      return res.status(403).json({
+        error:
+          'Compte Propriétaire : la publication de vidéos est réservée aux créateurs. Vous gérez uniquement les paiements.',
+      });
+    }
 
     const body = req.body ?? {};
     const videoUrl = sanitizeMediaUrl(body.videoUrl);
@@ -1316,7 +1322,7 @@ async function createServer() {
       authorAvatar: authUser.avatarUrl,
       authorVerified: Boolean(authUser.isVerified),
       authorIsPro: Boolean(authUser.isProfessional),
-      isOwner: authUser.role === 'owner',
+      isOwner: false,
       isFollowed: false,
       isLive: Boolean(body.isLive),
       liveViewers: body.isLive ? Math.max(1, Number(body.liveViewers) || 1) : undefined,
@@ -1886,6 +1892,12 @@ async function createServer() {
       });
     }
     const authUser = enrichSessionUser(rawAuthUser);
+    if (authUser.role === 'owner') {
+      return res.status(403).json({
+        error:
+          'Compte Propriétaire : la publication est réservée aux créateurs. Vous gérez uniquement les paiements.',
+      });
+    }
     const body = req.body ?? {};
     const videoUrl = sanitizeMediaUrl(body.videoUrl);
     const imageUrl = sanitizeMediaUrl(body.imageUrl);

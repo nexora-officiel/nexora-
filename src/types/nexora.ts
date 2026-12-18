@@ -54,7 +54,8 @@ export type AppTab =
   | 'payments'
   | 'owner_earnings'
   | 'owner_connect'
-  | 'creator_earnings';
+  | 'creator_earnings'
+  | 'settings';
 
 export type CreateMode =
   | 'STORY'
@@ -304,4 +305,26 @@ export interface OwnerLedgerState {
   };
   history: OwnerHistoryItem[];
 }
+
+export interface AppSettings {
+  privateAccount: boolean;
+  showActivityStatus: boolean;
+  suggestAccount: boolean;
+  allowVideoDownloads: boolean;
+  commentsAudience: 'everyone' | 'friends' | 'off';
+  messagesAudience: 'everyone' | 'friends' | 'off';
+  autoPlayVideos: boolean;
+  dataSaver: boolean;
+  appLanguage: 'fr' | 'en' | 'es';
+  screenTimeLimitMin: 0 | 40 | 60 | 90;
+  notifications: {
+    likes: boolean;
+    comments: boolean;
+    followers: boolean;
+    messages: boolean;
+    live: boolean;
+  };
+  blockedHandles: string[];
+}
+
 
