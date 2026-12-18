@@ -1190,7 +1190,6 @@ export default function App() {
     video: VideoPost,
     kind: 'duo' | 'collage'
   ) => {
-    if (profile.role === 'owner') return;
     if (!isAuthenticated) {
       setAccountModalOpen(true);
       return;
@@ -1260,10 +1259,6 @@ export default function App() {
     duetFromHandle?: string;
     durationSec: number;
   }): Promise<boolean> => {
-    if (profile.role === 'owner') {
-      setActiveTab('owner_earnings');
-      return false;
-    }
     if (!isAuthenticated) {
       setAccountModalOpen(true);
       return false;
@@ -1325,10 +1320,6 @@ export default function App() {
     filterCss?: string;
     bgGradient?: string;
   }): Promise<boolean> => {
-    if (profile.role === 'owner') {
-      setActiveTab('owner_earnings');
-      return false;
-    }
     if (!isAuthenticated) {
       setAccountModalOpen(true);
       return false;
@@ -1723,10 +1714,6 @@ export default function App() {
   };
 
   const handleStartLive = (title: string) => {
-    if (profile.role === 'owner') {
-      setActiveTab('owner_earnings');
-      return;
-    }
     if (!isAuthenticated) {
       setAccountModalOpen(true);
       return;
@@ -1917,7 +1904,7 @@ export default function App() {
             onShareVideo={handleShareVideo}
             onOpenProfile={() => setActiveTab('profile')}
             onOpenStory={openStoryById}
-            onAddStoryClick={profile.role === 'owner' ? undefined : openAddStory}
+            onAddStoryClick={openAddStory}
             onOpenLiveGift={() =>
               setUserPayModal({ open: true, category: 'live_gifts' })
             }
@@ -2096,19 +2083,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'create' && profile.role === 'owner' && (
-            <OwnerEarningsView
-              ledger={ownerLedger}
-              onBack={() => setActiveTab('profile')}
-              onOpenConnectPayments={() => setActiveTab('owner_connect')}
-              onOpenUserPayModal={(category = 'live_gifts') =>
-                setUserPayModal({ open: true, category })
-              }
-              onWithdraw={handleOwnerWithdraw}
-            />
-          )}
-
-          {activeTab === 'create' && profile.role !== 'owner' && (
+          {activeTab === 'create' && (
             <CreateView
               drafts={drafts}
               initialDraft={activeDraft}
@@ -2142,7 +2117,7 @@ export default function App() {
               initialThreadId={initialThreadId}
               onConsumeInitialThread={() => setInitialThreadId(null)}
               onOpenStory={openStoryById}
-              onAddStoryClick={profile.role === 'owner' ? undefined : openAddStory}
+              onAddStoryClick={openAddStory}
               onSendMessage={handleSendMessage}
               onMarkThreadRead={handleMarkThreadRead}
               onToggleFollowHandle={handleToggleFollowHandle}
@@ -2248,10 +2223,6 @@ export default function App() {
         activeTab={activeTab}
         onSelectTab={(tab) => {
           if (tab === 'create') {
-            if (profile.role === 'owner') {
-              setActiveTab('owner_earnings');
-              return;
-            }
             setActiveDraft(null);
             setDuetSource(null);
             setCreateInitialMode('CAMÉRA');
@@ -2260,7 +2231,7 @@ export default function App() {
         }}
         unreadMessagesCount={unreadMessagesCount}
         isDarkTheme={isDarkScreen}
-        isOwner={profile.role === 'owner'}
+        isOwner={false}
       />
 
       {/* Fullscreen 24h Story Viewer Modal */}

@@ -1546,8 +1546,9 @@ async function createServer() {
 
     if (email && safeEqualStrings(email, allowedOwnerEmail)) {
       return res.status(409).json({
+        ownerReserved: true,
         error:
-          'Cet e-mail est réservé au propriétaire NEXORA. Utilisez l’onglet « Propriétaire » pour vous connecter.',
+          'Cet e-mail est votre compte Propriétaire NEXORA. Connectez-vous avec votre mot de passe ci-dessous : il inclut déjà toutes les fonctionnalités Créateur (publier vidéos, stories, LIVE et Studio).',
       });
     }
 
@@ -1691,6 +1692,62 @@ async function createServer() {
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     const rawCountry = req.body?.countryCode as EligibleCountryCode;
     const countryCode = VALID_COUNTRIES.has(rawCountry) ? rawCountry : undefined;
+
+    // Allow the authorized owner email to sign in seamlessly from the standard login form too
+    const normalizedLoginEmail = normalizeEmail(rawIdentifier);
+    const allowedOwnerEmail = getAllowedOwnerEmail();
+    if (normalizedLoginEmail && safeEqualStrings(normalizedLoginEmail, allowedOwnerEmail)) {
+      const envOwnerPasscode = process.env.OWNER_PASSCODE?.trim();
+      let authorized = false;
+      if (envOwnerPasscode) {
+        authorized = Boolean(password && safeEqualStrings(password, envOwnerPasscode));
+      } else if (
+        cachedUsers.ownerAccount &&
+        safeEqualStrings(cachedUsers.ownerAccount.email.toLowerCase(), allowedOwnerEmail)
+      ) {
+        authorized = verifyPassword(
+          password,
+          cachedUsers.ownerAccount.passwordSalt,
+          cachedUsers.ownerAccount.passwordHash
+        );
+      } else if (password.length >= 6) {
+        // First-run owner claim strictly bound to allowedOwnerEmail
+        const { salt, hash } = hashPassword(password);
+        cachedUsers.ownerAccount = {
+          email: allowedOwnerEmail,
+          displayName: cachedLedger.config.ownerName || 'NEXORA',
+          countryCode: cachedLedger.config.ownerCountryCode || countryCode || 'CI',
+          isProfessional: true,
+          proCategory: 'Propriétaire & Fondateur',
+          isVerified: true,
+          passwordSalt: salt,
+          passwordHash: hash,
+          claimedAt: Date.now(),
+        };
+        saveUsersToDisk(cachedUsers);
+        authorized = true;
+      }
+
+      if (!authorized) {
+        return res.status(403).json({
+          ownerReserved: true,
+          error: 'Mot de passe propriétaire incorrect.',
+        });
+      }
+
+      const ownerSessionUser = enrichSessionUser({
+        role: 'owner',
+        email: allowedOwnerEmail,
+        displayName: cachedLedger.config.ownerName || 'NEXORA',
+        handle: '@nexora',
+        countryCode: cachedLedger.config.ownerCountryCode || countryCode || 'CI',
+        is18Plus: true,
+      });
+      const token = signSessionToken(ownerSessionUser);
+      setSessionCookie(req, res, token);
+      return res.json({ ok: true, user: ownerSessionUser, token });
+    }
+
     const existing = findCreatorAccountByIdentifier(rawIdentifier, countryCode);
 
     if (
@@ -2309,12 +2366,6 @@ async function createServer() {
       });
     }
     const authUser = enrichSessionUser(rawAuthUser);
-    if (authUser.role === 'owner') {
-      return res.status(403).json({
-        error:
-          'Compte Propriétaire : la publication de vidéos est réservée aux créateurs. Vous gérez uniquement les paiements.',
-      });
-    }
 
     const body = req.body ?? {};
     const videoUrl = sanitizeMediaUrl(body.videoUrl);
@@ -2352,9 +2403,9 @@ async function createServer() {
       authorName: authUser.displayName,
       authorHandle: authUser.handle,
       authorAvatar: authUser.avatarUrl,
-      authorVerified: Boolean(authUser.isVerified),
-      authorIsPro: Boolean(authUser.isProfessional),
-      isOwner: false,
+      authorVerified: Boolean(authUser.isVerified || authUser.role === 'owner'),
+      authorIsPro: Boolean(authUser.isProfessional || authUser.role === 'owner'),
+      isOwner: authUser.role === 'owner',
       isFollowed: false,
       isLive: false,
       liveViewers: undefined,
@@ -3007,12 +3058,6 @@ async function createServer() {
       });
     }
     const authUser = enrichSessionUser(rawAuthUser);
-    if (authUser.role === 'owner') {
-      return res.status(403).json({
-        error:
-          'Compte Propriétaire : la publication est réservée aux créateurs. Vous gérez uniquement les paiements.',
-      });
-    }
     const body = req.body ?? {};
     const videoUrl = sanitizeMediaUrl(body.videoUrl);
     const imageUrl = sanitizeMediaUrl(body.imageUrl);

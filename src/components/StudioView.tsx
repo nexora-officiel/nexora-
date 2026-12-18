@@ -1438,7 +1438,7 @@ export function StudioView({
 
             {/* Quick Studio Shortcuts */}
             <section className="bg-white rounded-2xl border border-neutral-200 divide-y divide-neutral-100 overflow-hidden">
-              {profile.role === 'owner' ? (
+              {profile.role === 'owner' && (
                 <button
                   type="button"
                   onClick={onOpenOwnerEarnings}
@@ -1459,76 +1459,74 @@ export function StudioView({
                   </div>
                   <ChevronRight className="w-5 h-5 text-neutral-400 shrink-0" />
                 </button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={onOpenRewards}
-                    className="w-full px-5 py-4 flex items-center justify-between gap-4 hover:bg-neutral-50 transition-colors text-left cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3.5">
-                      <div className="w-10 h-10 rounded-xl bg-[#FE2C55]/10 text-[#FE2C55] flex items-center justify-center shrink-0">
-                        <Award className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <div className="font-semibold text-sm text-neutral-950">
-                          Programme de récompenses pour les créateurs
-                        </div>
-                        <div className="text-xs text-neutral-500">
-                          {profile.identityVerified
-                            ? `Identité vérifiée · ${aggregated.eligibleLongCount} vidéo(s) +1 min · Gains actifs`
-                            : `${followersPct}% abonnés · ${viewsPct}% vues · Rémunération vidéos +1 min`}
-                        </div>
-                      </div>
-                    </div>
-                    <ChevronRight className="w-5 h-5 text-neutral-400 shrink-0" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setActivePanel('content')}
-                    className="w-full px-5 py-4 flex items-center justify-between gap-4 hover:bg-neutral-50 transition-colors text-left cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3.5">
-                      <div className="w-10 h-10 rounded-xl bg-neutral-100 text-neutral-900 flex items-center justify-center shrink-0">
-                        <BarChart3 className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <div className="font-semibold text-sm text-neutral-950">
-                          Analyse de toutes tes vidéos
-                        </div>
-                        <div className="text-xs text-neutral-500">
-                          Vues qualifiées, rétention et engagement vidéo par vidéo
-                        </div>
-                      </div>
-                    </div>
-                    <ChevronRight className="w-5 h-5 text-neutral-400 shrink-0" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={onOpenCreatorEarnings}
-                    className="w-full px-5 py-4 flex items-center justify-between gap-4 hover:bg-neutral-50 transition-colors text-left cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3.5">
-                      <div className="w-10 h-10 rounded-xl bg-black text-white flex items-center justify-center shrink-0">
-                        <Wallet className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <div className="font-semibold text-sm text-neutral-950">
-                          Mes Gains - Créateur
-                        </div>
-                        <div className="text-xs text-neutral-500">
-                          {creatorLedger
-                            ? `Disponible : ${formatUsdAsLocal(creatorLedger.balanceUsd, country.code)}`
-                            : `Uniquement vos gains personnels (${profile.handle})`}
-                        </div>
-                      </div>
-                    </div>
-                    <ChevronRight className="w-5 h-5 text-neutral-400 shrink-0" />
-                  </button>
-                </>
               )}
+
+              <button
+                type="button"
+                onClick={onOpenRewards}
+                className="w-full px-5 py-4 flex items-center justify-between gap-4 hover:bg-neutral-50 transition-colors text-left cursor-pointer"
+              >
+                <div className="flex items-center gap-3.5">
+                  <div className="w-10 h-10 rounded-xl bg-[#FE2C55]/10 text-[#FE2C55] flex items-center justify-center shrink-0">
+                    <Award className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="font-semibold text-sm text-neutral-950">
+                      Programme de récompenses pour les créateurs
+                    </div>
+                    <div className="text-xs text-neutral-500">
+                      {profile.identityVerified
+                        ? `Identité vérifiée · ${aggregated.eligibleLongCount} vidéo(s) +1 min · Gains actifs`
+                        : `${followersPct}% abonnés · ${viewsPct}% vues · Rémunération vidéos +1 min`}
+                    </div>
+                  </div>
+                </div>
+                <ChevronRight className="w-5 h-5 text-neutral-400 shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActivePanel('content')}
+                className="w-full px-5 py-4 flex items-center justify-between gap-4 hover:bg-neutral-50 transition-colors text-left cursor-pointer"
+              >
+                <div className="flex items-center gap-3.5">
+                  <div className="w-10 h-10 rounded-xl bg-neutral-100 text-neutral-900 flex items-center justify-center shrink-0">
+                    <BarChart3 className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="font-semibold text-sm text-neutral-950">
+                      Analyse de toutes tes vidéos
+                    </div>
+                    <div className="text-xs text-neutral-500">
+                      Vues qualifiées, rétention et engagement vidéo par vidéo
+                    </div>
+                  </div>
+                </div>
+                <ChevronRight className="w-5 h-5 text-neutral-400 shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenCreatorEarnings}
+                className="w-full px-5 py-4 flex items-center justify-between gap-4 hover:bg-neutral-50 transition-colors text-left cursor-pointer"
+              >
+                <div className="flex items-center gap-3.5">
+                  <div className="w-10 h-10 rounded-xl bg-black text-white flex items-center justify-center shrink-0">
+                    <Wallet className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="font-semibold text-sm text-neutral-950">
+                      Mes Gains - Créateur
+                    </div>
+                    <div className="text-xs text-neutral-500">
+                      {creatorLedger
+                        ? `Disponible : ${formatUsdAsLocal(creatorLedger.balanceUsd, country.code)}`
+                        : `Uniquement vos gains personnels (${profile.handle})`}
+                    </div>
+                  </div>
+                </div>
+                <ChevronRight className="w-5 h-5 text-neutral-400 shrink-0" />
+              </button>
 
               {isOwnerAccount && onOpenOwnerConnect && (
                 <button

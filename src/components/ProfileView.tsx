@@ -546,69 +546,67 @@ export function ProfileView({
         </div>
 
         {/* Story Highlights Strip (+ Nouveau + real stories) */}
-        {!isOwnerAccount && (
-          <div className="flex items-start gap-3 overflow-x-auto no-scrollbar pt-1 pb-1">
+        <div className="flex items-start gap-3 overflow-x-auto no-scrollbar pt-1 pb-1">
+          <button
+            type="button"
+            onClick={onAddStoryClick}
+            className="flex flex-col items-center gap-1.5 shrink-0 cursor-pointer"
+          >
+            <span className="w-16 h-16 rounded-2xl bg-neutral-50 border border-neutral-200 flex items-center justify-center">
+              <Plus className="w-6 h-6 text-neutral-950" />
+            </span>
+            <span className="text-[11px] font-medium text-neutral-800">
+              Nouveau
+            </span>
+          </button>
+
+          {userStories.map((st, idx) => (
             <button
+              key={st.id}
               type="button"
-              onClick={onAddStoryClick}
+              onClick={() => onOpenStory(st.id)}
               className="flex flex-col items-center gap-1.5 shrink-0 cursor-pointer"
             >
-              <span className="w-16 h-16 rounded-2xl bg-neutral-50 border border-neutral-200 flex items-center justify-center">
-                <Plus className="w-6 h-6 text-neutral-950" />
+              <span className="w-16 h-16 rounded-2xl p-[2px] bg-gradient-to-tr from-[#20D5EC] to-[#FE2C55] flex items-center justify-center overflow-hidden">
+                <span className="w-full h-full rounded-[14px] overflow-hidden bg-neutral-900 border border-white flex items-center justify-center">
+                  {st.imageUrl ? (
+                    <img
+                      src={st.imageUrl}
+                      alt={st.textOverlay || `Story ${idx + 1}`}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : st.videoUrl ? (
+                    <video
+                      src={st.videoUrl}
+                      muted
+                      playsInline
+                      preload="none"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <span className="text-[10px] font-bold text-white px-1 text-center line-clamp-2">
+                      {st.textOverlay || 'Story'}
+                    </span>
+                  )}
+                </span>
               </span>
-              <span className="text-[11px] font-medium text-neutral-800">
-                Nouveau
+              <span className="text-[11px] font-medium text-neutral-800 max-w-[64px] truncate">
+                {st.textOverlay || 'Temps fort'}
               </span>
             </button>
-
-            {userStories.map((st, idx) => (
-              <button
-                key={st.id}
-                type="button"
-                onClick={() => onOpenStory(st.id)}
-                className="flex flex-col items-center gap-1.5 shrink-0 cursor-pointer"
-              >
-                <span className="w-16 h-16 rounded-2xl p-[2px] bg-gradient-to-tr from-[#20D5EC] to-[#FE2C55] flex items-center justify-center overflow-hidden">
-                  <span className="w-full h-full rounded-[14px] overflow-hidden bg-neutral-900 border border-white flex items-center justify-center">
-                    {st.imageUrl ? (
-                      <img
-                        src={st.imageUrl}
-                        alt={st.textOverlay || `Story ${idx + 1}`}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : st.videoUrl ? (
-                      <video
-                        src={st.videoUrl}
-                        muted
-                        playsInline
-                        preload="none"
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <span className="text-[10px] font-bold text-white px-1 text-center line-clamp-2">
-                        {st.textOverlay || 'Story'}
-                      </span>
-                    )}
-                  </span>
-                </span>
-                <span className="text-[11px] font-medium text-neutral-800 max-w-[64px] truncate">
-                  {st.textOverlay || 'Temps fort'}
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
+          ))}
+        </div>
       </div>
 
-      {isOwnerAccount && ownerLedger ? (
-        <div className="max-w-2xl mx-auto px-4 pt-2 pb-10 space-y-4">
-          <section className="rounded-2xl border border-neutral-200 bg-neutral-50 p-5 space-y-4">
+      {isOwnerAccount && ownerLedger && (
+        <div className="max-w-2xl mx-auto px-4 pt-1 pb-3">
+          <section className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <div className="text-[11px] font-bold uppercase tracking-wide text-neutral-500">
-                  Espace Propriétaire · Paiements uniquement
+                  Espace Propriétaire · Créateur &amp; Paiements
                 </div>
-                <div className="font-display font-extrabold text-2xl sm:text-3xl text-black font-mono-num mt-1">
+                <div className="font-display font-extrabold text-xl sm:text-2xl text-black font-mono-num mt-0.5">
                   {(() => {
                     const c = getCountryByCode(ownerLedger.config.ownerCountryCode);
                     const isFcfa = c.currency === 'XOF' || c.currency === 'XAF';
@@ -617,20 +615,20 @@ export function ProfileView({
                       : formatUsdAsLocal(ownerLedger.totalBalanceUsd, c.code);
                   })()}
                 </div>
-                <div className="text-xs font-semibold text-neutral-500 font-mono-num">
+                <div className="text-[11px] font-semibold text-neutral-500 font-mono-num">
                   {formatUsdAmount(ownerLedger.totalBalanceUsd)} USD
                 </div>
               </div>
-              <div className="w-11 h-11 rounded-2xl bg-black text-white flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-xl bg-black text-white flex items-center justify-center shrink-0">
                 <Wallet className="w-5 h-5" />
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-4 gap-1.5">
               {[
-                { label: 'Publicités', val: ownerLedger.breakdownUsd.ads, icon: Megaphone },
-                { label: 'Abonnements', val: ownerLedger.breakdownUsd.subscriptions, icon: Sparkles },
-                { label: 'Cadeaux LIVE', val: ownerLedger.breakdownUsd.live_gifts, icon: Gift },
+                { label: 'Pubs', val: ownerLedger.breakdownUsd.ads, icon: Megaphone },
+                { label: 'Abonn.', val: ownerLedger.breakdownUsd.subscriptions, icon: Sparkles },
+                { label: 'LIVE', val: ownerLedger.breakdownUsd.live_gifts, icon: Gift },
                 { label: 'Boutique', val: ownerLedger.breakdownUsd.shop, icon: ShoppingBag },
               ].map((item) => {
                 const Icon = item.icon;
@@ -639,13 +637,13 @@ export function ProfileView({
                 return (
                   <div
                     key={item.label}
-                    className="rounded-xl bg-white border border-neutral-200 p-3"
+                    className="rounded-xl bg-white border border-neutral-200 p-2"
                   >
-                    <div className="flex items-center justify-between text-[11px] font-semibold text-neutral-500">
-                      <span>{item.label}</span>
-                      <Icon className="w-3.5 h-3.5 text-black" />
+                    <div className="flex items-center justify-between text-[10px] font-semibold text-neutral-500">
+                      <span className="truncate">{item.label}</span>
+                      <Icon className="w-3 h-3 text-black shrink-0" />
                     </div>
-                    <div className="mt-1 font-display font-bold text-sm text-black font-mono-num">
+                    <div className="mt-0.5 font-display font-bold text-[11px] text-black font-mono-num truncate">
                       {isFcfa
                         ? formatFcfaAmount(item.val)
                         : formatUsdAsLocal(item.val, c.code)}
@@ -655,11 +653,11 @@ export function ProfileView({
               })}
             </div>
 
-            <div className="grid sm:grid-cols-2 gap-2.5 pt-1">
+            <div className="grid sm:grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={onOpenOwnerEarnings}
-                className="h-11 px-4 rounded-xl bg-black hover:bg-neutral-800 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                className="h-10 px-3 rounded-xl bg-black hover:bg-neutral-800 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <ArrowUpRight className="w-4 h-4" />
                 <span>Retirer &amp; Voir mes paiements</span>
@@ -668,21 +666,17 @@ export function ProfileView({
                 <button
                   type="button"
                   onClick={onOpenOwnerConnect}
-                  className="h-11 px-4 rounded-xl bg-white hover:bg-neutral-100 border border-neutral-300 text-black text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="h-10 px-3 rounded-xl bg-white hover:bg-neutral-100 border border-neutral-300 text-black text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Settings2 className="w-4 h-4" />
                   <span>Connecter mes paiements</span>
                 </button>
               )}
             </div>
-
-            <p className="text-[11px] text-neutral-500 text-center">
-              Compte Propriétaire : la publication de vidéos est réservée aux comptes créateurs. Cet espace affiche uniquement l&apos;argent des paiements.
-            </p>
           </section>
         </div>
-      ) : (
-        <>
+      )}
+
       {/* 5-icon Sub-navigation Tabs matching TikTok profile screenshot */}
       <div className="border-b border-neutral-200 bg-white sticky top-13 z-10">
         <div className="max-w-4xl mx-auto grid grid-cols-5">
@@ -889,8 +883,6 @@ export function ProfileView({
           </div>
         )}
       </div>
-        </>
-      )}
 
       {/* Edit Profile Modal (Photo, Nom, Bio, Compte Professionnel & Certification) */}
       {editOpen && (

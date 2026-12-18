@@ -527,6 +527,7 @@ export function RegistrationModal({
       });
       const data = (await res.json().catch(() => null)) as {
         error?: string;
+        ownerReserved?: boolean;
         token?: string;
         user?: {
           role: UserRole;
@@ -549,6 +550,10 @@ export function RegistrationModal({
       } | null;
 
       if (!res.ok || !data?.user || !data.token) {
+        if (data?.ownerReserved && screen === 'register') {
+          setOwnerEmail(email.trim().toLowerCase());
+          setScreen('owner');
+        }
         setErrorMsg(
           data?.error ||
             (screen === 'register'
