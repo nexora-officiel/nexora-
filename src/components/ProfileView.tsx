@@ -257,8 +257,8 @@ export function ProfileView({
       const nextPro = isOwnerAccount ? true : editIsPro;
       const nextVerified = isOwnerAccount ? true : nextPro ? editIsVerified : false;
       await onUpdateProfile({
-        displayName: editName.trim() || 'NEXORA',
-        bio: editBio.trim() || 'Passion Football',
+        displayName: editName.trim() || profile.displayName,
+        bio: editBio.trim(),
         avatarUrl: editAvatar ?? '',
         isProfessional: nextPro,
         proCategory: editProCategory,

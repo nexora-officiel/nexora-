@@ -337,16 +337,11 @@ export function StudioView({
 
   const maxDailyValue = Math.max(1, ...dailySeries.map((d) => d.value));
 
-  // Global traffic source split computed from creator's videos
+  // Global traffic source split computed strictly from real creator video views
   const globalTraffic = useMemo(() => {
-    if (myVideos.length === 0) {
-      return [
-        { label: 'Fil Pour toi', pct: 62 },
-        { label: 'Communauté', pct: 15 },
-        { label: 'Suivis & Amis', pct: 11 },
-        { label: 'Profil', pct: 7 },
-        { label: 'Recherche & Sons', pct: 5 },
-      ];
+    const labels = ['Fil Pour toi', 'Communauté', 'Suivis & Amis', 'Profil', 'Recherche & Sons'];
+    if (myVideos.length === 0 || aggregated.views === 0) {
+      return labels.map((label) => ({ label, pct: 0 }));
     }
     const totals = [0, 0, 0, 0, 0];
     for (const v of myVideos) {
@@ -355,12 +350,11 @@ export function StudioView({
         totals[idx] += s.pct;
       });
     }
-    const labels = ['Fil Pour toi', 'Communauté', 'Suivis & Amis', 'Profil', 'Recherche & Sons'];
     return labels.map((label, idx) => ({
       label,
       pct: Math.round(totals[idx] / myVideos.length),
     }));
-  }, [myVideos, profile.countryCode]);
+  }, [myVideos, aggregated.views, profile.countryCode]);
 
   const sortedMyVideos = useMemo(() => {
     const q = contentSearch.trim().toLowerCase();
@@ -426,6 +420,9 @@ export function StudioView({
   }, [communityTab, followersList, followingList, friendsList, people, communitySearch]);
 
   const topRegions = useMemo(() => {
+    if (myVideos.length === 0 || aggregated.views === 0) {
+      return [];
+    }
     const rest = ELIGIBLE_COUNTRIES.filter((c) => c.code !== country.code).slice(0, 3);
     return [
       { flag: country.flag, name: country.name, pct: 48 },
@@ -433,7 +430,7 @@ export function StudioView({
       { flag: rest[1]?.flag || '🇸🇳', name: rest[1]?.name || 'Sénégal', pct: 16 },
       { flag: rest[2]?.flag || '🇨🇲', name: rest[2]?.name || 'Cameroun', pct: 12 },
     ];
-  }, [country]);
+  }, [country, myVideos.length, aggregated.views]);
 
   const followersTarget = 10000;
   const viewsTarget = 100000;
@@ -1498,7 +1495,7 @@ export function StudioView({
                   <span>Pic d&apos;activité</span>
                 </div>
                 <div className="mt-1 font-display font-extrabold text-xl font-mono-num text-neutral-950">
-                  18h – 22h
+                  {aggregated.views > 0 ? '18h – 22h' : '—'}
                 </div>
               </div>
             </section>
@@ -1516,6 +1513,11 @@ export function StudioView({
                   </span>
                 )}
               </div>
+              {topRegions.length === 0 ? (
+                <p className="text-xs text-neutral-500">
+                  Les régions apparaîtront dès vos premières vues réelles.
+                </p>
+              ) : (
               <div className="grid sm:grid-cols-2 gap-x-6 gap-y-2.5">
                 {topRegions.map((reg) => (
                   <div key={reg.name} className="space-y-1">
@@ -1536,6 +1538,7 @@ export function StudioView({
                   </div>
                 ))}
               </div>
+              )}
             </section>
 
             {/* Interactive Followers / Following / Friends / Discover List */}
@@ -1835,7 +1838,7 @@ export function StudioView({
           <div className="bg-white rounded-2xl border border-neutral-200 p-5 space-y-4">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h2 className="font-display font-bold text-lg">NEXORA Shop · Passion Football</h2>
+                <h2 className="font-display font-bold text-lg">NEXORA Shop</h2>
                 <p className="text-xs text-neutral-500">
                   Tarifs en {country.currency} ({country.name})
                 </p>

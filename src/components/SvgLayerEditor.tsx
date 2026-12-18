@@ -87,17 +87,19 @@ export function SvgLayerEditor({ value, onChange }: SvgLayerEditorProps) {
   const [generating, setGenerating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const currentSvg = value || PRESET_EDITABLE_SVGS[0].svg;
+  const currentSvg = value || PRESET_EDITABLE_SVGS[0]?.svg || '';
 
-  useEffect(() => {
-    if (!value) {
-      onChange(PRESET_EDITABLE_SVGS[0].svg);
-    }
-  }, [value, onChange]);
+  const handleInitBlankCanvas = () => {
+    setErrorMsg(null);
+    onChange(
+      '<svg viewBox="0 0 360 480" xmlns="http://www.w3.org/2000/svg"><g id="Fond"><rect width="360" height="480" fill="#111116" /></g><g id="Texte"><text x="180" y="240" text-anchor="middle" fill="#FFFFFF" font-family="sans-serif" font-size="26" font-weight="bold">Mon texte</text></g></svg>'
+    );
+  };
 
   const parsed = useMemo(() => parseSvgDom(currentSvg), [currentSvg]);
 
   const mutateSvg = (mutator: (svgEl: SVGSVGElement) => void) => {
+    if (!currentSvg) return;
     const clean = DOMPurify.sanitize(currentSvg, { USE_PROFILES: { svg: true } });
     const doc = new DOMParser().parseFromString(clean, 'image/svg+xml');
     const svgEl = doc.querySelector('svg');
@@ -171,6 +173,7 @@ export function SvgLayerEditor({ value, onChange }: SvgLayerEditorProps) {
   };
 
   const handleExportSvg = () => {
+    if (!parsed.sanitized) return;
     const blob = new Blob([parsed.sanitized], { type: 'image/svg+xml' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -209,8 +212,16 @@ export function SvgLayerEditor({ value, onChange }: SvgLayerEditorProps) {
 
   return (
     <div className="space-y-4">
-      {/* Preset selector + AI Generator */}
+      {/* Preset selector + New canvas + Export */}
       <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={handleInitBlankCanvas}
+          className="px-3 py-1.5 rounded-lg bg-neutral-900 border border-neutral-700 text-xs font-semibold text-white hover:border-[#25F4EE] cursor-pointer"
+        >
+          Nouveau canevas
+        </button>
+
         {PRESET_EDITABLE_SVGS.map((preset) => (
           <button
             key={preset.id}
@@ -225,14 +236,16 @@ export function SvgLayerEditor({ value, onChange }: SvgLayerEditorProps) {
           </button>
         ))}
 
-        <button
-          type="button"
-          onClick={handleExportSvg}
-          className="ml-auto px-3 py-1.5 rounded-lg bg-white text-black text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-        >
-          <Download className="w-3.5 h-3.5" />
-          <span>Exporter .svg</span>
-        </button>
+        {parsed.sanitized && (
+          <button
+            type="button"
+            onClick={handleExportSvg}
+            className="ml-auto px-3 py-1.5 rounded-lg bg-white text-black text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Exporter .svg</span>
+          </button>
+        )}
       </div>
 
       {/* Server AI Layered SVG form */}
@@ -241,7 +254,7 @@ export function SvgLayerEditor({ value, onChange }: SvgLayerEditorProps) {
           type="text"
           value={aiPrompt}
           onChange={(e) => setAiPrompt(e.target.value)}
-          placeholder="Générer un visuel SVG en calques (ex: Affiche derby Abidjan)..."
+          placeholder="Décrire un visuel à créer..."
           className="flex-1 h-10 px-3 rounded-xl bg-neutral-900 border border-neutral-800 text-xs text-white placeholder:text-neutral-500 focus:outline-none focus:border-[#FE2C55]"
         />
         <button
@@ -254,7 +267,7 @@ export function SvgLayerEditor({ value, onChange }: SvgLayerEditorProps) {
           ) : (
             <Sparkles className="w-3.5 h-3.5" />
           )}
-          <span>Calques IA</span>
+          <span>Créer</span>
         </button>
       </form>
 
@@ -266,10 +279,19 @@ export function SvgLayerEditor({ value, onChange }: SvgLayerEditorProps) {
 
       {/* Preview + Controls */}
       <div className="grid sm:grid-cols-2 gap-4 items-start">
-        <div
-          className="aspect-[3/4] w-full rounded-2xl bg-neutral-950 border border-neutral-800 flex items-center justify-center p-3 overflow-hidden"
-          dangerouslySetInnerHTML={{ __html: parsed.sanitized }}
-        />
+        {parsed.sanitized ? (
+          <div
+            className="aspect-[3/4] w-full rounded-2xl bg-neutral-950 border border-neutral-800 flex items-center justify-center p-3 overflow-hidden"
+            dangerouslySetInnerHTML={{ __html: parsed.sanitized }}
+          />
+        ) : (
+          <div className="aspect-[3/4] w-full rounded-2xl bg-neutral-950 border border-dashed border-neutral-800 flex flex-col items-center justify-center p-6 text-center gap-3">
+            <Layers className="w-8 h-8 text-neutral-600" />
+            <p className="text-xs text-neutral-400">
+              Aucun visuel pour le moment. Appuyez sur « Nouveau canevas » pour créer votre propre visuel.
+            </p>
+          </div>
+        )}
 
         <div className="space-y-4">
           {/* <g> Layers Manager */}

@@ -97,9 +97,9 @@ const DURATION_SUBTYPES = [
 ];
 
 const LIVE_SUBTYPES = [
-  { id: 'cam', label: 'Caméra en direct', title: 'LIVE Caméra en direct sur NEXORA !' },
-  { id: 'debrief', label: 'Débrief Match', title: 'Débrief Match en direct ⚽🎙️' },
-  { id: 'colive', label: 'Co-LIVE', title: 'Session Co-LIVE avec la communauté !' },
+  { id: 'cam', label: 'Caméra en direct', title: 'LIVE en direct sur NEXORA' },
+  { id: 'qa', label: 'Session Q&A', title: 'Questions & Réponses en direct' },
+  { id: 'colive', label: 'Co-LIVE', title: 'Session Co-LIVE en direct' },
 ];
 
 const VIDEO_FILTERS = [
@@ -121,45 +121,41 @@ const EFFECT_PRESETS = [
 
 const STICKER_OPTIONS = ['⚽', '🔥', '🏆', '⚡', '🎯', '👑', '🎶', '💯'];
 
-const PUBLISH_HASHTAGS = ['#NEXORA', '#PassionFootball', '#PourToi', '#Freestyle', '#Viral'];
-const COVER_STYLES = ['Classique', 'Néon', 'Sport', 'Titre centré'] as const;
+const PUBLISH_HASHTAGS = ['#NEXORA', '#PourToi', '#Creation', '#Tendance', '#Musique'];
+const COVER_STYLES = ['Classique', 'Néon', 'Cinéma', 'Titre centré'] as const;
 
 const VIDEO_TEMPLATES = [
   {
-    id: 'tpl-matchday',
-    label: 'Matchday Highlight',
-    description: 'Résumé explosif sous les projecteurs ⚽🔥 #Matchday #NEXORA',
-    imageUrl: '/src/assets/images/nexora_football_night_1797443956304.jpg',
+    id: 'tpl-cinema',
+    label: 'Cinéma Nuit',
+    description: '',
     musicTitle: SOUND_LIBRARY[0].title,
     durationSec: 68,
     filterCss: 'contrast(1.15) saturate(1.2)',
   },
   {
-    id: 'tpl-paris',
-    label: 'Top 3 Freestyle',
-    description: 'Top 3 des meilleurs gestes techniques de la semaine ! #Freestyle #Paris',
-    imageUrl: '/src/assets/images/nexora_paris_freestyle_1797443956610.jpg',
+    id: 'tpl-neon',
+    label: 'Néon Studio',
+    description: '',
     musicTitle: SOUND_LIBRARY[2].title,
     durationSec: 74,
-    filterCss: 'saturate(1.3)',
+    filterCss: 'saturate(1.35) contrast(1.12)',
   },
   {
-    id: 'tpl-training',
-    label: 'Avant / Après Training',
-    description: 'Montage entraînement intensif · Appuis & vitesse ⚡ #Training',
-    imageUrl: '/src/assets/images/nexora_training_drills_1797443958315.jpg',
+    id: 'tpl-dynamic',
+    label: 'Montage Dynamique',
+    description: '',
     musicTitle: SOUND_LIBRARY[1].title,
     durationSec: 65,
     filterCss: 'contrast(1.18)',
   },
   {
-    id: 'tpl-goal',
-    label: 'But & Lucarne',
-    description: 'Action décisive à la 90e minute ! 🥅⚽ #But #Football',
-    imageUrl: '/src/assets/images/nexora_stadium_goal_1797443956605.jpg',
+    id: 'tpl-bw',
+    label: 'Noir & Blanc',
+    description: '',
     musicTitle: SOUND_LIBRARY[3].title,
     durationSec: 62,
-    filterCss: 'brightness(1.05) contrast(1.12)',
+    filterCss: 'grayscale(1) contrast(1.25)',
   },
 ];
 
@@ -204,11 +200,11 @@ export function CreateView({
   const [description, setDescription] = useState(
     initialDraft?.description ??
       (duetSource
-        ? `#${duetSource.mode === 'duo' ? 'Duo' : 'Collage'} avec ${duetSource.video.authorHandle} ⚽🔥 #NEXORA`
+        ? `#${duetSource.mode === 'duo' ? 'Duo' : 'Collage'} avec ${duetSource.video.authorHandle} #NEXORA`
         : '')
   );
   const [textOverlay, setTextOverlay] = useState(
-    initialDraft?.textOverlay ?? 'Passion Football ⚽🔥'
+    initialDraft?.textOverlay ?? ''
   );
   const [selectedSound, setSelectedSound] = useState(
     initialDraft?.musicTitle ??
@@ -240,8 +236,7 @@ export function CreateView({
   const [publishSheetOpen, setPublishSheetOpen] = useState(false);
 
   const [uploadedImage, setUploadedImage] = useState<string | undefined>(
-    initialDraft?.imageUrl ??
-      '/src/assets/images/nexora_football_night_1797443956304.jpg'
+    initialDraft?.imageUrl
   );
   const [uploadedVideoUrl, setUploadedVideoUrl] = useState<string | undefined>(
     undefined
@@ -252,7 +247,7 @@ export function CreateView({
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [svgMarkup, setSvgMarkup] = useState<string>(
-    initialDraft?.svgMarkup ?? PRESET_EDITABLE_SVGS[0].svg
+    initialDraft?.svgMarkup ?? ''
   );
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
@@ -550,15 +545,11 @@ export function CreateView({
   };
 
   const handleSelectTemplate = (tpl: (typeof VIDEO_TEMPLATES)[number]) => {
-    stopCamera();
     setSelectedTemplateId(tpl.id);
-    setUploadedImage(tpl.imageUrl);
-    setUploadedVideoUrl(undefined);
-    setDescription(tpl.description);
     setSelectedSound(tpl.musicTitle);
     setDurationSec(tpl.durationSec);
-    setStatusMsg(`Modèle « ${tpl.label} » appliqué !`);
-    setTimeout(() => setStatusMsg(null), 2000);
+    setStatusMsg(`Style « ${tpl.label} » sélectionné · Importez votre vidéo ou photo.`);
+    setTimeout(() => setStatusMsg(null), 2200);
   };
 
   const handlePublishClick = async () => {
@@ -569,7 +560,17 @@ export function CreateView({
       return;
     }
 
+    if (mode === 'LIVE') {
+      setPublishSheetOpen(false);
+      handleLaunchRealLive();
+      return;
+    }
+
     if (mode === 'STORY') {
+      if (!uploadedVideoUrl && !uploadedImage && !textOverlay.trim() && !description.trim()) {
+        setStatusMsg('Filmez, importez une image/vidéo ou saisissez un texte pour votre Story.');
+        return;
+      }
       setPublishing(true);
       try {
         const mediaType: 'image' | 'video' | 'text' = uploadedVideoUrl
@@ -581,8 +582,7 @@ export function CreateView({
           mediaType,
           imageUrl: mediaType === 'image' ? uploadedImage : undefined,
           videoUrl: mediaType === 'video' ? uploadedVideoUrl : undefined,
-          textOverlay:
-            textOverlay.trim() || description.trim() || 'Story sur NEXORA ⚽',
+          textOverlay: textOverlay.trim() || description.trim() || undefined,
           filterCss: activeFilter.css || undefined,
         });
         if (!ok) {
@@ -596,12 +596,28 @@ export function CreateView({
       return;
     }
 
+    if (
+      (mode === 'CAMÉRA' || mode === 'MONTAGE' || mode === 'PHOTO' || mode === 'MODÈLES') &&
+      !uploadedVideoUrl &&
+      !uploadedImage
+    ) {
+      setStatusMsg('Filmez une vidéo, prenez une photo ou importez un fichier depuis votre appareil.');
+      return;
+    }
+
+    if (mode === 'TEXTE' && !textOverlay.trim()) {
+      setStatusMsg('Écrivez votre texte avant de publier.');
+      return;
+    }
+
+    if (mode === 'CRÉER' && !svgMarkup.trim()) {
+      setStatusMsg('Créez ou générez un visuel avant de publier.');
+      return;
+    }
+
     const finalDescription =
       description.trim() ||
-      (mode === 'LIVE'
-        ? 'Live en direct sur NEXORA ! #PassionFootball'
-        : activeTemplate?.description ||
-          'Nouvelle vidéo publiée sur NEXORA ⚽🔥 #NEXORA');
+      (mode === 'TEXTE' ? textOverlay.trim() : 'Publication NEXORA');
 
     if (saveToDevice && (localPreviewVideo || uploadedVideoUrl || uploadedImage)) {
       try {
@@ -627,12 +643,12 @@ export function CreateView({
             : selectedSound,
         imageUrl: mode === 'TEXTE' || mode === 'CRÉER' ? undefined : uploadedImage,
         videoUrl:
-          mode === 'CAMÉRA' || mode === 'MONTAGE' || mode === 'LIVE'
+          mode === 'CAMÉRA' || mode === 'MONTAGE' || mode === 'MODÈLES'
             ? uploadedVideoUrl
             : undefined,
         svgMarkup: mode === 'CRÉER' ? svgMarkup : undefined,
         textOverlay:
-          mode === 'TEXTE' || mode === 'MONTAGE' ? textOverlay : undefined,
+          mode === 'TEXTE' || mode === 'MONTAGE' ? textOverlay.trim() || undefined : undefined,
         filterCss: activeFilterCss,
         templateLabel: activeTemplate?.label,
         stickers: selectedStickers.length > 0 ? selectedStickers : undefined,
@@ -813,7 +829,12 @@ export function CreateView({
                 className="w-full h-full object-cover"
               />
             ) : (
-              <Camera className="w-12 h-12 text-neutral-600" />
+              <div className="flex flex-col items-center justify-center text-center px-6 gap-3">
+                <Camera className="w-12 h-12 text-neutral-600" />
+                <p className="text-xs text-neutral-400 max-w-[230px]">
+                  Filmez avec la caméra ou appuyez sur Importer pour choisir une vraie vidéo ou photo depuis votre appareil.
+                </p>
+              </div>
             )}
 
             {/* Duet / Collage split-preview badge */}
@@ -1508,7 +1529,7 @@ export function CreateView({
                     rows={3}
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
-                    placeholder="Décrivez votre vidéo... #PassionFootball #NEXORA"
+                    placeholder="Décrivez votre vidéo... #NEXORA"
                     className="w-full p-3.5 rounded-xl bg-neutral-900 border border-neutral-800 text-base sm:text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-[#FE2C55]"
                   />
                   <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">

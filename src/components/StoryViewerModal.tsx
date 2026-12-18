@@ -151,8 +151,7 @@ export function StoryViewerModal({
                     alt={current.authorName}
                     className="w-full h-full object-cover"
                   />
-                ) : current.authorHandle === '@nexora' ||
-                  current.authorHandle === '@comtenu1234' ? (
+                ) : current.authorHandle === '@nexora' ? (
                   <NexoraAvatarCrest size={36} />
                 ) : (
                   <span className="font-display font-bold text-xs text-white">

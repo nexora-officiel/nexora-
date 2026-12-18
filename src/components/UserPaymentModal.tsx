@@ -55,8 +55,8 @@ const CATEGORY_PRESETS: Record<
     title: 'Envoyer un Cadeau LIVE',
     options: [
       { label: 'Rose NEXORA', usd: 2 },
-      { label: 'Ballon d’Or', usd: 10 },
-      { label: 'Trophée Stade', usd: 25 },
+      { label: 'Étoile d’Or', usd: 10 },
+      { label: 'Couronne LIVE', usd: 25 },
     ],
   },
   subscriptions: {
@@ -64,15 +64,15 @@ const CATEGORY_PRESETS: Record<
     options: [
       { label: 'Pass Supporter · 1 mois', usd: 5 },
       { label: 'Pass VIP · 3 mois', usd: 14 },
-      { label: 'Pass Légende · 1 an', usd: 49 },
+      { label: 'Pass Premium · 1 an', usd: 49 },
     ],
   },
   shop: {
     title: 'Achat NEXORA Shop',
     options: [
-      { label: 'Ballon Street Freestyle Pro', usd: 28 },
-      { label: 'Maillot NEXORA Édition Nuit', usd: 35 },
-      { label: 'Pack Entraînement Complet', usd: 65 },
+      { label: 'Pack Accessoire NEXORA', usd: 28 },
+      { label: 'Édition Limitée NEXORA', usd: 35 },
+      { label: 'Pack Créateur Complet', usd: 65 },
     ],
   },
   ads: {
@@ -80,7 +80,7 @@ const CATEGORY_PRESETS: Record<
     options: [
       { label: 'Boost Vidéo 24h', usd: 15 },
       { label: 'Campagne 7 jours', usd: 45 },
-      { label: 'Sponsoring Matchday', usd: 120 },
+      { label: 'Campagne 30 jours', usd: 120 },
     ],
   },
 };

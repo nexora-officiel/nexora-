@@ -110,10 +110,10 @@ export function RegistrationModal({
   const [countryPickerOpen, setCountryPickerOpen] = useState(false);
 
   const [displayName, setDisplayName] = useState(
-    initialDisplayName === 'NEXORA' ? '' : initialDisplayName
+    initialDisplayName === 'Invité' ? '' : initialDisplayName
   );
   const [handle, setHandle] = useState(
-    initialHandle === '@comtenu1234' ? '' : initialHandle
+    initialHandle === '@utilisateur' ? '' : initialHandle
   );
   const [email, setEmail] = useState('');
   const [phoneInput, setPhoneInput] = useState('');
@@ -127,6 +127,8 @@ export function RegistrationModal({
   const [showPassword, setShowPassword] = useState(false);
   const [ownerEmail, setOwnerEmail] = useState('');
   const [ownerClaimed, setOwnerClaimed] = useState<boolean | null>(null);
+  const [googleConfigured, setGoogleConfigured] = useState<boolean | null>(null);
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [verifying, setVerifying] = useState(false);
 
@@ -169,10 +171,159 @@ export function RegistrationModal({
         }
       })
       .catch(() => {});
+
+    apiFetch('/api/auth/google/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { configured?: boolean } | null) => {
+        if (active && data && typeof data.configured === 'boolean') {
+          setGoogleConfigured(data.configured);
+        }
+      })
+      .catch(() => {});
+
     return () => {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    const onOAuthMessage = async (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      const msg = event.data as {
+        type?: string;
+        exchangeCode?: string;
+        error?: string;
+      } | null;
+      if (!msg || typeof msg !== 'object') return;
+
+      if (msg.type === 'OAUTH_AUTH_ERROR') {
+        setGoogleBusy(false);
+        setErrorMsg(msg.error || 'Connexion Google annulée.');
+        return;
+      }
+
+      if (msg.type === 'OAUTH_AUTH_SUCCESS') {
+        try {
+          let authData: {
+            token?: string;
+            user?: {
+              role: UserRole;
+              displayName: string;
+              handle: string;
+              bio?: string;
+              avatarUrl?: string;
+              countryCode: EligibleCountryCode;
+              email?: string;
+              phone?: string;
+              is18Plus: boolean;
+              isProfessional?: boolean;
+              proCategory?: string;
+              isVerified?: boolean;
+              identityVerified?: boolean;
+              identityDocType?: IdentityDocType;
+              identityVerifiedAt?: string;
+              monetizationNotifyEnabled?: boolean;
+            };
+          } | null = null;
+
+          if (msg.exchangeCode) {
+            const exRes = await apiFetch('/api/auth/google/exchange', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ exchangeCode: msg.exchangeCode }),
+            });
+            if (exRes.ok) {
+              authData = await exRes.json();
+            }
+          }
+
+          if (!authData?.user || !authData?.token) {
+            const statusRes = await apiFetch('/api/auth/status');
+            if (statusRes.ok) {
+              const sData = await statusRes.json();
+              if (sData?.sessionUser && sData?.token) {
+                authData = { user: sData.sessionUser, token: sData.token };
+              }
+            }
+          }
+
+          if (!authData?.user || !authData?.token) {
+            setErrorMsg('Session Google introuvable. Réessayez.');
+            return;
+          }
+
+          setAuthToken(authData.token);
+          onComplete({
+            role: 'creator',
+            displayName: authData.user.displayName,
+            handle: authData.user.handle,
+            bio: authData.user.bio,
+            avatarUrl: authData.user.avatarUrl,
+            countryCode: authData.user.countryCode,
+            email: authData.user.email,
+            phone: authData.user.phone,
+            is18Plus: authData.user.is18Plus,
+            isProfessional: Boolean(authData.user.isProfessional),
+            proCategory: authData.user.proCategory,
+            isVerified: Boolean(authData.user.isVerified),
+            identityVerified: Boolean(authData.user.identityVerified),
+            identityDocType: authData.user.identityDocType,
+            identityVerifiedAt: authData.user.identityVerifiedAt,
+            monetizationNotifyEnabled: Boolean(authData.user.monetizationNotifyEnabled),
+            token: authData.token,
+          });
+        } catch {
+          setErrorMsg('Erreur lors de la finalisation de la connexion Google.');
+        } finally {
+          setGoogleBusy(false);
+        }
+      }
+    };
+
+    window.addEventListener('message', onOAuthMessage);
+    return () => window.removeEventListener('message', onOAuthMessage);
+  }, [onComplete]);
+
+  const handleGoogleAuthClick = async () => {
+    setErrorMsg('');
+    setGoogleBusy(true);
+    try {
+      const res = await apiFetch(
+        `/api/auth/google/url?countryCode=${encodeURIComponent(selectedCountry)}`
+      );
+      const data = (await res.json().catch(() => null)) as {
+        url?: string;
+        error?: string;
+      } | null;
+      if (!res.ok || !data?.url) {
+        setErrorMsg(
+          data?.error ||
+            'Connexion Google non configurée sur ce serveur. Utilisez votre adresse e-mail ou votre téléphone.'
+        );
+        setGoogleBusy(false);
+        return;
+      }
+      const popup = window.open(
+        data.url,
+        'nexora_google_oauth',
+        'width=520,height=680,menubar=no,toolbar=no'
+      );
+      if (!popup) {
+        setErrorMsg('Autorisez les fenêtres pop-up pour continuer avec Google.');
+        setGoogleBusy(false);
+        return;
+      }
+      const closeWatcher = window.setInterval(() => {
+        if (popup.closed) {
+          window.clearInterval(closeWatcher);
+          window.setTimeout(() => setGoogleBusy(false), 600);
+        }
+      }, 450);
+    } catch {
+      setErrorMsg('Impossible d’ouvrir la connexion Google.');
+      setGoogleBusy(false);
+    }
+  };
 
   const handleSelectCountry = (code: EligibleCountryCode) => {
     setSelectedCountry(code);
@@ -529,8 +680,8 @@ export function RegistrationModal({
                   </h1>
                   <p className="text-xs sm:text-sm text-neutral-600 mt-0.5">
                     {creatorAction === 'register'
-                      ? 'Choisissez votre région et créez votre compte avec téléphone ou e-mail.'
-                      : 'Connectez-vous avec votre téléphone, e-mail ou @identifiant.'}
+                      ? 'Choisissez votre région et inscrivez-vous avec Google, e-mail ou téléphone.'
+                      : 'Connectez-vous avec Google, votre e-mail, votre téléphone ou votre @identifiant.'}
                   </p>
                 </div>
                 <div className="inline-flex rounded-xl bg-neutral-100 p-1">
@@ -563,6 +714,48 @@ export function RegistrationModal({
                   >
                     Connexion
                   </button>
+                </div>
+              </div>
+
+              {/* Connexion réelle avec Google */}
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  disabled={googleBusy}
+                  onClick={() => void handleGoogleAuthClick()}
+                  className="w-full h-11 px-4 rounded-xl border border-neutral-300 bg-white hover:bg-neutral-50 text-neutral-950 font-bold text-sm inline-flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+                    <path
+                      fill="#4285F4"
+                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 24c3.3 0 6.08-1.09 8.11-2.96l-3.88-3.05c-1.09.74-2.48 1.16-4.23 1.16-3.24 0-5.99-2.18-6.97-5.12H1.04v3.14C3.07 21.2 7.21 24 12 24Z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.03 14.03a7.17 7.17 0 0 1 0-4.06V6.83H1.04a11.98 11.98 0 0 0 0 10.34l3.99-3.14Z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 4.85c1.84 0 3.49.64 4.78 1.88l3.56-3.56C18.07 1.19 15.3 0 12 0 7.21 0 3.07 2.8 1.04 6.83l3.99 3.14C6.01 7.03 8.76 4.85 12 4.85Z"
+                    />
+                  </svg>
+                  <span>
+                    {googleBusy ? 'Connexion avec Google...' : 'Continuer avec Google'}
+                  </span>
+                </button>
+                {googleConfigured === false && (
+                  <p className="text-[11px] text-neutral-500 text-center">
+                    Pour activer Google, ajoutez GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET dans les paramètres du serveur.
+                  </p>
+                )}
+                <div className="flex items-center gap-3 text-[11px] text-neutral-400">
+                  <span className="flex-1 h-px bg-neutral-200" />
+                  <span>ou avec e-mail / téléphone</span>
+                  <span className="flex-1 h-px bg-neutral-200" />
                 </div>
               </div>
 
@@ -787,7 +980,7 @@ export function RegistrationModal({
                         value={displayName}
                         onChange={(e) => setDisplayName(e.target.value)}
                         className="w-full h-11 px-3.5 rounded-xl border border-neutral-300 bg-neutral-50 text-base sm:text-sm font-medium focus:outline-none focus:border-black focus:bg-white"
-                        placeholder="Ex: Moussa Foot"
+                        placeholder="Ex: Votre nom"
                       />
                     </div>
 

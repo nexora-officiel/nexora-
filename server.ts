@@ -10,7 +10,6 @@ import zlib from 'zlib';
 import { WebSocket, WebSocketServer } from 'ws';
 import { GoogleGenAI } from '@google/genai';
 import { DEFAULT_OWNER_LEDGER } from './src/data/ownerDefaults.ts';
-import { INITIAL_MESSAGES, INITIAL_VIDEOS } from './src/data/initialFeed.ts';
 import type {
   AuthSessionUser,
   CreatorDirectoryItem,
@@ -112,9 +111,27 @@ interface StoredUserAccount {
   identityDocType?: IdentityDocType;
   identityVerifiedAt?: string;
   monetizationNotifyEnabled?: boolean;
-  passwordSalt: string;
-  passwordHash: string;
+  authProvider?: 'local' | 'google';
+  googleSub?: string;
+  passwordSalt?: string;
+  passwordHash?: string;
   createdAt: number;
+}
+
+interface StoredConversation {
+  id: string;
+  participants: [string, string];
+  participantNames: Record<string, string>;
+  messages: Array<{
+    id: string;
+    senderHandle: string;
+    text: string;
+    time: string;
+    createdAt: number;
+  }>;
+  lastMessage: string;
+  updatedAt: number;
+  readAtBy: Record<string, number>;
 }
 
 interface StoredOwnerAccount {
@@ -191,45 +208,20 @@ let cachedCreatorLedgers: Record<string, CreatorEarningsState> = loadJsonFromDis
   CREATOR_LEDGERS_PATH,
   {}
 );
-function buildInitialStories(): StoryItem[] {
-  const now = Date.now();
-  const ttl = 24 * 60 * 60 * 1000;
-  return [
-    {
-      id: 'story-sample-1',
-      authorName: 'Paris Street Ball',
-      authorHandle: '@paris_freestyle',
-      mediaType: 'image',
-      imageUrl: '/src/assets/images/nexora_paris_freestyle_1797443956610.jpg',
-      textOverlay: 'Session freestyle au coucher du soleil ⚽🔥',
-      createdAt: now - 45 * 60 * 1000,
-      expiresAt: now + ttl - 45 * 60 * 1000,
-    },
-    {
-      id: 'story-sample-2',
-      authorName: 'Lucarne TV',
-      authorHandle: '@lucarne_officiel',
-      mediaType: 'image',
-      imageUrl: '/src/assets/images/nexora_stadium_goal_1797443956605.jpg',
-      textOverlay: 'En route vers le stade · Nouveau LIVE ce soir 🎙️',
-      createdAt: now - 2 * 60 * 60 * 1000,
-      expiresAt: now + ttl - 2 * 60 * 60 * 1000,
-    },
-  ];
-}
-
-let cachedFeed: VideoPost[] = loadJsonFromDisk(
-  FEED_FILE_PATH,
-  structuredClone(INITIAL_VIDEOS)
-);
-let cachedStories: StoryItem[] = loadJsonFromDisk(
-  STORIES_FILE_PATH,
-  buildInitialStories()
-);
-let cachedMessages: MessageThread[] = loadJsonFromDisk(
-  MESSAGES_FILE_PATH,
-  structuredClone(INITIAL_MESSAGES)
-);
+let cachedFeed: VideoPost[] = loadJsonFromDisk(FEED_FILE_PATH, []);
+let cachedStories: StoryItem[] = loadJsonFromDisk(STORIES_FILE_PATH, []);
+const rawLoadedMessages = loadJsonFromDisk<unknown[]>(MESSAGES_FILE_PATH, []);
+let cachedConversations: StoredConversation[] = Array.isArray(rawLoadedMessages)
+  ? rawLoadedMessages.filter(
+      (item): item is StoredConversation =>
+        Boolean(
+          item &&
+            typeof item === 'object' &&
+            Array.isArray((item as StoredConversation).participants) &&
+            (item as StoredConversation).participants.length === 2
+        )
+    )
+  : [];
 let cachedUsers: UsersStore = loadJsonFromDisk(USERS_FILE_PATH, {
   creators: {},
   ownerAccount: null,
@@ -275,9 +267,9 @@ function saveStoriesToDisk(stories: StoryItem[]): void {
   saveJsonToDisk(STORIES_FILE_PATH, stories);
 }
 
-function saveMessagesToDisk(threads: MessageThread[]): void {
-  cachedMessages = threads;
-  saveJsonToDisk(MESSAGES_FILE_PATH, threads);
+function saveConversationsToDisk(conversations: StoredConversation[]): void {
+  cachedConversations = conversations;
+  saveJsonToDisk(MESSAGES_FILE_PATH, conversations);
 }
 
 function saveUsersToDisk(users: UsersStore): void {
@@ -672,13 +664,11 @@ function buildCreatorDirectory(
       }
     }
   }
-  const seededCommunityFollowers = new Set(['@paris_freestyle', '@abidjan_street', '@dakar_foot']);
-  const checkIsFollower = (hLower: string) =>
-    whoFollowsMe.has(hLower) || (Boolean(selfLower) && seededCommunityFollowers.has(hLower));
+  const checkIsFollower = (hLower: string) => whoFollowsMe.has(hLower);
 
   const map = new Map<string, CreatorDirectoryItem>();
 
-  // 1. Seeded & active feed authors
+  // 1. Active feed authors
   for (const vid of cachedFeed) {
     const hLower = vid.authorHandle.toLowerCase();
     if (hLower === selfLower) continue;
@@ -690,14 +680,13 @@ function buildCreatorDirectory(
       map.set(hLower, {
         handle: vid.authorHandle,
         displayName: vid.authorName,
-        bio: vid.isOwner ? 'Compte officiel NEXORA' : 'Créateur sur NEXORA',
+        bio: vid.isOwner ? 'Compte officiel NEXORA' : '',
         avatarUrl: vid.authorAvatar,
         isVerified: Boolean(vid.authorVerified || vid.isOwner),
         isProfessional: Boolean(vid.authorIsPro || vid.isOwner),
         proCategory: vid.isOwner ? 'Propriétaire & Fondateur' : 'Créateur vidéo',
         isOwner: Boolean(vid.isOwner),
-        followersCount:
-          (followerCounts.get(hLower) || 0) + (vid.isOwner ? 1240 : 120),
+        followersCount: followerCounts.get(hLower) || 0,
         isFollowing,
         isFollower: checkIsFollower(hLower),
         isFriend: friendsSet.has(hLower),
@@ -717,14 +706,14 @@ function buildCreatorDirectory(
       isProfessional: true,
       proCategory: cachedUsers.ownerAccount.proCategory || 'Propriétaire & Fondateur',
       isOwner: true,
-      followersCount: (followerCounts.get(hLower) || 0) + 2500,
+      followersCount: followerCounts.get(hLower) || 0,
       isFollowing: followsSet.has(hLower),
       isFollower: checkIsFollower(hLower),
       isFriend: friendsSet.has(hLower),
     });
   }
 
-  // 3. Registered creators
+  // 3. Registered real creators
   for (const acct of Object.values(cachedUsers.creators)) {
     const hLower = acct.handle.toLowerCase();
     if (hLower === selfLower) continue;
@@ -732,13 +721,13 @@ function buildCreatorDirectory(
     map.set(hLower, {
       handle: acct.handle,
       displayName: acct.displayName,
-      bio: acct.bio || 'Créateur vidéo NEXORA',
+      bio: acct.bio || '',
       avatarUrl: acct.avatarUrl,
       isVerified: Boolean(acct.isVerified),
       isProfessional: Boolean(acct.isProfessional),
       proCategory: acct.proCategory || 'Créateur vidéo',
       isOwner: false,
-      followersCount: (followerCounts.get(hLower) || 0) + 1,
+      followersCount: followerCounts.get(hLower) || 0,
       isFollowing,
       isFollower: checkIsFollower(hLower),
       isFriend: friendsSet.has(hLower),
@@ -753,10 +742,7 @@ function buildCreatorDirectory(
     return b.followersCount - a.followersCount;
   });
 
-  const computedFollowers = people.filter((p) => p.isFollower).length;
-  const myFollowersCount = selfLower
-    ? Math.max(followerCounts.get(selfLower) || 0, computedFollowers)
-    : 0;
+  const myFollowersCount = selfLower ? followerCounts.get(selfLower) || 0 : 0;
 
   return {
     people,
@@ -782,7 +768,7 @@ function sanitizeMediaUrl(raw?: string): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
-  if (trimmed.startsWith('/api/media/') || trimmed.startsWith('/src/assets/')) {
+  if (trimmed.startsWith('/api/media/')) {
     return trimmed.slice(0, 300);
   }
   if (trimmed.startsWith('https://')) {
@@ -944,53 +930,180 @@ async function transcodeImageVariants(originalPath: string, filename: string): P
   }
 }
 
-async function seedInitialSampleVideos(): Promise<void> {
-  const samples = [
-    {
-      feedId: 'vid-1',
-      filename: '00000000-0000-4000-8000-000000000001.mp4',
-      srcImg: path.resolve(__dirname, 'src/assets/images/nexora_football_night_1797443956304.jpg'),
-    },
-    {
-      feedId: 'vid-2',
-      filename: '00000000-0000-4000-8000-000000000002.mp4',
-      srcImg: path.resolve(__dirname, 'src/assets/images/nexora_paris_freestyle_1797443956610.jpg'),
-    },
+function formatRelativeTimeShort(ts: number): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return "à l'instant";
+  const min = Math.floor(diffSec / 60);
+  if (min < 60) return `${min} min`;
+  const hrs = Math.floor(min / 60);
+  if (hrs < 24) return `${hrs} h`;
+  return new Date(ts).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' });
+}
+
+function findAccountDisplay(handleLower: string): { displayName?: string } | null {
+  if (handleLower === '@nexora' && cachedUsers.ownerAccount) {
+    return { displayName: cachedUsers.ownerAccount.displayName || 'NEXORA' };
+  }
+  const creator = Object.values(cachedUsers.creators).find(
+    (c) => c.handle.toLowerCase() === handleLower
+  );
+  if (creator) return { displayName: creator.displayName };
+  return null;
+}
+
+function projectThreadsForUser(selfHandle: string): MessageThread[] {
+  const selfLower = selfHandle.toLowerCase();
+  return cachedConversations
+    .filter((conv) => conv.participants.includes(selfLower))
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .map((conv) => {
+      const otherLower =
+        conv.participants[0] === selfLower ? conv.participants[1] : conv.participants[0];
+      const acct = findAccountDisplay(otherLower);
+      const otherDisplay =
+        acct?.displayName || conv.participantNames?.[otherLower] || otherLower;
+      const lastRead = conv.readAtBy?.[selfLower] || 0;
+      const unreadCount = conv.messages.filter(
+        (m) => m.senderHandle !== selfLower && m.createdAt > lastRead
+      ).length;
+      return {
+        id: conv.id,
+        name: otherDisplay,
+        handle: otherLower,
+        lastMessage: conv.lastMessage || 'Nouvelle discussion',
+        timeAgo: formatRelativeTimeShort(conv.updatedAt),
+        unreadCount,
+        category: 'message' as const,
+        messages: conv.messages.map((m) => ({
+          id: m.id,
+          sender: m.senderHandle === selfLower ? ('me' as const) : ('them' as const),
+          text: m.text,
+          time: m.time,
+        })),
+      };
+    });
+}
+
+function getAppUrl(req: express.Request): string {
+  const envUrl = process.env.APP_URL?.trim().replace(/\/+$/, '');
+  if (envUrl && envUrl !== 'MY_APP_URL') {
+    return envUrl;
+  }
+  const proto = req.header('x-forwarded-proto') || req.protocol || 'http';
+  const host = req.header('x-forwarded-host') || req.header('host') || `localhost:${PORT}`;
+  return `${proto}://${host}`;
+}
+
+function getGoogleOAuthConfig() {
+  const clientId = process.env.GOOGLE_CLIENT_ID?.trim() || '';
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() || '';
+  return {
+    clientId,
+    clientSecret,
+    configured: Boolean(clientId && clientSecret),
+  };
+}
+
+const oauthStates = new Map<
+  string,
+  { nonceHash: string; countryCode: EligibleCountryCode; expiresAt: number }
+>();
+const oauthExchangeCodes = new Map<
+  string,
+  { token: string; user: AuthSessionUser; expiresAt: number }
+>();
+
+function pruneOAuthMaps(): void {
+  const now = Date.now();
+  for (const [k, v] of oauthStates.entries()) {
+    if (v.expiresAt < now) oauthStates.delete(k);
+  }
+  for (const [k, v] of oauthExchangeCodes.entries()) {
+    if (v.expiresAt < now) oauthExchangeCodes.delete(k);
+  }
+}
+
+function setOAuthNonceCookie(req: express.Request, res: express.Response, nonce: string): void {
+  const isHttps =
+    req.secure ||
+    req.protocol === 'https' ||
+    req.header('x-forwarded-proto') === 'https';
+  const parts = [
+    `oauth_state_nonce=${encodeURIComponent(nonce)}`,
+    'Path=/auth/callback',
+    'Max-Age=600',
+    'HttpOnly',
+    isHttps ? 'SameSite=None' : 'SameSite=Lax',
   ];
+  if (isHttps) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
 
-  let feedUpdated = false;
-  for (const sample of samples) {
-    const outPath = path.resolve(UPLOADS_DIR, sample.filename);
-    if (!fs.existsSync(outPath) && fs.existsSync(sample.srcImg)) {
-      const tmpPath = `${outPath}.tmp.mp4`;
-      const ok = await runFfmpeg([
-        '-y', '-loop', '1', '-i', sample.srcImg,
-        '-t', '6',
-        '-vf', "scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,zoompan=z='min(zoom+0.0012,1.10)':d=144:s=720x1280:fps=24",
-        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24', '-maxrate', '950k', '-bufsize', '1800k',
-        '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-an',
-        tmpPath,
-      ]);
-      if (ok && fs.existsSync(tmpPath)) {
-        fs.renameSync(tmpPath, outPath);
-      } else if (fs.existsSync(tmpPath)) {
-        fs.unlinkSync(tmpPath);
-      }
-    }
+function clearOAuthNonceCookie(req: express.Request, res: express.Response): void {
+  const isHttps =
+    req.secure ||
+    req.protocol === 'https' ||
+    req.header('x-forwarded-proto') === 'https';
+  const parts = [
+    'oauth_state_nonce=',
+    'Path=/auth/callback',
+    'Max-Age=0',
+    'HttpOnly',
+    isHttps ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (isHttps) parts.push('Secure');
+  res.append('Set-Cookie', parts.join('; '));
+}
 
-    if (fs.existsSync(outPath)) {
-      void transcodeVideoVariants(outPath, sample.filename);
-      const targetUrl = `/api/media/${sample.filename}`;
-      const idx = cachedFeed.findIndex((v) => v.id === sample.feedId);
-      if (idx >= 0 && !cachedFeed[idx].videoUrl) {
-        cachedFeed[idx] = { ...cachedFeed[idx], videoUrl: targetUrl };
-        feedUpdated = true;
-      }
-    }
-  }
-  if (feedUpdated) {
-    saveFeedToDisk(cachedFeed);
-  }
+function renderOAuthCallbackHtml(
+  ok: boolean,
+  errorMessage?: string,
+  exchangeCode?: string
+): string {
+  const payload = JSON.stringify(
+    ok
+      ? { type: 'OAUTH_AUTH_SUCCESS', exchangeCode }
+      : { type: 'OAUTH_AUTH_ERROR', error: errorMessage || 'Connexion Google annulée.' }
+  );
+  const safeText = ok
+    ? 'Connexion Google réussie ! Retour à NEXORA...'
+    : (errorMessage || 'Connexion Google impossible.')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+  return `<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Connexion Google · NEXORA</title>
+  <style>
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #000; color: #fff; display: flex; min-height: 100vh; align-items: center; justify-content: center; padding: 24px; text-align: center; }
+    .card { max-width: 360px; width: 100%; background: #111; border: 1px solid #262626; border-radius: 20px; padding: 24px; }
+    h1 { font-size: 18px; margin: 0 0 8px; }
+    p { font-size: 13px; color: #a3a3a3; margin: 0; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>NEXORA</h1>
+    <p>${safeText}</p>
+  </div>
+  <script>
+    (function () {
+      var data = ${payload};
+      try {
+        if (window.opener && !window.opener.closed) {
+          window.opener.postMessage(data, window.location.origin);
+          window.close();
+          return;
+        }
+      } catch (e) {}
+      setTimeout(function () { window.close(); }, 600);
+    })();
+  </script>
+</body>
+</html>`;
 }
 
 function removeUploadedMediaFile(url?: string): void {
@@ -1519,6 +1632,7 @@ async function createServer() {
       isProfessional: false,
       proCategory: 'Créateur vidéo',
       isVerified: false,
+      authProvider: 'local',
       passwordSalt: salt,
       passwordHash: hash,
       createdAt: Date.now(),
@@ -1559,7 +1673,22 @@ async function createServer() {
     const countryCode = VALID_COUNTRIES.has(rawCountry) ? rawCountry : undefined;
     const existing = findCreatorAccountByIdentifier(rawIdentifier, countryCode);
 
-    if (!existing || !verifyPassword(password, existing.passwordSalt, existing.passwordHash)) {
+    if (
+      existing &&
+      existing.authProvider === 'google' &&
+      (!existing.passwordSalt || !existing.passwordHash)
+    ) {
+      return res.status(401).json({
+        error: 'Ce compte utilise la connexion Google. Cliquez sur « Continuer avec Google ».',
+      });
+    }
+
+    if (
+      !existing ||
+      !existing.passwordSalt ||
+      !existing.passwordHash ||
+      !verifyPassword(password, existing.passwordSalt, existing.passwordHash)
+    ) {
       return res.status(401).json({
         error: 'E-mail, téléphone, identifiant ou mot de passe incorrect.',
       });
@@ -1582,6 +1711,240 @@ async function createServer() {
     const token = signSessionToken(sessionUser);
     setSessionCookie(req, res, token);
     return res.json({ ok: true, user: sessionUser, token });
+  });
+
+  // Google OAuth 2.0 endpoints
+  app.get('/api/auth/google/status', (req, res) => {
+    const cfg = getGoogleOAuthConfig();
+    return res.json({
+      configured: cfg.configured,
+      redirectUri: `${getAppUrl(req)}/auth/callback`,
+    });
+  });
+
+  app.get('/api/auth/google/url', (req, res) => {
+    const cfg = getGoogleOAuthConfig();
+    if (!cfg.configured) {
+      return res.status(503).json({
+        error:
+          'Connexion Google non configurée : ajoutez GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET dans les paramètres du serveur.',
+      });
+    }
+    pruneOAuthMaps();
+    const rawCountry = req.query.countryCode as EligibleCountryCode;
+    const countryCode: EligibleCountryCode = VALID_COUNTRIES.has(rawCountry) ? rawCountry : 'CI';
+    const state = crypto.randomBytes(24).toString('hex');
+    const nonce = crypto.randomBytes(24).toString('hex');
+    const nonceHash = crypto.createHash('sha256').update(nonce).digest('hex');
+
+    oauthStates.set(state, {
+      nonceHash,
+      countryCode,
+      expiresAt: Date.now() + 10 * 60 * 1000,
+    });
+    setOAuthNonceCookie(req, res, nonce);
+
+    const redirectUri = `${getAppUrl(req)}/auth/callback`;
+    const params = new URLSearchParams({
+      client_id: cfg.clientId,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope: 'openid email profile',
+      state,
+      prompt: 'select_account',
+      access_type: 'online',
+    });
+    return res.json({
+      url: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`,
+    });
+  });
+
+  app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
+    pruneOAuthMaps();
+    const oauthErr = typeof req.query.error === 'string' ? req.query.error : '';
+    const code = typeof req.query.code === 'string' ? req.query.code : '';
+    const state = typeof req.query.state === 'string' ? req.query.state : '';
+
+    clearOAuthNonceCookie(req, res);
+
+    if (oauthErr) {
+      return res
+        .status(400)
+        .send(renderOAuthCallbackHtml(false, 'Connexion Google annulée par l’utilisateur.'));
+    }
+
+    const cookies = parseCookies(req);
+    const nonce = cookies.oauth_state_nonce || '';
+    const storedState = state ? oauthStates.get(state) : undefined;
+    if (state) oauthStates.delete(state);
+
+    if (!storedState || storedState.expiresAt < Date.now() || !nonce) {
+      return res
+        .status(403)
+        .send(renderOAuthCallbackHtml(false, 'Session OAuth expirée. Réessayez.'));
+    }
+
+    const actualNonceHash = crypto.createHash('sha256').update(nonce).digest('hex');
+    if (!safeEqualStrings(actualNonceHash, storedState.nonceHash)) {
+      return res
+        .status(403)
+        .send(renderOAuthCallbackHtml(false, 'Validation de sécurité OAuth refusée.'));
+    }
+
+    if (!code) {
+      return res
+        .status(400)
+        .send(renderOAuthCallbackHtml(false, 'Code Google manquant.'));
+    }
+
+    const cfg = getGoogleOAuthConfig();
+    if (!cfg.configured) {
+      return res
+        .status(503)
+        .send(renderOAuthCallbackHtml(false, 'Identifiants Google OAuth manquants.'));
+    }
+
+    try {
+      const redirectUri = `${getAppUrl(req)}/auth/callback`;
+      const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          client_id: cfg.clientId,
+          client_secret: cfg.clientSecret,
+          code,
+          redirect_uri: redirectUri,
+          grant_type: 'authorization_code',
+        }),
+      });
+      const tokenData = (await tokenRes.json().catch(() => null)) as {
+        access_token?: string;
+        error_description?: string;
+      } | null;
+
+      if (!tokenRes.ok || !tokenData?.access_token) {
+        return res
+          .status(401)
+          .send(
+            renderOAuthCallbackHtml(
+              false,
+              tokenData?.error_description || 'Échec de vérification du jeton Google.'
+            )
+          );
+      }
+
+      const userInfoRes = await fetch('https://openidconnect.googleapis.com/v2/userinfo', {
+        headers: { Authorization: `Bearer ${tokenData.access_token}` },
+      });
+      const profileData = (await userInfoRes.json().catch(() => null)) as {
+        sub?: string;
+        email?: string;
+        email_verified?: boolean;
+        name?: string;
+        picture?: string;
+      } | null;
+
+      const googleSub = typeof profileData?.sub === 'string' ? profileData.sub : '';
+      const email = normalizeEmail(profileData?.email);
+      if (!googleSub || !email || profileData?.email_verified === false) {
+        return res
+          .status(400)
+          .send(
+            renderOAuthCallbackHtml(false, 'Adresse e-mail Google non vérifiée.')
+          );
+      }
+
+      let account = Object.values(cachedUsers.creators).find(
+        (acct) =>
+          acct.googleSub === googleSub ||
+          (acct.email && acct.email.toLowerCase() === email)
+      );
+
+      const cleanAvatar = sanitizeMediaUrl(profileData?.picture);
+      const displayName =
+        typeof profileData?.name === 'string' && profileData.name.trim()
+          ? profileData.name.trim().slice(0, 80)
+          : email.split('@')[0];
+
+      if (!account) {
+        const handle = generateUniqueCreatorHandle(displayName || email.split('@')[0]);
+        account = {
+          handle,
+          displayName,
+          email,
+          avatarUrl: cleanAvatar,
+          countryCode: storedState.countryCode,
+          is18Plus: true,
+          isProfessional: false,
+          proCategory: 'Créateur vidéo',
+          isVerified: false,
+          authProvider: 'google',
+          googleSub,
+          createdAt: Date.now(),
+        };
+        cachedUsers.creators[handle] = account;
+        saveUsersToDisk(cachedUsers);
+      } else {
+        account = {
+          ...account,
+          googleSub: account.googleSub || googleSub,
+          authProvider: account.authProvider || 'google',
+          avatarUrl: account.avatarUrl || cleanAvatar,
+          displayName: account.displayName || displayName,
+        };
+        cachedUsers.creators[account.handle] = account;
+        saveUsersToDisk(cachedUsers);
+      }
+
+      const sessionUser = enrichSessionUser({
+        role: 'creator',
+        displayName: account.displayName,
+        handle: account.handle,
+        bio: account.bio,
+        avatarUrl: account.avatarUrl,
+        countryCode: account.countryCode,
+        email: account.email,
+        phone: account.phone,
+        is18Plus: account.is18Plus,
+        isProfessional: Boolean(account.isProfessional),
+        proCategory: account.proCategory || 'Créateur vidéo',
+        isVerified: Boolean(account.isVerified),
+      });
+
+      const token = signSessionToken(sessionUser);
+      setSessionCookie(req, res, token);
+
+      const exchangeCode = crypto.randomBytes(24).toString('hex');
+      oauthExchangeCodes.set(exchangeCode, {
+        token,
+        user: sessionUser,
+        expiresAt: Date.now() + 60_000,
+      });
+
+      return res.send(renderOAuthCallbackHtml(true, undefined, exchangeCode));
+    } catch {
+      return res
+        .status(500)
+        .send(
+          renderOAuthCallbackHtml(false, 'Erreur lors de l’authentification Google.')
+        );
+    }
+  });
+
+  app.post('/api/auth/google/exchange', (req, res) => {
+    pruneOAuthMaps();
+    const exchangeCode =
+      typeof req.body?.exchangeCode === 'string' ? req.body.exchangeCode.trim() : '';
+    if (!exchangeCode) {
+      return res.status(400).json({ error: 'Code OAuth manquant.' });
+    }
+    const entry = oauthExchangeCodes.get(exchangeCode);
+    oauthExchangeCodes.delete(exchangeCode);
+    if (!entry || entry.expiresAt < Date.now()) {
+      return res.status(401).json({ error: 'Code OAuth expiré.' });
+    }
+    setSessionCookie(req, res, entry.token);
+    return res.json({ ok: true, user: entry.user, token: entry.token });
   });
 
   // Owner login & first-run claim flow (no hardcoded plaintext credentials)
@@ -1916,6 +2279,14 @@ async function createServer() {
       Number.isFinite(rawSpeed) && rawSpeed >= 0.5 && rawSpeed <= 2
         ? rawSpeed
         : undefined;
+    const cleanDescription =
+      typeof body.description === 'string' ? body.description.trim().slice(0, 500) : '';
+
+    if (!videoUrl && !imageUrl && !svgMarkup && !textOverlay) {
+      return res.status(400).json({
+        error: 'Ajoutez une vidéo, une photo ou un contenu réel avant de publier.',
+      });
+    }
 
     const newVideo: VideoPost = {
       id: `vid-${crypto.randomUUID().slice(0, 12)}`,
@@ -1926,8 +2297,8 @@ async function createServer() {
       authorIsPro: Boolean(authUser.isProfessional),
       isOwner: false,
       isFollowed: false,
-      isLive: Boolean(body.isLive),
-      liveViewers: body.isLive ? Math.max(1, Number(body.liveViewers) || 1) : undefined,
+      isLive: false,
+      liveViewers: undefined,
       imageUrl,
       videoUrl,
       svgMarkup,
@@ -1944,11 +2315,8 @@ async function createServer() {
       categories: Array.isArray(body.categories)
         ? body.categories.filter((c: unknown) => typeof c === 'string').slice(0, 5)
         : ['Pour toi', 'Communauté'],
-      isFriendPost: true,
-      description:
-        typeof body.description === 'string'
-          ? body.description.trim().slice(0, 500)
-          : '',
+      isFriendPost: false,
+      description: cleanDescription,
       musicTitle:
         typeof body.musicTitle === 'string' && body.musicTitle.trim()
           ? body.musicTitle.trim().slice(0, 140)
@@ -2550,20 +2918,6 @@ async function createServer() {
       }
     }
 
-    if (video.imageUrl && video.imageUrl.startsWith('/src/assets/images/')) {
-      const assetName = path.basename(video.imageUrl);
-      const assetsDir = path.resolve(__dirname, 'src/assets/images');
-      const assetPath = path.resolve(assetsDir, assetName);
-      if (assetPath.startsWith(assetsDir + path.sep) && fs.existsSync(assetPath)) {
-        const ext = assetName.split('.').pop() || 'jpg';
-        res.setHeader(
-          'Content-Disposition',
-          `attachment; filename="nexora-${id}.${ext}"`
-        );
-        return res.sendFile(assetPath);
-      }
-    }
-
     if (video.svgMarkup) {
       res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
       res.setHeader(
@@ -2684,9 +3038,13 @@ async function createServer() {
     return res.json({ ok: true, deletedId: id });
   });
 
-  // Persisted Messages endpoints
-  app.get('/api/messages', (_req, res) => {
-    return res.json(cachedMessages);
+  // Persisted real Peer-to-Peer Messages endpoints
+  app.get('/api/messages', (req, res) => {
+    const authUser = getAuthUser(req);
+    if (!authUser) {
+      return res.json([]);
+    }
+    return res.json(projectThreadsForUser(authUser.handle));
   });
 
   app.post('/api/messages/start', (req, res) => {
@@ -2698,46 +3056,68 @@ async function createServer() {
     }
     const rawHandle = typeof req.body?.handle === 'string' ? req.body.handle : '';
     const targetHandle = normalizeCreatorHandle(rawHandle);
+    const selfLower = authUser.handle.toLowerCase();
+    const targetLower = targetHandle.toLowerCase();
+    if (!rawHandle || targetLower === selfLower) {
+      return res.status(400).json({ error: 'Destinataire invalide.' });
+    }
     const displayName =
       typeof req.body?.displayName === 'string' && req.body.displayName.trim()
         ? req.body.displayName.trim().slice(0, 80)
         : targetHandle;
 
-    const existing = cachedMessages.find(
-      (t) => t.handle.toLowerCase() === targetHandle.toLowerCase()
+    const existing = cachedConversations.find(
+      (c) => c.participants.includes(selfLower) && c.participants.includes(targetLower)
     );
     if (existing) {
-      return res.json({ threadId: existing.id, threads: cachedMessages });
+      return res.json({
+        threadId: existing.id,
+        threads: projectThreadsForUser(authUser.handle),
+      });
     }
 
-    const newThread: MessageThread = {
-      id: `msg-${crypto.randomUUID().slice(0, 8)}`,
-      name: displayName,
-      handle: targetHandle,
-      lastMessage: 'Nouvelle discussion',
-      timeAgo: "à l'instant",
-      unreadCount: 0,
-      category: 'message',
+    const now = Date.now();
+    const newConv: StoredConversation = {
+      id: `msg-${crypto.randomUUID().slice(0, 10)}`,
+      participants: [selfLower, targetLower],
+      participantNames: {
+        [selfLower]: authUser.displayName,
+        [targetLower]: displayName,
+      },
       messages: [],
+      lastMessage: 'Nouvelle discussion',
+      updatedAt: now,
+      readAtBy: { [selfLower]: now },
     };
-    const nextThreads = [newThread, ...cachedMessages];
-    saveMessagesToDisk(nextThreads);
-    return res.json({ threadId: newThread.id, threads: nextThreads });
+    const nextConvs = [newConv, ...cachedConversations];
+    saveConversationsToDisk(nextConvs);
+    return res.json({
+      threadId: newConv.id,
+      threads: projectThreadsForUser(authUser.handle),
+    });
   });
 
   app.post('/api/messages/:threadId/read', (req, res) => {
+    const authUser = getAuthUser(req);
+    if (!authUser) {
+      return res.status(401).json({ error: 'Authentification requise.' });
+    }
     const threadId = req.params.threadId;
-    let found = false;
-    const nextThreads = cachedMessages.map((t) => {
-      if (t.id !== threadId) return t;
-      found = true;
-      return { ...t, unreadCount: 0 };
-    });
-    if (!found) {
+    const selfLower = authUser.handle.toLowerCase();
+    const conv = cachedConversations.find((c) => c.id === threadId);
+    if (!conv) {
       return res.status(404).json({ error: 'Conversation introuvable.' });
     }
-    saveMessagesToDisk(nextThreads);
-    return res.json(nextThreads);
+    if (!conv.participants.includes(selfLower)) {
+      return res.status(403).json({ error: 'Accès refusé à cette conversation.' });
+    }
+    const nextConvs = cachedConversations.map((c) =>
+      c.id === threadId
+        ? { ...c, readAtBy: { ...c.readAtBy, [selfLower]: Date.now() } }
+        : c
+    );
+    saveConversationsToDisk(nextConvs);
+    return res.json(projectThreadsForUser(authUser.handle));
   });
 
   app.post('/api/messages/:threadId', (req, res) => {
@@ -2748,32 +3128,47 @@ async function createServer() {
       });
     }
     const threadId = req.params.threadId;
+    const selfLower = authUser.handle.toLowerCase();
     const text =
       typeof req.body?.text === 'string' ? req.body.text.trim().slice(0, 600) : '';
     if (!text) {
       return res.status(400).json({ error: 'Message vide.' });
     }
+    const conv = cachedConversations.find((c) => c.id === threadId);
+    if (!conv) {
+      return res.status(404).json({ error: 'Conversation introuvable.' });
+    }
+    if (!conv.participants.includes(selfLower)) {
+      return res.status(403).json({ error: 'Accès refusé à cette conversation.' });
+    }
+
+    const now = Date.now();
     const timeLabel = formatTimeShort();
-    let found = false;
-    const nextThreads = cachedMessages.map((t) => {
-      if (t.id !== threadId) return t;
-      found = true;
+    const nextConvs = cachedConversations.map((c) => {
+      if (c.id !== threadId) return c;
       return {
-        ...t,
+        ...c,
+        participantNames: {
+          ...c.participantNames,
+          [selfLower]: authUser.displayName,
+        },
         lastMessage: text,
-        timeAgo: 'à l’instant',
-        unreadCount: 0,
+        updatedAt: now,
+        readAtBy: { ...c.readAtBy, [selfLower]: now },
         messages: [
-          ...t.messages,
-          { id: `m-${Date.now()}`, sender: 'me' as const, text, time: timeLabel },
+          ...c.messages,
+          {
+            id: `m-${crypto.randomUUID().slice(0, 10)}`,
+            senderHandle: selfLower,
+            text,
+            time: timeLabel,
+            createdAt: now,
+          },
         ],
       };
     });
-    if (!found) {
-      return res.status(404).json({ error: 'Conversation introuvable.' });
-    }
-    saveMessagesToDisk(nextThreads);
-    return res.json(nextThreads);
+    saveConversationsToDisk(nextConvs);
+    return res.json(projectThreadsForUser(authUser.handle));
   });
 
   // Payment Gateway Status & Real/Demo Checkout
@@ -3701,7 +4096,6 @@ async function createServer() {
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`NEXORA server running at http://0.0.0.0:${PORT}`);
-    void seedInitialSampleVideos();
   });
 }
 

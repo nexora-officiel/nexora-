@@ -160,7 +160,6 @@ export function MessagesView({
   const isActiveThreadCreator =
     Boolean(activeThread) &&
     activeThread!.category !== 'activity' &&
-    activeThread!.handle.toLowerCase() !== '@nexora_system' &&
     activeThread!.handle.toLowerCase() !== currentUserHandle.toLowerCase();
 
   const renderPersonRow = (person: CreatorDirectoryItem) => (

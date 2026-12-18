@@ -39,7 +39,7 @@ export interface EligibleCountry {
 export type HomeFeedTab =
   | 'LIVE'
   | 'Communauté'
-  | 'Paris'
+  | 'Explorer'
   | 'Suivis'
   | 'Pour toi';
 

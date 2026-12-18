@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Home,
   MessageCircle,
@@ -65,12 +65,12 @@ import { useLiveSocket } from './hooks/useLiveSocket';
 import { useNetworkProfile } from './hooks/useNetworkProfile';
 
 const STORAGE_KEYS = {
-  profile: 'nexora_profile_v3',
-  videos: 'nexora_videos_v3',
-  drafts: 'nexora_drafts_v3',
-  messages: 'nexora_messages_v3',
-  ownerLedger: 'nexora_owner_ledger_v3',
-  settings: 'nexora_settings_v1',
+  profile: 'nexora_profile_v4',
+  videos: 'nexora_videos_v4',
+  drafts: 'nexora_drafts_v4',
+  messages: 'nexora_messages_v4',
+  ownerLedger: 'nexora_owner_ledger_v4',
+  settings: 'nexora_settings_v2',
 };
 
 const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -149,7 +149,7 @@ export default function App() {
   );
   const [creatorLedger, setCreatorLedger] = useState<CreatorEarningsState>(() =>
     loadJson<CreatorEarningsState>(
-      `nexora_creator_ledger_v2_${(DEFAULT_USER_PROFILE.handle || '@createur').toLowerCase()}`,
+      `nexora_creator_ledger_v4_${(DEFAULT_USER_PROFILE.handle || '@utilisateur').toLowerCase()}`,
       buildDefaultCreatorLedger(
         DEFAULT_USER_PROFILE.handle,
         DEFAULT_USER_PROFILE.displayName,
@@ -214,6 +214,122 @@ export default function App() {
     countryCode: profile.countryCode,
   });
 
+  // Android Back Button (popstate / history.pushState) navigation stack
+  const backStateRef = useRef({
+    activeTab,
+    storyViewerIndex,
+    activeLiveSession,
+    userPayOpen: userPayModal.open,
+    accountModalOpen,
+    profileRegistered: profile.registered,
+  });
+  backStateRef.current = {
+    activeTab,
+    storyViewerIndex,
+    activeLiveSession,
+    userPayOpen: userPayModal.open,
+    accountModalOpen,
+    profileRegistered: profile.registered,
+  };
+  const prevDepthRef = useRef(0);
+  const handlingPopStateRef = useRef(false);
+
+  useEffect(() => {
+    const computeDepth = () => {
+      let depth = 0;
+      if (activeTab === 'payments') depth = 4;
+      else if (activeTab === 'monetization' || activeTab === 'owner_connect') depth = 3;
+      else if (
+        activeTab === 'studio' ||
+        activeTab === 'owner_earnings' ||
+        activeTab === 'creator_earnings' ||
+        activeTab === 'settings'
+      ) {
+        depth = 2;
+      } else if (activeTab !== 'home') {
+        depth = 1;
+      }
+
+      if (storyViewerIndex !== null) depth += 1;
+      if (activeLiveSession !== null) depth += 1;
+      if (userPayModal.open) depth += 1;
+      if (accountModalOpen && profile.registered) depth += 1;
+      return depth;
+    };
+
+    const nextDepth = computeDepth();
+    if (handlingPopStateRef.current) {
+      handlingPopStateRef.current = false;
+      prevDepthRef.current = nextDepth;
+      return;
+    }
+
+    if (nextDepth > prevDepthRef.current) {
+      window.history.pushState({ nexoraDepth: nextDepth }, '');
+    }
+    prevDepthRef.current = nextDepth;
+  }, [
+    activeTab,
+    storyViewerIndex,
+    activeLiveSession,
+    userPayModal.open,
+    accountModalOpen,
+    profile.registered,
+  ]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const s = backStateRef.current;
+      handlingPopStateRef.current = true;
+
+      if (s.accountModalOpen && s.profileRegistered) {
+        setAccountModalOpen(false);
+        return;
+      }
+      if (s.userPayOpen) {
+        setUserPayModal((prev) => ({ ...prev, open: false }));
+        return;
+      }
+      if (s.activeLiveSession) {
+        setActiveLiveSession(null);
+        return;
+      }
+      if (s.storyViewerIndex !== null) {
+        setStoryViewerIndex(null);
+        return;
+      }
+      if (s.activeTab === 'payments') {
+        setActiveTab('monetization');
+        return;
+      }
+      if (s.activeTab === 'monetization') {
+        setActiveTab('studio');
+        return;
+      }
+      if (s.activeTab === 'owner_connect') {
+        setActiveTab('owner_earnings');
+        return;
+      }
+      if (
+        s.activeTab === 'studio' ||
+        s.activeTab === 'owner_earnings' ||
+        s.activeTab === 'creator_earnings' ||
+        s.activeTab === 'settings'
+      ) {
+        setActiveTab('profile');
+        return;
+      }
+      if (s.activeTab !== 'home') {
+        setActiveTab('home');
+        return;
+      }
+      handlingPopStateRef.current = false;
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEYS.profile, JSON.stringify(profile));
@@ -275,7 +391,7 @@ export default function App() {
 
   useEffect(() => {
     try {
-      const key = `nexora_creator_ledger_v2_${profile.handle.trim().toLowerCase()}`;
+      const key = `nexora_creator_ledger_v4_${profile.handle.trim().toLowerCase()}`;
       localStorage.setItem(key, JSON.stringify(creatorLedger));
     } catch {
       // Ignore quota errors
@@ -368,7 +484,7 @@ export default function App() {
     let active = true;
     const normHandle = profile.handle.trim().toLowerCase();
     const fallback = loadJson<CreatorEarningsState>(
-      `nexora_creator_ledger_v2_${normHandle}`,
+      `nexora_creator_ledger_v4_${normHandle}`,
       buildDefaultCreatorLedger(normHandle, profile.displayName, profile.countryCode)
     );
     setCreatorLedger(fallback);
@@ -395,7 +511,7 @@ export default function App() {
     apiFetch('/api/feed')
       .then((res) => (res.ok ? res.json() : null))
       .then((data: VideoPost[] | null) => {
-        if (active && Array.isArray(data) && data.length > 0) {
+        if (active && Array.isArray(data)) {
           setVideos(data);
         }
       })
@@ -410,14 +526,18 @@ export default function App() {
       })
       .catch(() => {});
 
-    apiFetch('/api/messages')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: MessageThread[] | null) => {
-        if (active && Array.isArray(data) && data.length > 0) {
-          setThreads(data);
-        }
-      })
-      .catch(() => {});
+    if (isAuthenticated) {
+      apiFetch('/api/messages')
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: MessageThread[] | null) => {
+          if (active && Array.isArray(data)) {
+            setThreads(data);
+          }
+        })
+        .catch(() => {});
+    } else {
+      setThreads([]);
+    }
 
     apiFetch('/api/social/people')
       .then((res) => (res.ok ? res.json() : null))
@@ -439,7 +559,7 @@ export default function App() {
                   : prev.followingCount,
               followersCount:
                 typeof data.followersCount === 'number'
-                  ? Math.max(prev.followersCount, data.followersCount)
+                  ? data.followersCount
                   : prev.followersCount,
             }));
           }
@@ -517,16 +637,10 @@ export default function App() {
   const handleLogout = async () => {
     await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     setAuthToken(null);
+    liveSocket.syncAuth(null);
     setIsAuthenticated(false);
-    setProfile((prev) => ({
-      ...prev,
-      role: 'creator',
-      email: undefined,
-      phone: undefined,
-      isProfessional: false,
-      isVerified: false,
-      identityVerified: false,
-    }));
+    setThreads([]);
+    setProfile(DEFAULT_USER_PROFILE);
     setAccountModalOpen(true);
   };
 
@@ -1744,6 +1858,12 @@ export default function App() {
               setSettings((prev) => ({ ...prev, lowBandwidthMode: enabled }))
             }
             onReportStall={reportStall}
+            onOpenCreate={() => {
+              setActiveDraft(null);
+              setDuetSource(null);
+              setCreateInitialMode('CAMÉRA');
+              setActiveTab('create');
+            }}
           />
         )}
 
@@ -1843,13 +1963,6 @@ export default function App() {
               const nextNotify = !profile.monetizationNotifyEnabled;
               void handleUpdateProfile({ monetizationNotifyEnabled: nextNotify });
             }}
-            onSimulateCriteriaReached={() =>
-              setProfile((prev) => ({
-                ...prev,
-                followersCount: Math.max(prev.followersCount, 10000),
-                monthlyViewsCount: Math.max(prev.monthlyViewsCount, 100000),
-              }))
-            }
             onVerifyIdentity={(docType, photoDataUrl) => {
               void handleUpdateProfile({
                 identityVerified: true,

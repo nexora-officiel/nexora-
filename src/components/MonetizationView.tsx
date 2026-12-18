@@ -35,7 +35,6 @@ interface MonetizationViewProps {
   creatorBalanceUsd: number;
   onBack: () => void;
   onToggleNotify: () => void;
-  onSimulateCriteriaReached: () => void;
   onVerifyIdentity: (docType: IdentityDocType, photoDataUrl: string) => void;
   onOpenWithdraw: () => void;
 }
@@ -69,7 +68,6 @@ export function MonetizationView({
   creatorBalanceUsd,
   onBack,
   onToggleNotify,
-  onSimulateCriteriaReached,
   onVerifyIdentity,
   onOpenWithdraw,
 }: MonetizationViewProps) {
@@ -310,14 +308,6 @@ export function MonetizationView({
                 ) : (
                   <span>Me prévenir dès que les critères sont atteints</span>
                 )}
-              </button>
-
-              <button
-                type="button"
-                onClick={onSimulateCriteriaReached}
-                className="w-full py-2 text-xs font-medium text-neutral-500 hover:text-black transition-colors cursor-pointer"
-              >
-                Tester l&apos;étape suivante (10 000 abonnés et 100 000 vues atteints)
               </button>
             </div>
           </>

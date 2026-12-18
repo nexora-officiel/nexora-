@@ -110,22 +110,23 @@ interface HomeFeedViewProps {
   onToggleDataSaver?: (enabled: boolean) => void;
   onToggleLowBandwidth?: (enabled: boolean) => void;
   onReportStall?: () => void;
+  onOpenCreate?: () => void;
 }
 
 const TOP_TABS: HomeFeedTab[] = [
   'LIVE',
   'Communauté',
-  'Paris',
+  'Explorer',
   'Suivis',
   'Pour toi',
 ];
 
 const TRENDING_HASHTAGS = [
-  '#PassionFootball',
-  '#Freestyle',
-  '#Paris',
-  '#Matchday',
   '#NEXORA',
+  '#PourToi',
+  '#Creation',
+  '#Musique',
+  '#Tendance',
 ];
 
 const COMMENT_QUICK_EMOJIS = ['🔥', '⚽', '❤️', '👏', '😂', '🎯', '👑'];
@@ -205,6 +206,7 @@ export function HomeFeedView({
   onToggleDataSaver,
   onToggleLowBandwidth,
   onReportStall,
+  onOpenCreate,
 }: HomeFeedViewProps) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
@@ -304,11 +306,19 @@ export function HomeFeedView({
       list = list.filter(
         (v) => v.isFollowed || followedHandles.has(v.authorHandle.toLowerCase())
       );
-    } else {
-      const catMatch = list.filter((v) =>
-        v.categories.includes(activeFeedTab)
+    } else if (activeFeedTab === 'LIVE') {
+      list = list.filter((v) => v.isLive);
+    } else if (activeFeedTab === 'Communauté') {
+      const communityHandles = new Set(
+        people
+          .filter((p) => p.isFollowing || p.isFriend)
+          .map((p) => p.handle.toLowerCase())
       );
-      list = catMatch.length > 0 ? catMatch : list;
+      list = list.filter(
+        (v) =>
+          v.categories.includes('Communauté') ||
+          communityHandles.has(v.authorHandle.toLowerCase())
+      );
     }
 
     const q = searchQuery.trim().toLowerCase();
@@ -830,7 +840,7 @@ export function HomeFeedView({
     <div className="relative w-full h-[calc(100dvh-64px)] bg-black text-white flex overflow-hidden">
       {/* Main Vertical Snap-Scroll Video Viewport */}
       <div className="relative flex-1 h-full flex items-center justify-center bg-black">
-        {/* Top Overlay Bar: LIVE | Communauté | Paris | Suivis | Pour toi + Loupe */}
+        {/* Top Overlay Bar: LIVE | Communauté | Explorer | Suivis | Pour toi + Loupe */}
         {!clearDisplayMode && (
         <header className="absolute top-0 left-0 right-0 z-30 bg-gradient-to-b from-black/85 via-black/40 to-transparent pt-[max(0.75rem,env(safe-area-inset-top))] pb-5 px-3 sm:px-6">
           <div className="max-w-lg mx-auto flex items-center justify-between gap-2">
@@ -925,7 +935,7 @@ export function HomeFeedView({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Rechercher un créateur, #football, un son..."
+                placeholder="Rechercher un créateur, un #hashtag, un son..."
                 autoFocus
                 className="w-full h-10 px-4 rounded-xl bg-black/80 border border-white/20 text-base sm:text-sm text-white placeholder:text-white/50 focus:outline-none focus:border-[#FE2C55]"
               />
@@ -1104,7 +1114,7 @@ export function HomeFeedView({
           </div>
         )}
 
-        {/* Amis & Suivre Directory Panel OR Snap-Scroll Video Feed */}
+        {/* Amis & Suivre Directory Panel OR Real LIVE Rooms Stage OR Snap-Scroll Video Feed */}
         {mode === 'friends' && friendsSubView === 'people' ? (
           <div className="w-full max-w-lg h-full overflow-y-auto pt-36 pb-24 px-4 space-y-4 bg-black">
             <div className="space-y-3">
@@ -1280,6 +1290,84 @@ export function HomeFeedView({
               </div>
             )}
           </div>
+        ) : mode === 'home' && activeFeedTab === 'LIVE' ? (
+          <div className="w-full max-w-[460px] h-full overflow-y-scroll snap-y snap-mandatory overscroll-y-contain no-scrollbar bg-black">
+            {liveRooms.length === 0 ? (
+              <div className="h-full flex flex-col items-center justify-center p-6 pt-28 text-center space-y-4">
+                <div className="w-16 h-16 rounded-full bg-neutral-900 border border-neutral-800 flex items-center justify-center">
+                  <Radio className="w-7 h-7 text-[#FE2C55]" />
+                </div>
+                <div>
+                  <p className="text-base font-semibold text-white">
+                    Aucun LIVE en direct pour le moment
+                  </p>
+                  <p className="text-xs text-neutral-400 mt-1 max-w-xs mx-auto">
+                    Seules les diffusions vidéo réelles lancées par des utilisateurs apparaissent ici.
+                  </p>
+                </div>
+                {currentUserRole !== 'owner' && (
+                  <button
+                    type="button"
+                    onClick={onStartLiveClick}
+                    className="px-5 py-2.5 rounded-xl bg-[#FE2C55] hover:bg-[#e8244b] text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <Radio className="w-4 h-4" />
+                    <span>Lancer un LIVE</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              liveRooms.map((room) => (
+                <div
+                  key={room.roomId}
+                  className="relative w-full h-full snap-start snap-always overflow-hidden bg-neutral-950 flex flex-col justify-between p-5 pt-28 pb-10"
+                >
+                  {room.previewFrame ? (
+                    <img
+                      src={room.previewFrame}
+                      alt={room.title}
+                      className="absolute inset-0 w-full h-full object-cover opacity-80"
+                    />
+                  ) : (
+                    <div className="absolute inset-0 bg-gradient-to-b from-neutral-900 via-black to-neutral-950 flex items-center justify-center">
+                      <Radio className="w-14 h-14 text-[#FE2C55] animate-pulse" />
+                    </div>
+                  )}
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-black/60 pointer-events-none" />
+
+                  <div className="relative z-10 flex items-center gap-2">
+                    <span className="px-2.5 py-1 rounded-md bg-[#FE2C55] text-white text-xs font-bold inline-flex items-center gap-1.5">
+                      <Radio className="w-3.5 h-3.5 animate-pulse" />
+                      <span>EN DIRECT</span>
+                    </span>
+                    <span className="px-2.5 py-1 rounded-md bg-black/75 border border-white/15 text-xs font-mono-num text-[#25F4EE] inline-flex items-center gap-1">
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>{room.viewerCount}</span>
+                    </span>
+                  </div>
+
+                  <div className="relative z-10 space-y-4">
+                    <div>
+                      <div className="font-display font-bold text-lg text-white inline-flex items-center gap-1.5">
+                        <span>{room.hostName}</span>
+                        {room.hostVerified && <VerifiedBadge size={15} />}
+                      </div>
+                      <p className="text-xs text-neutral-300">{room.hostHandle}</p>
+                      <p className="text-sm text-white mt-1.5">{room.title}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onJoinLiveRoom(room)}
+                      className="w-full h-12 rounded-2xl bg-[#FE2C55] hover:bg-[#e8244b] text-white font-display font-bold text-sm inline-flex items-center justify-center gap-2 shadow-lg cursor-pointer"
+                    >
+                      <Radio className="w-4 h-4" />
+                      <span>Rejoindre le LIVE</span>
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
         ) : (
         <div
           ref={scrollContainerRef}
@@ -1290,14 +1378,18 @@ export function HomeFeedView({
             <div className="h-full flex flex-col items-center justify-center p-6 pt-28 text-center space-y-4 overflow-y-auto">
               <div>
                 <p className="text-base font-semibold text-white">
-                  {activeFeedTab === 'Suivis' && mode === 'home'
-                    ? 'Aucun abonnement pour le moment'
-                    : 'Aucune vidéo trouvée'}
+                  {videos.length === 0
+                    ? 'Aucune publication pour le moment'
+                    : activeFeedTab === 'Suivis' && mode === 'home'
+                      ? 'Aucun abonnement pour le moment'
+                      : 'Aucune vidéo trouvée'}
                 </p>
-                <p className="text-xs text-neutral-400 mt-1">
-                  {activeFeedTab === 'Suivis' && mode === 'home'
-                    ? 'Suivez des créateurs ou ajoutez des amis pour voir leurs vidéos ici.'
-                    : 'Essayez un autre mot-clé ou suivez de nouveaux créateurs.'}
+                <p className="text-xs text-neutral-400 mt-1 max-w-xs mx-auto">
+                  {videos.length === 0
+                    ? 'Publiez votre première vraie vidéo depuis votre téléphone ou attendez les publications d’autres utilisateurs.'
+                    : activeFeedTab === 'Suivis' && mode === 'home'
+                      ? 'Suivez des créateurs ou ajoutez des amis pour voir leurs vidéos ici.'
+                      : 'Essayez un autre mot-clé ou revenez sur Pour toi.'}
                 </p>
               </div>
 
@@ -1350,20 +1442,31 @@ export function HomeFeedView({
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery('');
-                  if (mode === 'friends') {
-                    setFriendsSubView('people');
-                  } else {
-                    onChangeFeedTab('Pour toi');
-                  }
-                }}
-                className="px-4 py-2 rounded-xl bg-[#FE2C55] text-white text-xs font-semibold cursor-pointer"
-              >
-                {mode === 'friends' ? 'Trouver des amis' : 'Voir Pour toi'}
-              </button>
+              {videos.length === 0 && currentUserRole !== 'owner' && onOpenCreate ? (
+                <button
+                  type="button"
+                  onClick={onOpenCreate}
+                  className="px-5 py-2.5 rounded-xl bg-[#FE2C55] hover:bg-[#e8244b] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Publier une vidéo</span>
+                </button>
+              ) : (activeFeedTab !== 'Pour toi' || searchQuery.trim() !== '' || mode === 'friends') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    if (mode === 'friends') {
+                      setFriendsSubView('people');
+                    } else {
+                      onChangeFeedTab('Pour toi');
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl bg-[#FE2C55] text-white text-xs font-semibold cursor-pointer"
+                >
+                  {mode === 'friends' ? 'Trouver des amis' : 'Voir Pour toi'}
+                </button>
+              )}
             </div>
           ) : (
             filteredVideos.map((video, idx) => {
@@ -1385,7 +1488,7 @@ export function HomeFeedView({
                     ? 'metadata'
                     : 'none';
               const isOwner = canManageVideo(video);
-              const progressPct = progressById[video.id] ?? (isPaused ? 30 : 0);
+              const progressPct = progressById[video.id] ?? 0;
               const activeSpeed = playbackSpeedById[video.id] ?? video.playbackSpeed ?? 1;
               const totalDur = durationById[video.id] || video.durationSec || 60;
               const curTime = currentTimeById[video.id] || 0;
@@ -1716,7 +1819,7 @@ export function HomeFeedView({
                         <span>LIVE</span>
                         <span aria-hidden="true">·</span>
                         <span className="font-mono-num">
-                          {formatCompactCount(video.liveViewers ?? 1200)} spectateurs
+                          {formatCompactCount(video.liveViewers ?? 0)} spectateurs
                         </span>
                       </div>
                       <button
