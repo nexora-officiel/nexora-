@@ -1,26 +1,37 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AtSign,
   Camera,
   Check,
+  Columns2,
+  Download,
   FileArchive,
   Gauge,
+  Globe,
+  Grid3X3,
+  Hash,
   Image as ImageIcon,
   LayoutTemplate,
   Loader2,
+  Lock,
+  Mic,
   Music,
   Radio,
   RefreshCw,
   Scissors,
   Send,
   SlidersHorizontal,
+  Smile,
   Sparkles,
   Square,
   Timer,
   Upload,
+  Users,
   Video,
+  Wand2,
   X,
 } from 'lucide-react';
-import { CreateMode, DraftPost } from '../types/nexora';
+import { CreateMode, DraftPost, VideoPost } from '../types/nexora';
 import { PRESET_EDITABLE_SVGS, SOUND_LIBRARY } from '../data/initialFeed';
 import { SvgLayerEditor } from './SvgLayerEditor';
 import { apiFetch } from '../utils/apiClient';
@@ -29,6 +40,8 @@ interface CreateViewProps {
   drafts: DraftPost[];
   initialDraft?: DraftPost | null;
   initialMode?: CreateMode;
+  duetSource?: { mode: 'duo' | 'collage'; video: VideoPost } | null;
+  onClearDuetSource?: () => void;
   isAuthenticated: boolean;
   onRequireAuth: () => void;
   onStartLive: (title: string) => void;
@@ -42,6 +55,15 @@ interface CreateViewProps {
     textOverlay?: string;
     filterCss?: string;
     templateLabel?: string;
+    stickers?: string[];
+    playbackSpeed?: number;
+    visibility?: 'everyone' | 'friends' | 'private';
+    allowComments?: boolean;
+    allowDuet?: boolean;
+    allowStitch?: boolean;
+    coverLabel?: string;
+    effectLabel?: string;
+    duetFromHandle?: string;
     durationSec: number;
   }) => Promise<boolean>;
   onPublishStory: (payload: {
@@ -85,8 +107,22 @@ const VIDEO_FILTERS = [
   { id: 'night', label: 'Stade Nuit', css: 'contrast(1.18) saturate(1.25) brightness(0.95)' },
   { id: 'neon', label: 'Néon Cyber', css: 'saturate(1.45) contrast(1.15) hue-rotate(-8deg)' },
   { id: 'gold', label: 'Cinéma Or', css: 'sepia(0.22) contrast(1.12) brightness(1.04)' },
+  { id: 'vibrant', label: 'Vibrant', css: 'saturate(1.38) brightness(1.06)' },
   { id: 'bw', label: 'Noir & Blanc', css: 'grayscale(1) contrast(1.25)' },
 ];
+
+const EFFECT_PRESETS = [
+  { id: 'none', label: 'Aucun', css: '' },
+  { id: 'green', label: 'Écran vert', css: 'contrast(1.08) saturate(1.2)' },
+  { id: 'vhs', label: 'Rétro VHS', css: 'sepia(0.18) contrast(1.22)' },
+  { id: 'glow', label: 'Lumière Stade', css: 'brightness(1.12) contrast(1.08)' },
+  { id: 'cyber', label: 'Glitch Néon', css: 'hue-rotate(12deg) saturate(1.5)' },
+];
+
+const STICKER_OPTIONS = ['⚽', '🔥', '🏆', '⚡', '🎯', '👑', '🎶', '💯'];
+
+const PUBLISH_HASHTAGS = ['#NEXORA', '#PassionFootball', '#PourToi', '#Freestyle', '#Viral'];
+const COVER_STYLES = ['Classique', 'Néon', 'Sport', 'Titre centré'] as const;
 
 const VIDEO_TEMPLATES = [
   {
@@ -133,6 +169,8 @@ export function CreateView({
   drafts,
   initialDraft,
   initialMode,
+  duetSource,
+  onClearDuetSource,
   isAuthenticated,
   onRequireAuth,
   onStartLive,
@@ -151,24 +189,54 @@ export function CreateView({
   const [liveSubtype, setLiveSubtype] = useState(LIVE_SUBTYPES[0].id);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
   const [selectedFilterId, setSelectedFilterId] = useState('none');
+  const [selectedEffectId, setSelectedEffectId] = useState('none');
+  const [beautyEnabled, setBeautyEnabled] = useState(false);
+  const [gridEnabled, setGridEnabled] = useState(false);
+  const [audioMix, setAudioMix] = useState<'original' | 'music' | 'mix'>('mix');
+  const [selectedStickers, setSelectedStickers] = useState<string[]>(
+    initialDraft?.stickers ?? []
+  );
   const [playbackSpeed, setPlaybackSpeed] = useState<(typeof SPEEDS)[number]>(1);
   const [timerSec, setTimerSec] = useState<0 | 3 | 10>(0);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
 
   const [description, setDescription] = useState(
-    initialDraft?.description ?? ''
+    initialDraft?.description ??
+      (duetSource
+        ? `#${duetSource.mode === 'duo' ? 'Duo' : 'Collage'} avec ${duetSource.video.authorHandle} ⚽🔥 #NEXORA`
+        : '')
   );
   const [textOverlay, setTextOverlay] = useState(
     initialDraft?.textOverlay ?? 'Passion Football ⚽🔥'
   );
   const [selectedSound, setSelectedSound] = useState(
-    initialDraft?.musicTitle ?? SOUND_LIBRARY[0].title
+    initialDraft?.musicTitle ??
+      duetSource?.video.musicTitle ??
+      SOUND_LIBRARY[0].title
   );
+
+  // TikTok Publish Sheet Settings
+  const [visibility, setVisibility] = useState<'everyone' | 'friends' | 'private'>(
+    initialDraft?.visibility ?? 'everyone'
+  );
+  const [allowComments, setAllowComments] = useState<boolean>(
+    initialDraft?.allowComments ?? true
+  );
+  const [allowDuet, setAllowDuet] = useState<boolean>(
+    initialDraft?.allowDuet ?? true
+  );
+  const [allowStitch, setAllowStitch] = useState<boolean>(
+    initialDraft?.allowStitch ?? true
+  );
+  const [saveToDevice, setSaveToDevice] = useState<boolean>(false);
+  const [coverLabel, setCoverLabel] = useState<string>(COVER_STYLES[0]);
 
   const [soundPickerOpen, setSoundPickerOpen] = useState(false);
   const [draftsDrawerOpen, setDraftsDrawerOpen] = useState(false);
   const [filtersTrayOpen, setFiltersTrayOpen] = useState(false);
+  const [effectsTrayOpen, setEffectsTrayOpen] = useState(false);
+  const [stickersTrayOpen, setStickersTrayOpen] = useState(false);
   const [publishSheetOpen, setPublishSheetOpen] = useState(false);
 
   const [uploadedImage, setUploadedImage] = useState<string | undefined>(
@@ -203,6 +271,8 @@ export function CreateView({
 
   const activeFilter =
     VIDEO_FILTERS.find((f) => f.id === selectedFilterId) ?? VIDEO_FILTERS[0];
+  const activeEffect =
+    EFFECT_PRESETS.find((e) => e.id === selectedEffectId) ?? EFFECT_PRESETS[0];
   const activeTemplate = VIDEO_TEMPLATES.find((t) => t.id === selectedTemplateId);
 
   const stopCamera = () => {
@@ -525,12 +595,28 @@ export function CreateView({
         : activeTemplate?.description ||
           'Nouvelle vidéo publiée sur NEXORA ⚽🔥 #NEXORA');
 
+    if (saveToDevice && (localPreviewVideo || uploadedVideoUrl || uploadedImage)) {
+      try {
+        const a = document.createElement('a');
+        a.href = localPreviewVideo || uploadedVideoUrl || uploadedImage!;
+        a.download = `nexora-creation-${Date.now()}`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      } catch {
+        // Ignore download fallback errors
+      }
+    }
+
     setPublishing(true);
     try {
       const ok = await onPublish({
         mode,
         description: finalDescription,
-        musicTitle: selectedSound,
+        musicTitle:
+          audioMix === 'original'
+            ? 'Son original · NEXORA'
+            : selectedSound,
         imageUrl: mode === 'TEXTE' || mode === 'CRÉER' ? undefined : uploadedImage,
         videoUrl:
           mode === 'CAMÉRA' || mode === 'MONTAGE' || mode === 'LIVE'
@@ -539,13 +625,23 @@ export function CreateView({
         svgMarkup: mode === 'CRÉER' ? svgMarkup : undefined,
         textOverlay:
           mode === 'TEXTE' || mode === 'MONTAGE' ? textOverlay : undefined,
-        filterCss: activeFilter.css || activeTemplate?.filterCss || undefined,
+        filterCss: activeFilterCss,
         templateLabel: activeTemplate?.label,
+        stickers: selectedStickers.length > 0 ? selectedStickers : undefined,
+        playbackSpeed,
+        visibility,
+        allowComments,
+        allowDuet,
+        allowStitch,
+        coverLabel,
+        effectLabel: activeEffect.id !== 'none' ? activeEffect.label : undefined,
+        duetFromHandle: duetSource?.video.authorHandle,
         durationSec,
       });
       if (!ok) {
         setStatusMsg('Publication impossible. Vérifiez votre connexion.');
       } else {
+        onClearDuetSource?.();
         setPublishSheetOpen(false);
       }
     } finally {
@@ -572,6 +668,12 @@ export function CreateView({
       imageUrl: mode === 'TEXTE' || mode === 'CRÉER' ? undefined : uploadedImage,
       svgMarkup: mode === 'CRÉER' ? svgMarkup : undefined,
       textOverlay: mode === 'TEXTE' || mode === 'MONTAGE' ? textOverlay : undefined,
+      filterCss: activeFilterCss,
+      stickers: selectedStickers.length > 0 ? selectedStickers : undefined,
+      visibility,
+      allowComments,
+      allowDuet,
+      allowStitch,
       durationSec,
     });
     setStatusMsg('Brouillon sauvegardé !');
@@ -579,8 +681,25 @@ export function CreateView({
     setPublishSheetOpen(false);
   };
 
+  const toggleSticker = (stk: string) => {
+    setSelectedStickers((prev) =>
+      prev.includes(stk)
+        ? prev.filter((item) => item !== stk)
+        : prev.length < 6
+          ? [...prev, stk]
+          : prev
+    );
+  };
+
   const activeVideoPreview = uploadedVideoUrl || localPreviewVideo;
-  const activeFilterCss = activeFilter.css || activeTemplate?.filterCss || undefined;
+  const beautyCss = beautyEnabled ? 'brightness(1.08) contrast(1.04) saturate(1.1)' : '';
+  const combinedFilterParts = [
+    activeFilter.css || activeTemplate?.filterCss || '',
+    activeEffect.css || '',
+    beautyCss,
+  ].filter(Boolean);
+  const activeFilterCss =
+    combinedFilterParts.length > 0 ? combinedFilterParts.join(' ') : undefined;
 
   return (
     <div className="relative h-[calc(100dvh-64px)] bg-black text-white flex flex-col overflow-hidden select-none">
@@ -689,6 +808,60 @@ export function CreateView({
               <Camera className="w-12 h-12 text-neutral-600" />
             )}
 
+            {/* Duet / Collage split-preview badge */}
+            {duetSource && (
+              <div className="absolute top-3 left-3 right-16 z-20 p-2 rounded-2xl bg-black/75 border border-[#25F4EE]/45 flex items-center justify-between gap-2 backdrop-blur-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Columns2 className="w-4 h-4 text-[#25F4EE] shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-bold text-white truncate">
+                      {duetSource.mode === 'duo' ? 'Mode Duo' : 'Mode Collage'} avec{' '}
+                      {duetSource.video.authorHandle}
+                    </div>
+                    <div className="text-[10px] text-neutral-300 truncate">
+                      {duetSource.video.musicTitle}
+                    </div>
+                  </div>
+                </div>
+                {onClearDuetSource && (
+                  <button
+                    type="button"
+                    onClick={onClearDuetSource}
+                    aria-label="Quitter le mode Duo"
+                    className="w-6 h-6 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* 3x3 Composition Grid Guide */}
+            {gridEnabled && (
+              <div className="absolute inset-0 z-10 pointer-events-none grid grid-cols-3 grid-rows-3">
+                {Array.from({ length: 9 }).map((_, idx) => (
+                  <div key={idx} className="border border-white/15" />
+                ))}
+              </div>
+            )}
+
+            {/* Active Stickers Overlay */}
+            {selectedStickers.length > 0 && (
+              <div className="absolute top-16 left-4 z-20 flex flex-wrap gap-2 max-w-[200px]">
+                {selectedStickers.map((stk) => (
+                  <button
+                    key={stk}
+                    type="button"
+                    onClick={() => toggleSticker(stk)}
+                    title="Cliquer pour retirer le sticker"
+                    className="text-3xl drop-shadow-lg hover:scale-110 transition-transform cursor-pointer"
+                  >
+                    {stk}
+                  </button>
+                ))}
+              </div>
+            )}
+
             {/* Story overlay & photo snapshot */}
             {mode === 'STORY' && (
               <div className="absolute top-4 left-4 right-16 z-20 space-y-2">
@@ -775,18 +948,18 @@ export function CreateView({
               </div>
             )}
 
-            {/* Right-Side TikTok Tools Rail */}
+            {/* Right-Side Complete TikTok Tools Rail */}
             {mode !== 'TEXTE' && (
-              <div className="absolute right-3 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-3">
+              <div className="absolute right-2.5 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-2 max-h-[82%] overflow-y-auto no-scrollbar py-1">
                 <button
                   type="button"
                   onClick={() => void handleFlipCamera()}
                   className="flex flex-col items-center gap-0.5 text-white cursor-pointer"
                 >
-                  <span className="w-10 h-10 rounded-full bg-black/55 backdrop-blur-xs border border-white/15 flex items-center justify-center">
+                  <span className="w-9 h-9 rounded-full bg-black/55 backdrop-blur-xs border border-white/15 flex items-center justify-center">
                     <RefreshCw className="w-4 h-4" />
                   </span>
-                  <span className="text-[10px] font-semibold drop-shadow">Retourner</span>
+                  <span className="text-[9px] font-semibold drop-shadow">Retourner</span>
                 </button>
 
                 <button
@@ -797,19 +970,23 @@ export function CreateView({
                   }}
                   className="flex flex-col items-center gap-0.5 text-white cursor-pointer"
                 >
-                  <span className="w-10 h-10 rounded-full bg-black/55 backdrop-blur-xs border border-white/15 flex items-center justify-center text-xs font-bold font-mono-num">
+                  <span className="w-9 h-9 rounded-full bg-black/55 backdrop-blur-xs border border-white/15 flex items-center justify-center text-[11px] font-bold font-mono-num">
                     {playbackSpeed}x
                   </span>
-                  <span className="text-[10px] font-semibold drop-shadow">Vitesse</span>
+                  <span className="text-[9px] font-semibold drop-shadow">Vitesse</span>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => setFiltersTrayOpen((v) => !v)}
+                  onClick={() => {
+                    setFiltersTrayOpen((v) => !v);
+                    setEffectsTrayOpen(false);
+                    setStickersTrayOpen(false);
+                  }}
                   className="flex flex-col items-center gap-0.5 text-white cursor-pointer"
                 >
                   <span
-                    className={`w-10 h-10 rounded-full backdrop-blur-xs border flex items-center justify-center ${
+                    className={`w-9 h-9 rounded-full backdrop-blur-xs border flex items-center justify-center ${
                       selectedFilterId !== 'none'
                         ? 'bg-[#FE2C55] border-[#FE2C55]'
                         : 'bg-black/55 border-white/15'
@@ -817,7 +994,66 @@ export function CreateView({
                   >
                     <SlidersHorizontal className="w-4 h-4" />
                   </span>
-                  <span className="text-[10px] font-semibold drop-shadow">Filtres</span>
+                  <span className="text-[9px] font-semibold drop-shadow">Filtres</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEffectsTrayOpen((v) => !v);
+                    setFiltersTrayOpen(false);
+                    setStickersTrayOpen(false);
+                  }}
+                  className="flex flex-col items-center gap-0.5 text-white cursor-pointer"
+                >
+                  <span
+                    className={`w-9 h-9 rounded-full backdrop-blur-xs border flex items-center justify-center ${
+                      selectedEffectId !== 'none'
+                        ? 'bg-[#25F4EE] text-black border-[#25F4EE]'
+                        : 'bg-black/55 border-white/15'
+                    }`}
+                  >
+                    <Sparkles className="w-4 h-4" />
+                  </span>
+                  <span className="text-[9px] font-semibold drop-shadow">Effets</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setBeautyEnabled((v) => !v)}
+                  className="flex flex-col items-center gap-0.5 text-white cursor-pointer"
+                >
+                  <span
+                    className={`w-9 h-9 rounded-full backdrop-blur-xs border flex items-center justify-center ${
+                      beautyEnabled
+                        ? 'bg-[#FE2C55] border-[#FE2C55]'
+                        : 'bg-black/55 border-white/15'
+                    }`}
+                  >
+                    <Wand2 className="w-4 h-4" />
+                  </span>
+                  <span className="text-[9px] font-semibold drop-shadow">Beauté</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStickersTrayOpen((v) => !v);
+                    setFiltersTrayOpen(false);
+                    setEffectsTrayOpen(false);
+                  }}
+                  className="flex flex-col items-center gap-0.5 text-white cursor-pointer"
+                >
+                  <span
+                    className={`w-9 h-9 rounded-full backdrop-blur-xs border flex items-center justify-center ${
+                      selectedStickers.length > 0
+                        ? 'bg-amber-400 text-black border-amber-400'
+                        : 'bg-black/55 border-white/15'
+                    }`}
+                  >
+                    <Smile className="w-4 h-4" />
+                  </span>
+                  <span className="text-[9px] font-semibold drop-shadow">Stickers</span>
                 </button>
 
                 <button
@@ -828,7 +1064,7 @@ export function CreateView({
                   className="flex flex-col items-center gap-0.5 text-white cursor-pointer"
                 >
                   <span
-                    className={`w-10 h-10 rounded-full backdrop-blur-xs border flex items-center justify-center ${
+                    className={`w-9 h-9 rounded-full backdrop-blur-xs border flex items-center justify-center ${
                       timerSec > 0
                         ? 'bg-[#25F4EE] text-black border-[#25F4EE]'
                         : 'bg-black/55 border-white/15'
@@ -836,8 +1072,46 @@ export function CreateView({
                   >
                     <Timer className="w-4 h-4" />
                   </span>
-                  <span className="text-[10px] font-semibold drop-shadow">
+                  <span className="text-[9px] font-semibold drop-shadow">
                     {timerSec === 0 ? 'Minuteur' : `${timerSec}s`}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setGridEnabled((v) => !v)}
+                  className="flex flex-col items-center gap-0.5 text-white cursor-pointer"
+                >
+                  <span
+                    className={`w-9 h-9 rounded-full backdrop-blur-xs border flex items-center justify-center ${
+                      gridEnabled
+                        ? 'bg-white text-black border-white'
+                        : 'bg-black/55 border-white/15'
+                    }`}
+                  >
+                    <Grid3X3 className="w-4 h-4" />
+                  </span>
+                  <span className="text-[9px] font-semibold drop-shadow">Grille</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setAudioMix((prev) =>
+                      prev === 'mix' ? 'original' : prev === 'original' ? 'music' : 'mix'
+                    )
+                  }
+                  className="flex flex-col items-center gap-0.5 text-white cursor-pointer"
+                >
+                  <span className="w-9 h-9 rounded-full bg-black/55 backdrop-blur-xs border border-white/15 flex items-center justify-center">
+                    <Mic className="w-4 h-4 text-[#25F4EE]" />
+                  </span>
+                  <span className="text-[9px] font-semibold drop-shadow">
+                    {audioMix === 'mix'
+                      ? 'Mix Audio'
+                      : audioMix === 'original'
+                        ? 'Voix'
+                        : 'Musique'}
                   </span>
                 </button>
 
@@ -847,7 +1121,7 @@ export function CreateView({
                   className="flex flex-col items-center gap-0.5 text-white cursor-pointer"
                 >
                   <span
-                    className={`w-10 h-10 rounded-full backdrop-blur-xs border flex items-center justify-center ${
+                    className={`w-9 h-9 rounded-full backdrop-blur-xs border flex items-center justify-center ${
                       mode === 'MONTAGE'
                         ? 'bg-[#FE2C55] border-[#FE2C55]'
                         : 'bg-black/55 border-white/15'
@@ -855,7 +1129,7 @@ export function CreateView({
                   >
                     <Gauge className="w-4 h-4" />
                   </span>
-                  <span className="text-[10px] font-semibold drop-shadow">Montage</span>
+                  <span className="text-[9px] font-semibold drop-shadow">Montage</span>
                 </button>
               </div>
             )}
@@ -880,6 +1154,55 @@ export function CreateView({
                       }`}
                     >
                       {flt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Quick Effects Pop-up Tray */}
+            {effectsTrayOpen && (
+              <div className="absolute bottom-3 left-3 right-3 z-30 p-2.5 rounded-2xl bg-black/85 backdrop-blur-md border border-white/15 flex items-center gap-2 overflow-x-auto no-scrollbar">
+                {EFFECT_PRESETS.map((eff) => {
+                  const active = eff.id === selectedEffectId;
+                  return (
+                    <button
+                      key={eff.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedEffectId(eff.id);
+                        setEffectsTrayOpen(false);
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer ${
+                        active
+                          ? 'bg-[#25F4EE] text-black'
+                          : 'bg-neutral-900 text-neutral-300 hover:text-white'
+                      }`}
+                    >
+                      {eff.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Quick Stickers Pop-up Tray */}
+            {stickersTrayOpen && (
+              <div className="absolute bottom-3 left-3 right-3 z-30 p-2.5 rounded-2xl bg-black/85 backdrop-blur-md border border-white/15 flex items-center gap-2 overflow-x-auto no-scrollbar">
+                {STICKER_OPTIONS.map((stk) => {
+                  const active = selectedStickers.includes(stk);
+                  return (
+                    <button
+                      key={stk}
+                      type="button"
+                      onClick={() => toggleSticker(stk)}
+                      className={`w-10 h-10 rounded-xl text-xl flex items-center justify-center shrink-0 cursor-pointer ${
+                        active
+                          ? 'bg-[#FE2C55]/30 border border-[#FE2C55]'
+                          : 'bg-neutral-900 hover:bg-neutral-800'
+                      }`}
+                    >
+                      {stk}
                     </button>
                   );
                 })}
@@ -1080,10 +1403,10 @@ export function CreateView({
         </div>
       </footer>
 
-      {/* Publish Details Sheet (Suivant -> Brouillons / Publier) */}
+      {/* Publish Details Sheet (Suivant -> Brouillons / Publier complet TikTok) */}
       {publishSheetOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="w-full max-w-lg bg-neutral-950 border border-neutral-800 rounded-t-3xl sm:rounded-3xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4">
+          <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto bg-neutral-950 border border-neutral-800 rounded-t-3xl sm:rounded-3xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-base text-white">
                 {mode === 'STORY'
@@ -1100,22 +1423,27 @@ export function CreateView({
             </div>
 
             <div className="flex items-center gap-3 p-3 rounded-2xl bg-neutral-900 border border-neutral-800">
-              <div className="w-14 h-16 rounded-xl overflow-hidden bg-black flex items-center justify-center shrink-0">
+              <div className="relative w-16 h-20 rounded-xl overflow-hidden bg-black flex items-center justify-center shrink-0">
                 {activeVideoPreview ? (
                   <video
                     src={activeVideoPreview}
                     muted
+                    style={{ filter: activeFilterCss }}
                     className="w-full h-full object-cover"
                   />
                 ) : uploadedImage ? (
                   <img
                     src={uploadedImage}
                     alt="Aperçu"
+                    style={{ filter: activeFilterCss }}
                     className="w-full h-full object-cover"
                   />
                 ) : (
                   <ImageIcon className="w-5 h-5 text-neutral-500" />
                 )}
+                <span className="absolute inset-x-0 bottom-0 py-0.5 bg-black/75 text-[9px] font-bold text-center text-white">
+                  {coverLabel}
+                </span>
               </div>
               <div className="min-w-0 flex-1 text-xs space-y-0.5">
                 <div className="font-bold text-white">
@@ -1126,8 +1454,26 @@ export function CreateView({
                 <div className="text-[#25F4EE]">
                   {mode === 'STORY'
                     ? `Visible 24h · Filtre : ${activeFilter.label}`
-                    : `Durée : ${durationSec}s · Filtre : ${activeFilter.label}`}
+                    : `Durée : ${durationSec}s · ${playbackSpeed}x · ${activeFilter.label}`}
                 </div>
+                {mode !== 'STORY' && (
+                  <div className="flex items-center gap-1 pt-1 overflow-x-auto no-scrollbar">
+                    {COVER_STYLES.map((cStyle) => (
+                      <button
+                        key={cStyle}
+                        type="button"
+                        onClick={() => setCoverLabel(cStyle)}
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-semibold whitespace-nowrap cursor-pointer ${
+                          coverLabel === cStyle
+                            ? 'bg-[#FE2C55] text-white'
+                            : 'bg-neutral-800 text-neutral-300'
+                        }`}
+                      >
+                        {cStyle}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1146,9 +1492,9 @@ export function CreateView({
               </div>
             ) : (
               <>
-                <div>
-                  <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
-                    Description &amp; Hashtags
+                <div className="space-y-2">
+                  <label className="block text-xs font-semibold text-neutral-300">
+                    Description, Hashtags &amp; Mentions
                   </label>
                   <textarea
                     rows={3}
@@ -1157,24 +1503,137 @@ export function CreateView({
                     placeholder="Décrivez votre vidéo... #PassionFootball #NEXORA"
                     className="w-full p-3.5 rounded-xl bg-neutral-900 border border-neutral-800 text-base sm:text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-[#FE2C55]"
                   />
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDescription((prev) =>
+                          prev.endsWith(' ') || prev === '' ? `${prev}@nexora ` : `${prev} @nexora `
+                        )
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-neutral-900 border border-neutral-700 text-[11px] font-bold text-[#25F4EE] inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                    >
+                      <AtSign className="w-3 h-3" />
+                      <span>Mentionner</span>
+                    </button>
+                    {PUBLISH_HASHTAGS.map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() =>
+                          setDescription((prev) =>
+                            prev.includes(tag)
+                              ? prev
+                              : prev.trim()
+                                ? `${prev.trim()} ${tag}`
+                                : tag
+                          )
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-neutral-900 border border-neutral-800 hover:border-neutral-600 text-[11px] font-semibold text-neutral-200 inline-flex items-center gap-0.5 shrink-0 cursor-pointer"
+                      >
+                        <Hash className="w-3 h-3 text-[#FE2C55]" />
+                        <span>{tag.slice(1)}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
-                <label className="flex items-center justify-between p-3 rounded-xl bg-neutral-900 border border-neutral-800 cursor-pointer">
-                  <div>
-                    <div className="text-xs font-bold text-white">
-                      Format long (&gt; 1 minute)
-                    </div>
-                    <div className="text-[11px] text-neutral-400">
-                      Disponible dans NEXORA Studio · Programme de récompenses
-                    </div>
+                {/* Audience selector */}
+                <div className="space-y-1.5">
+                  <span className="block text-xs font-semibold text-neutral-300">
+                    Qui peut regarder cette vidéo
+                  </span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[
+                      { id: 'everyone' as const, label: 'Tout le monde', icon: Globe },
+                      { id: 'friends' as const, label: 'Amis', icon: Users },
+                      { id: 'private' as const, label: 'Moi seul', icon: Lock },
+                    ].map((opt) => {
+                      const Icon = opt.icon;
+                      const active = visibility === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setVisibility(opt.id)}
+                          className={`h-10 rounded-xl border text-[11px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                            active
+                              ? 'bg-[#FE2C55] border-[#FE2C55] text-white'
+                              : 'bg-neutral-900 border-neutral-800 text-neutral-300'
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5" />
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
-                  <input
-                    type="checkbox"
-                    checked={durationSec >= 60}
-                    onChange={(e) => setDurationSec(e.target.checked ? 68 : 28)}
-                    className="w-4 h-4 accent-[#FE2C55]"
-                  />
-                </label>
+                </div>
+
+                {/* TikTok Publishing Permissions & Options */}
+                <div className="rounded-2xl bg-neutral-900 border border-neutral-800 divide-y divide-neutral-800/80">
+                  <label className="flex items-center justify-between p-3 cursor-pointer">
+                    <span className="text-xs font-semibold text-white">
+                      Autoriser les commentaires
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={allowComments}
+                      onChange={(e) => setAllowComments(e.target.checked)}
+                      className="w-4 h-4 accent-[#FE2C55]"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between p-3 cursor-pointer">
+                    <span className="text-xs font-semibold text-white">
+                      Autoriser le Duo
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={allowDuet}
+                      onChange={(e) => setAllowDuet(e.target.checked)}
+                      className="w-4 h-4 accent-[#FE2C55]"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between p-3 cursor-pointer">
+                    <span className="text-xs font-semibold text-white">
+                      Autoriser le Collage
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={allowStitch}
+                      onChange={(e) => setAllowStitch(e.target.checked)}
+                      className="w-4 h-4 accent-[#FE2C55]"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between p-3 cursor-pointer">
+                    <span className="text-xs font-semibold text-white inline-flex items-center gap-1.5">
+                      <Download className="w-3.5 h-3.5 text-[#25F4EE]" />
+                      <span>Enregistrer sur l’appareil</span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={saveToDevice}
+                      onChange={(e) => setSaveToDevice(e.target.checked)}
+                      className="w-4 h-4 accent-[#25F4EE]"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between p-3 cursor-pointer">
+                    <div>
+                      <div className="text-xs font-semibold text-white">
+                        Format long (&gt; 1 minute)
+                      </div>
+                      <div className="text-[10px] text-neutral-400">
+                        Éligible au Programme de récompenses NEXORA Studio
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={durationSec >= 60}
+                      onChange={(e) => setDurationSec(e.target.checked ? 68 : 28)}
+                      className="w-4 h-4 accent-[#FE2C55]"
+                    />
+                  </label>
+                </div>
               </>
             )}
 
@@ -1301,6 +1760,11 @@ export function CreateView({
                       if (d.imageUrl) setUploadedImage(d.imageUrl);
                       if (d.svgMarkup) setSvgMarkup(d.svgMarkup);
                       if (d.textOverlay) setTextOverlay(d.textOverlay);
+                      if (d.stickers) setSelectedStickers(d.stickers);
+                      if (d.visibility) setVisibility(d.visibility);
+                      if (typeof d.allowComments === 'boolean') setAllowComments(d.allowComments);
+                      if (typeof d.allowDuet === 'boolean') setAllowDuet(d.allowDuet);
+                      if (typeof d.allowStitch === 'boolean') setAllowStitch(d.allowStitch);
                       setDraftsDrawerOpen(false);
                     }}
                     className="w-full p-3 rounded-xl border border-neutral-800 hover:border-[#FE2C55] text-left cursor-pointer"

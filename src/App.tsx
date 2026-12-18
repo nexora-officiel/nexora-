@@ -180,6 +180,10 @@ export default function App() {
   const [storyViewerIndex, setStoryViewerIndex] = useState<number | null>(null);
   const [createInitialMode, setCreateInitialMode] = useState<CreateMode>('CAMÉRA');
   const [activeDraft, setActiveDraft] = useState<DraftPost | null>(null);
+  const [duetSource, setDuetSource] = useState<{
+    mode: 'duo' | 'collage';
+    video: VideoPost;
+  } | null>(null);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [userPayModal, setUserPayModal] = useState<{
     open: boolean;
@@ -830,6 +834,109 @@ export default function App() {
     }
   };
 
+  const handleToggleRepost = (videoId: string) => {
+    let nextReposted = false;
+    setVideos((prev) =>
+      prev.map((v) => {
+        if (v.id !== videoId) return v;
+        nextReposted = !v.isReposted;
+        return {
+          ...v,
+          isReposted: nextReposted,
+          repostCount: Math.max(0, (v.repostCount ?? 0) + (nextReposted ? 1 : -1)),
+        };
+      })
+    );
+    apiFetch(`/api/feed/${encodeURIComponent(videoId)}/repost`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reposted: nextReposted }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((updated: VideoPost | null) => {
+        if (updated) {
+          setVideos((prev) => prev.map((v) => (v.id === videoId ? updated : v)));
+        }
+      })
+      .catch(() => {});
+  };
+
+  const handleLikeComment = (videoId: string, commentId: string) => {
+    setVideos((prev) =>
+      prev.map((v) =>
+        v.id !== videoId
+          ? v
+          : {
+              ...v,
+              comments: v.comments.map((c) =>
+                c.id === commentId ? { ...c, likes: (c.likes || 0) + 1 } : c
+              ),
+            }
+      )
+    );
+    apiFetch(
+      `/api/feed/${encodeURIComponent(videoId)}/comment/${encodeURIComponent(commentId)}/like`,
+      { method: 'POST' }
+    )
+      .then((res) => (res.ok ? res.json() : null))
+      .then((updated: VideoPost | null) => {
+        if (updated) {
+          setVideos((prev) => prev.map((v) => (v.id === videoId ? updated : v)));
+        }
+      })
+      .catch(() => {});
+  };
+
+  const handleSendVideoToFriend = async (
+    video: VideoPost,
+    person: CreatorDirectoryItem
+  ) => {
+    if (!isAuthenticated) {
+      setAccountModalOpen(true);
+      return;
+    }
+    try {
+      const startRes = await apiFetch('/api/messages/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          handle: person.handle,
+          displayName: person.displayName,
+        }),
+      });
+      if (!startRes.ok) return;
+      const startData = (await startRes.json()) as {
+        threadId?: string;
+        threads?: MessageThread[];
+      };
+      if (Array.isArray(startData.threads)) {
+        setThreads(startData.threads);
+      }
+      if (startData.threadId) {
+        const shareUrl = `${window.location.origin}/?video=${encodeURIComponent(video.id)}`;
+        const msgText = `Regarde cette vidéo de ${video.authorHandle} : ${shareUrl}`;
+        handleSendMessage(startData.threadId, msgText);
+      }
+    } catch {
+      // Ignore transient network errors
+    }
+  };
+
+  const handleStartDuetOrCollab = (
+    video: VideoPost,
+    kind: 'duo' | 'collage'
+  ) => {
+    if (profile.role === 'owner') return;
+    if (!isAuthenticated) {
+      setAccountModalOpen(true);
+      return;
+    }
+    setActiveDraft(null);
+    setDuetSource({ mode: kind, video });
+    setCreateInitialMode('CAMÉRA');
+    setActiveTab('create');
+  };
+
   const handleShareVideo = (videoId: string) => {
     setVideos((prev) =>
       prev.map((v) =>
@@ -878,6 +985,15 @@ export default function App() {
     textOverlay?: string;
     filterCss?: string;
     templateLabel?: string;
+    stickers?: string[];
+    playbackSpeed?: number;
+    visibility?: 'everyone' | 'friends' | 'private';
+    allowComments?: boolean;
+    allowDuet?: boolean;
+    allowStitch?: boolean;
+    coverLabel?: string;
+    effectLabel?: string;
+    duetFromHandle?: string;
     durationSec: number;
   }): Promise<boolean> => {
     if (profile.role === 'owner') {
@@ -900,6 +1016,15 @@ export default function App() {
         textOverlay: payload.textOverlay,
         filterCss: payload.filterCss,
         templateLabel: payload.templateLabel,
+        stickers: payload.stickers,
+        playbackSpeed: payload.playbackSpeed,
+        visibility: payload.visibility,
+        allowComments: payload.allowComments,
+        allowDuet: payload.allowDuet,
+        allowStitch: payload.allowStitch,
+        coverLabel: payload.coverLabel,
+        effectLabel: payload.effectLabel,
+        duetFromHandle: payload.duetFromHandle,
         durationSec: payload.durationSec,
         categories:
           payload.mode === 'LIVE'
@@ -920,6 +1045,7 @@ export default function App() {
     const saved = (await res.json()) as VideoPost;
     setVideos((prev) => [saved, ...prev]);
     setActiveDraft(null);
+    setDuetSource(null);
     setCreateInitialMode('CAMÉRA');
     setHomeFeedTab(payload.mode === 'LIVE' ? 'LIVE' : 'Pour toi');
     setFocusedVideoId(saved.id);
@@ -1409,6 +1535,7 @@ export default function App() {
                   onClick={() => {
                     if (item.id === 'create') {
                       setActiveDraft(null);
+                      setDuetSource(null);
                       setCreateInitialMode('CAMÉRA');
                     }
                     setActiveTab(item.id);
@@ -1507,12 +1634,16 @@ export default function App() {
             onChangeFeedTab={setHomeFeedTab}
             onToggleLike={handleToggleLike}
             onToggleBookmark={handleToggleBookmark}
+            onToggleRepost={handleToggleRepost}
             onToggleFollow={handleToggleFollow}
             onToggleFollowHandle={handleToggleFollowHandle}
             onToggleFriendHandle={handleToggleFriendHandle}
             onStartChatWithPerson={handleStartChatWithPerson}
+            onSendVideoToFriend={handleSendVideoToFriend}
+            onStartDuetOrCollab={handleStartDuetOrCollab}
             onAddComment={handleAddComment}
             onDeleteComment={handleDeleteComment}
+            onLikeComment={handleLikeComment}
             onEditVideo={handleEditVideo}
             onDeleteVideo={handleDeleteVideo}
             onShareVideo={handleShareVideo}
@@ -1672,6 +1803,8 @@ export default function App() {
             drafts={drafts}
             initialDraft={activeDraft}
             initialMode={createInitialMode}
+            duetSource={duetSource}
+            onClearDuetSource={() => setDuetSource(null)}
             isAuthenticated={isAuthenticated}
             onRequireAuth={() => setAccountModalOpen(true)}
             onStartLive={handleStartLive}
@@ -1680,6 +1813,7 @@ export default function App() {
             onSaveDraft={handleSaveDraft}
             onLoadDraft={(d) => setActiveDraft(d)}
             onClose={() => {
+              setDuetSource(null);
               setCreateInitialMode('CAMÉRA');
               setActiveTab('home');
             }}
@@ -1795,6 +1929,7 @@ export default function App() {
               return;
             }
             setActiveDraft(null);
+            setDuetSource(null);
             setCreateInitialMode('CAMÉRA');
           }
           setActiveTab(tab);

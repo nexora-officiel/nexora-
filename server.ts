@@ -112,6 +112,8 @@ interface InteractionsStore {
   likedBy: Record<string, string[]>;
   bookmarkedBy: Record<string, string[]>;
   followedBy: Record<string, string[]>;
+  repostedBy?: Record<string, string[]>;
+  commentLikesBy?: Record<string, string[]>;
   userFollows?: Record<string, string[]>;
   userUnfollows?: Record<string, string[]>;
   userFriends?: Record<string, string[]>;
@@ -210,6 +212,8 @@ let cachedInteractions: InteractionsStore = loadJsonFromDisk(
     likedBy: {},
     bookmarkedBy: {},
     followedBy: {},
+    repostedBy: {},
+    commentLikesBy: {},
     userFollows: {},
     userUnfollows: {},
     userFriends: {},
@@ -217,6 +221,8 @@ let cachedInteractions: InteractionsStore = loadJsonFromDisk(
   }
 );
 if (!cachedInteractions.viewedBy) cachedInteractions.viewedBy = {};
+if (!cachedInteractions.repostedBy) cachedInteractions.repostedBy = {};
+if (!cachedInteractions.commentLikesBy) cachedInteractions.commentLikesBy = {};
 if (!cachedInteractions.userFollows) cachedInteractions.userFollows = {};
 if (!cachedInteractions.userUnfollows) cachedInteractions.userUnfollows = {};
 if (!cachedInteractions.userFriends) cachedInteractions.userFriends = {};
@@ -461,6 +467,7 @@ function projectVideoForActor(video: VideoPost, actorKey: string): VideoPost {
   const likedList = cachedInteractions.likedBy[video.id] || [];
   const bookmarkedList = cachedInteractions.bookmarkedBy[video.id] || [];
   const followedList = cachedInteractions.followedBy[video.id] || [];
+  const repostedList = cachedInteractions.repostedBy?.[video.id] || [];
   const authorLower = video.authorHandle.toLowerCase();
   const userFollows = cachedInteractions.userFollows?.[actorKey] || [];
   const userUnfollows = cachedInteractions.userUnfollows?.[actorKey] || [];
@@ -478,6 +485,8 @@ function projectVideoForActor(video: VideoPost, actorKey: string): VideoPost {
     authorIsPro: video.isOwner ? true : video.authorIsPro,
     isLiked: likedList.includes(actorKey),
     isBookmarked: bookmarkedList.includes(actorKey),
+    isReposted: repostedList.includes(actorKey),
+    repostCount: video.repostCount ?? 0,
     isFollowed,
     isFriendPost,
   };
@@ -1288,7 +1297,16 @@ async function createServer() {
   // Shared Video Feed endpoints
   app.get('/api/feed', (req, res) => {
     const actorKey = getActorKey(req, getAuthUser(req));
-    return res.json(cachedFeed.map((v) => projectVideoForActor(v, actorKey)));
+    return res.json(
+      cachedFeed
+        .filter((v) => {
+          if (v.visibility === 'private') {
+            return v.authorHandle.toLowerCase() === actorKey;
+          }
+          return true;
+        })
+        .map((v) => projectVideoForActor(v, actorKey))
+    );
   });
 
   app.post('/api/feed', (req, res) => {
@@ -1314,6 +1332,20 @@ async function createServer() {
       typeof body.textOverlay === 'string'
         ? body.textOverlay.trim().slice(0, 200)
         : undefined;
+    const stickers = Array.isArray(body.stickers)
+      ? body.stickers
+          .filter((s: unknown): s is string => typeof s === 'string' && s.trim().length > 0)
+          .map((s: string) => s.trim().slice(0, 12))
+          .slice(0, 8)
+      : undefined;
+    const rawVis = body.visibility;
+    const visibility: 'everyone' | 'friends' | 'private' =
+      rawVis === 'friends' || rawVis === 'private' ? rawVis : 'everyone';
+    const rawSpeed = Number(body.playbackSpeed);
+    const playbackSpeed =
+      Number.isFinite(rawSpeed) && rawSpeed >= 0.5 && rawSpeed <= 2
+        ? rawSpeed
+        : undefined;
 
     const newVideo: VideoPost = {
       id: `vid-${crypto.randomUUID().slice(0, 12)}`,
@@ -1332,7 +1364,7 @@ async function createServer() {
       textOverlay,
       filterCss:
         typeof body.filterCss === 'string'
-          ? body.filterCss.replace(/[^a-zA-Z0-9()%.,\s-]/g, '').slice(0, 120)
+          ? body.filterCss.replace(/[^a-zA-Z0-9()%.,\s-]/g, '').slice(0, 160)
           : undefined,
       templateLabel:
         typeof body.templateLabel === 'string'
@@ -1355,9 +1387,29 @@ async function createServer() {
       commentsCount: 0,
       bookmarksCount: 0,
       sharesCount: 0,
+      repostCount: 0,
       viewsCount: 0,
       isLiked: false,
       isBookmarked: false,
+      isReposted: false,
+      stickers: stickers && stickers.length > 0 ? stickers : undefined,
+      playbackSpeed,
+      visibility,
+      allowComments: body.allowComments !== false,
+      allowDuet: body.allowDuet !== false,
+      allowStitch: body.allowStitch !== false,
+      coverLabel:
+        typeof body.coverLabel === 'string' && body.coverLabel.trim()
+          ? body.coverLabel.trim().slice(0, 60)
+          : undefined,
+      effectLabel:
+        typeof body.effectLabel === 'string' && body.effectLabel.trim()
+          ? body.effectLabel.trim().slice(0, 40)
+          : undefined,
+      duetFromHandle:
+        typeof body.duetFromHandle === 'string' && body.duetFromHandle.trim()
+          ? body.duetFromHandle.trim().slice(0, 40)
+          : undefined,
       comments: [],
       countryCode: authUser.countryCode,
     };
@@ -1752,6 +1804,86 @@ async function createServer() {
     return res.json(
       projectVideoForActor(updatedVideo!, authUser.handle.toLowerCase())
     );
+  });
+
+  app.post('/api/feed/:id/comment/:commentId/like', (req, res) => {
+    const { id, commentId } = req.params;
+    const authUser = getAuthUser(req);
+    const actorKey = getActorKey(req, authUser);
+    const existing = cachedFeed.find((v) => v.id === id);
+    if (!existing) {
+      return res.status(404).json({ error: 'Vidéo introuvable.' });
+    }
+    if (!cachedInteractions.commentLikesBy) {
+      cachedInteractions.commentLikesBy = {};
+    }
+    const key = `${id}:${commentId}`;
+    const set = new Set(cachedInteractions.commentLikesBy[key] || []);
+    const wasLiked = set.has(actorKey);
+    const delta = wasLiked ? -1 : 1;
+    if (wasLiked) {
+      set.delete(actorKey);
+    } else {
+      set.add(actorKey);
+    }
+    cachedInteractions.commentLikesBy[key] = Array.from(set);
+    saveInteractionsToDisk(cachedInteractions);
+
+    let updatedVideo: VideoPost | null = null;
+    const nextFeed = cachedFeed.map((v) => {
+      if (v.id !== id) return v;
+      updatedVideo = {
+        ...v,
+        comments: v.comments.map((c) =>
+          c.id === commentId
+            ? { ...c, likes: Math.max(0, (c.likes || 0) + delta) }
+            : c
+        ),
+      };
+      return updatedVideo;
+    });
+    saveFeedToDisk(nextFeed);
+    return res.json(projectVideoForActor(updatedVideo!, actorKey));
+  });
+
+  app.post('/api/feed/:id/repost', (req, res) => {
+    const id = req.params.id;
+    const authUser = getAuthUser(req);
+    const actorKey = getActorKey(req, authUser);
+    const existing = cachedFeed.find((v) => v.id === id);
+    if (!existing) {
+      return res.status(404).json({ error: 'Vidéo introuvable.' });
+    }
+    if (!cachedInteractions.repostedBy) {
+      cachedInteractions.repostedBy = {};
+    }
+    const repostSet = new Set(cachedInteractions.repostedBy[id] || []);
+    const wasReposted = repostSet.has(actorKey);
+    const wantRepost =
+      typeof req.body?.reposted === 'boolean' ? req.body.reposted : !wasReposted;
+
+    let delta = 0;
+    if (wantRepost && !wasReposted) {
+      repostSet.add(actorKey);
+      delta = 1;
+    } else if (!wantRepost && wasReposted) {
+      repostSet.delete(actorKey);
+      delta = -1;
+    }
+    cachedInteractions.repostedBy[id] = Array.from(repostSet);
+    saveInteractionsToDisk(cachedInteractions);
+
+    let updatedVideo: VideoPost | null = null;
+    const nextFeed = cachedFeed.map((v) => {
+      if (v.id !== id) return v;
+      updatedVideo = {
+        ...v,
+        repostCount: Math.max(0, (v.repostCount ?? 0) + delta),
+      };
+      return updatedVideo;
+    });
+    saveFeedToDisk(nextFeed);
+    return res.json(projectVideoForActor(updatedVideo!, actorKey));
   });
 
   app.post('/api/feed/:id/share', (req, res) => {

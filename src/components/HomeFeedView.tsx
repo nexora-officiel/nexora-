@@ -5,11 +5,17 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Columns2,
+  Copy,
   Download,
   Edit3,
   Eye,
+  EyeOff,
+  Flag,
+  Gauge,
   Gift,
   Heart,
+  HeartOff,
   Loader2,
   MessageCircle,
   Music,
@@ -17,9 +23,11 @@ import {
   Play,
   Plus,
   Radio,
+  Repeat2,
   Search,
   Send,
   Share2,
+  Sparkles,
   Trash2,
   UserCheck,
   UserMinus,
@@ -57,12 +65,16 @@ interface HomeFeedViewProps {
   onChangeFeedTab: (tab: HomeFeedTab) => void;
   onToggleLike: (videoId: string) => void;
   onToggleBookmark: (videoId: string) => void;
+  onToggleRepost?: (videoId: string) => void;
   onToggleFollow: (videoId: string) => void;
   onToggleFollowHandle?: (handle: string, followed: boolean) => void;
   onToggleFriendHandle?: (handle: string, isFriend: boolean) => void;
   onStartChatWithPerson?: (person: CreatorDirectoryItem) => void;
+  onSendVideoToFriend?: (video: VideoPost, person: CreatorDirectoryItem) => Promise<void> | void;
+  onStartDuetOrCollab?: (video: VideoPost, kind: 'duo' | 'collage') => void;
   onAddComment: (videoId: string, text: string) => void;
   onDeleteComment: (videoId: string, commentId: string) => void;
+  onLikeComment?: (videoId: string, commentId: string) => void;
   onEditVideo: (videoId: string, description: string, musicTitle: string) => Promise<void> | void;
   onDeleteVideo: (videoId: string) => Promise<void> | void;
   onShareVideo: (videoId: string) => void;
@@ -85,6 +97,30 @@ const TOP_TABS: HomeFeedTab[] = [
   'Suivis',
   'Pour toi',
 ];
+
+const TRENDING_HASHTAGS = [
+  '#PassionFootball',
+  '#Freestyle',
+  '#Paris',
+  '#Matchday',
+  '#NEXORA',
+];
+
+const COMMENT_QUICK_EMOJIS = ['🔥', '⚽', '❤️', '👏', '😂', '🎯', '👑'];
+const PLAYBACK_SPEEDS = [0.5, 1, 1.5, 2] as const;
+const REPORT_REASONS = [
+  'Contenu trompeur ou spam',
+  'Harcèlement ou discours haineux',
+  'Droits d’auteur / musique',
+  'Contenu inapproprié ou dangereux',
+];
+
+function formatDurationMMSS(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
 
 function formatCompactCount(num: number): string {
   if (num >= 1000000) return `${(num / 1000000).toFixed(1).replace('.', ',')} M`;
@@ -113,12 +149,16 @@ export function HomeFeedView({
   onChangeFeedTab,
   onToggleLike,
   onToggleBookmark,
+  onToggleRepost,
   onToggleFollow,
   onToggleFollowHandle,
   onToggleFriendHandle,
   onStartChatWithPerson,
+  onSendVideoToFriend,
+  onStartDuetOrCollab,
   onAddComment,
   onDeleteComment,
+  onLikeComment,
   onEditVideo,
   onDeleteVideo,
   onShareVideo,
@@ -134,6 +174,7 @@ export function HomeFeedView({
   dataSaver = false,
 }: HomeFeedViewProps) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [friendsSubView, setFriendsSubView] = useState<'videos' | 'people'>('videos');
@@ -148,8 +189,21 @@ export function HomeFeedView({
   const [bufferingIds, setBufferingIds] = useState<Record<string, boolean>>({});
   const [videoErrorIds, setVideoErrorIds] = useState<Record<string, boolean>>({});
   const [progressById, setProgressById] = useState<Record<string, number>>({});
+  const [durationById, setDurationById] = useState<Record<string, number>>({});
+  const [currentTimeById, setCurrentTimeById] = useState<Record<string, number>>({});
+  const [playbackSpeedById, setPlaybackSpeedById] = useState<Record<string, number>>({});
+  const [hiddenVideoIds, setHiddenVideoIds] = useState<Record<string, boolean>>({});
+  const [clearDisplayMode, setClearDisplayMode] = useState(false);
+  const [longPressVideo, setLongPressVideo] = useState<VideoPost | null>(null);
+  const [shareModalVideo, setShareModalVideo] = useState<VideoPost | null>(null);
+  const [reportModalVideo, setReportModalVideo] = useState<VideoPost | null>(null);
   const [shareToast, setShareToast] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+
+  // Press-and-hold (Appui long TikTok) gesture tracking
+  const longPressTimerRef = useRef<number | null>(null);
+  const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressTriggeredRef = useRef(false);
 
   // Triple-tap heart bursts
   const [heartBursts, setHeartBursts] = useState<
@@ -173,12 +227,12 @@ export function HomeFeedView({
   const [busyAction, setBusyAction] = useState(false);
 
   const filteredVideos = useMemo(() => {
-    let list = videos;
+    let list = videos.filter((v) => !hiddenVideoIds[v.id]);
     if (mode === 'friends') {
       const friendHandles = new Set(
         people.filter((p) => p.isFriend || p.isFollowing).map((p) => p.handle.toLowerCase())
       );
-      list = videos.filter(
+      list = list.filter(
         (v) =>
           v.isFriendPost ||
           v.isFollowed ||
@@ -188,28 +242,29 @@ export function HomeFeedView({
       const followedHandles = new Set(
         people.filter((p) => p.isFollowing).map((p) => p.handle.toLowerCase())
       );
-      list = videos.filter(
+      list = list.filter(
         (v) => v.isFollowed || followedHandles.has(v.authorHandle.toLowerCase())
       );
     } else {
-      const catMatch = videos.filter((v) =>
+      const catMatch = list.filter((v) =>
         v.categories.includes(activeFeedTab)
       );
-      list = catMatch.length > 0 ? catMatch : videos;
+      list = catMatch.length > 0 ? catMatch : list;
     }
 
     const q = searchQuery.trim().toLowerCase();
     if (q) {
       list = videos.filter(
         (v) =>
-          v.description.toLowerCase().includes(q) ||
-          v.authorName.toLowerCase().includes(q) ||
-          v.authorHandle.toLowerCase().includes(q) ||
-          v.musicTitle.toLowerCase().includes(q)
+          !hiddenVideoIds[v.id] &&
+          (v.description.toLowerCase().includes(q) ||
+            v.authorName.toLowerCase().includes(q) ||
+            v.authorHandle.toLowerCase().includes(q) ||
+            v.musicTitle.toLowerCase().includes(q))
       );
     }
     return list;
-  }, [videos, people, mode, activeFeedTab, searchQuery]);
+  }, [videos, hiddenVideoIds, people, mode, activeFeedTab, searchQuery]);
 
   const filteredPeople = useMemo(() => {
     const q = peopleSearch.trim().toLowerCase();
@@ -311,11 +366,64 @@ export function HomeFeedView({
     setPausedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
+  const showToast = (msg: string, ms = 2400) => {
+    setShareToast(msg);
+    window.setTimeout(() => setShareToast(null), ms);
+  };
+
+  const clearLongPressTimer = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => clearLongPressTimer();
+  }, []);
+
+  const handleSurfacePointerDown = (
+    e: React.PointerEvent<HTMLDivElement>,
+    video: VideoPost
+  ) => {
+    if (e.button === 2) return;
+    clearLongPressTimer();
+    longPressTriggeredRef.current = false;
+    pointerStartRef.current = { x: e.clientX, y: e.clientY };
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTriggeredRef.current = true;
+      pointerStartRef.current = null;
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(25);
+      }
+      setLongPressVideo(video);
+    }, 460);
+  };
+
+  const handleSurfacePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!pointerStartRef.current) return;
+    const dx = Math.abs(e.clientX - pointerStartRef.current.x);
+    const dy = Math.abs(e.clientY - pointerStartRef.current.y);
+    if (dx > 12 || dy > 12) {
+      clearLongPressTimer();
+      pointerStartRef.current = null;
+    }
+  };
+
+  const handleSurfacePointerEnd = () => {
+    clearLongPressTimer();
+    pointerStartRef.current = null;
+  };
+
   // Triple-tap (3 taps) to Like + 1 tap to Play/Pause
   const handleSurfaceTap = (
     e: React.MouseEvent<HTMLDivElement>,
     video: VideoPost
   ) => {
+    if (longPressTriggeredRef.current) {
+      longPressTriggeredRef.current = false;
+      return;
+    }
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX ? e.clientX - rect.left : rect.width / 2;
     const y = e.clientY ? e.clientY - rect.top : rect.height / 2;
@@ -343,8 +451,7 @@ export function HomeFeedView({
       if (!video.isLiked) {
         onToggleLike(video.id);
       }
-      setShareToast('J’aime ajouté !');
-      setTimeout(() => setShareToast(null), 1400);
+      showToast('J’aime ajouté !', 1400);
       return;
     }
 
@@ -359,8 +466,7 @@ export function HomeFeedView({
   };
 
   const triggerDownloadVideo = async (video: VideoPost) => {
-    setShareToast('Téléchargement lancé...');
-    setTimeout(() => setShareToast(null), 2400);
+    showToast('Enregistrement de la vidéo sur votre appareil...');
 
     // Local blob or dataUrl media
     if (video.videoDataUrl) {
@@ -413,22 +519,25 @@ export function HomeFeedView({
         a.remove();
       }
     } catch {
-      setShareToast('Téléchargement indisponible sur cet appareil.');
+      showToast('Téléchargement indisponible sur cet appareil.');
     }
   };
 
-  const triggerShare = async (videoId: string) => {
+  const triggerNativeOrCopyShare = async (videoId: string, copyOnly = false) => {
     onShareVideo(videoId);
     const shareUrl = `${window.location.origin}/?video=${encodeURIComponent(videoId)}`;
-    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    if (
+      !copyOnly &&
+      typeof navigator !== 'undefined' &&
+      typeof navigator.share === 'function'
+    ) {
       try {
         await navigator.share({
           title: 'NEXORA',
           text: 'Regarde cette vidéo sur NEXORA :',
           url: shareUrl,
         });
-        setShareToast('Vidéo partagée');
-        setTimeout(() => setShareToast(null), 2400);
+        showToast('Vidéo partagée');
         return;
       } catch {
         // Fallback to clipboard
@@ -436,11 +545,19 @@ export function HomeFeedView({
     }
     try {
       await navigator.clipboard.writeText(shareUrl);
-      setShareToast('Lien vidéo copié · Prêt à partager');
+      showToast('Lien vidéo copié · Prêt à partager');
     } catch {
-      setShareToast('Partage enregistré');
+      showToast('Partage enregistré');
     }
-    setTimeout(() => setShareToast(null), 2400);
+  };
+
+  const handleSetPlaybackSpeed = (videoId: string, speed: number) => {
+    setPlaybackSpeedById((prev) => ({ ...prev, [videoId]: speed }));
+    const el = videoRefs.current[videoId];
+    if (el) {
+      el.playbackRate = speed;
+    }
+    showToast(`Vitesse : ${speed}x`, 1400);
   };
 
   const submitComment = (e: React.FormEvent, targetVideoId: string) => {
@@ -459,6 +576,7 @@ export function HomeFeedView({
       {/* Main Vertical Snap-Scroll Video Viewport */}
       <div className="relative flex-1 h-full flex items-center justify-center bg-black">
         {/* Top Overlay Bar: LIVE | Communauté | Paris | Suivis | Pour toi + Loupe */}
+        {!clearDisplayMode && (
         <header className="absolute top-0 left-0 right-0 z-30 bg-gradient-to-b from-black/85 via-black/40 to-transparent pt-[max(0.75rem,env(safe-area-inset-top))] pb-5 px-3 sm:px-6">
           <div className="max-w-lg mx-auto flex items-center justify-between gap-2">
             {mode === 'friends' ? (
@@ -547,7 +665,7 @@ export function HomeFeedView({
           </div>
 
           {searchOpen && (
-            <div className="max-w-lg mx-auto mt-2">
+            <div className="max-w-lg mx-auto mt-2 space-y-2">
               <input
                 type="text"
                 value={searchQuery}
@@ -556,6 +674,22 @@ export function HomeFeedView({
                 autoFocus
                 className="w-full h-10 px-4 rounded-xl bg-black/80 border border-white/20 text-base sm:text-sm text-white placeholder:text-white/50 focus:outline-none focus:border-[#FE2C55]"
               />
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                {TRENDING_HASHTAGS.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => setSearchQuery(tag)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                      searchQuery.toLowerCase() === tag.toLowerCase()
+                        ? 'bg-[#FE2C55] text-white'
+                        : 'bg-black/70 border border-white/15 text-neutral-200 hover:border-white/40'
+                    }`}
+                  >
+                    {tag}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
@@ -655,6 +789,7 @@ export function HomeFeedView({
             </div>
           )}
         </header>
+        )}
 
         {/* Share / Action toast */}
         {shareToast && (
@@ -931,7 +1066,10 @@ export function HomeFeedView({
               const shouldRenderMedia = Math.abs(idx - activeIndex) <= 1;
               const videoSrc = video.videoUrl || video.videoDataUrl;
               const isOwner = canManageVideo(video);
-              const progressPct = progressById[video.id] ?? (isPaused ? 30 : 65);
+              const progressPct = progressById[video.id] ?? (isPaused ? 30 : 0);
+              const activeSpeed = playbackSpeedById[video.id] ?? video.playbackSpeed ?? 1;
+              const totalDur = durationById[video.id] || video.durationSec || 60;
+              const curTime = currentTimeById[video.id] || 0;
               const slideBursts = heartBursts.filter((b) => b.videoId === video.id);
               const authorStory = stories.find(
                 (s) => s.authorHandle.toLowerCase() === video.authorHandle.toLowerCase()
@@ -942,10 +1080,18 @@ export function HomeFeedView({
                   key={video.id}
                   className="relative w-full h-full snap-start snap-always overflow-hidden bg-neutral-950 select-none"
                 >
-                  {/* Visual media surface (1 tap = pause/play, 3 taps = J'aime) */}
+                  {/* Visual media surface (1 tap = pause/play, 3 taps = J'aime, appui long = menu TikTok télécharger) */}
                   <div
                     onClick={(e) => handleSurfaceTap(e, video)}
-                    className="absolute inset-0 cursor-pointer flex items-center justify-center"
+                    onPointerDown={(e) => handleSurfacePointerDown(e, video)}
+                    onPointerMove={handleSurfacePointerMove}
+                    onPointerUp={handleSurfacePointerEnd}
+                    onPointerCancel={handleSurfacePointerEnd}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setLongPressVideo(video);
+                    }}
+                    className="absolute inset-0 cursor-pointer flex items-center justify-center touch-pan-y"
                   >
                     {!shouldRenderMedia ? (
                       <div className="w-full h-full bg-neutral-950" />
@@ -953,7 +1099,11 @@ export function HomeFeedView({
                       <video
                         src={videoSrc}
                         ref={(el) => {
+                          videoRefs.current[video.id] = el;
                           if (!el) return;
+                          if (el.playbackRate !== activeSpeed) {
+                            el.playbackRate = activeSpeed;
+                          }
                           const wantPause = isPaused || (!autoPlayVideos && !el.dataset.userPlayed);
                           if ((!isCurrentSlide || wantPause) && !el.paused) {
                             el.pause();
@@ -970,6 +1120,12 @@ export function HomeFeedView({
                         playsInline
                         preload={dataSaver ? 'none' : 'metadata'}
                         style={{ filter: video.filterCss }}
+                        onLoadedMetadata={(e) => {
+                          const dur = e.currentTarget.duration;
+                          if (Number.isFinite(dur) && dur > 0) {
+                            setDurationById((prev) => ({ ...prev, [video.id]: dur }));
+                          }
+                        }}
                         onWaiting={() =>
                           setBufferingIds((prev) => ({ ...prev, [video.id]: true }))
                         }
@@ -984,6 +1140,10 @@ export function HomeFeedView({
                           if (el.duration > 0) {
                             const pct = Math.min(100, (el.currentTime / el.duration) * 100);
                             setProgressById((prev) => ({ ...prev, [video.id]: pct }));
+                            setCurrentTimeById((prev) => ({
+                              ...prev,
+                              [video.id]: el.currentTime,
+                            }));
                           }
                         }}
                         onError={() =>
@@ -1025,8 +1185,32 @@ export function HomeFeedView({
                       </div>
                     )}
 
+                    {/* Optional Text Overlay & Stickers */}
+                    {video.textOverlay && (videoSrc || video.imageUrl) && (
+                      <div className="absolute top-1/4 left-6 right-6 z-10 flex justify-center pointer-events-none">
+                        <span className="px-4 py-2 rounded-2xl bg-black/60 backdrop-blur-xs border border-white/15 font-display font-extrabold text-lg text-white text-center shadow-lg">
+                          {video.textOverlay}
+                        </span>
+                      </div>
+                    )}
+
+                    {video.stickers && video.stickers.length > 0 && (
+                      <div className="absolute top-28 left-4 z-10 flex flex-wrap gap-1.5 max-w-[220px] pointer-events-none">
+                        {video.stickers.map((stk, sIdx) => (
+                          <span
+                            key={`${stk}-${sIdx}`}
+                            className="text-2xl sm:text-3xl drop-shadow-lg select-none"
+                          >
+                            {stk}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
                     {/* Contrast scrim for text legibility */}
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-black/40 pointer-events-none" />
+                    {!clearDisplayMode && (
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-black/40 pointer-events-none" />
+                    )}
 
                     {/* Triple-Tap Heart Bursts */}
                     {slideBursts.map((b) => (
@@ -1056,27 +1240,58 @@ export function HomeFeedView({
                     )}
                   </div>
 
-                  {/* Sound Unmute Button for real video playback */}
-                  {videoSrc && (
+                  {/* Clear Display Mode Restore Button */}
+                  {clearDisplayMode && (
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        setMutedVideos((m) => !m);
+                        setClearDisplayMode(false);
                       }}
-                      aria-label={mutedVideos ? 'Activer le son' : 'Couper le son'}
-                      className="absolute top-20 right-3 z-20 w-9 h-9 rounded-full bg-black/60 border border-white/20 flex items-center justify-center text-white cursor-pointer"
+                      className="absolute bottom-6 right-4 z-30 px-3.5 py-2 rounded-full bg-black/75 border border-white/25 text-xs font-bold text-white inline-flex items-center gap-1.5 backdrop-blur-sm cursor-pointer"
                     >
-                      {mutedVideos ? (
-                        <VolumeX className="w-4 h-4" />
-                      ) : (
-                        <Volume2 className="w-4 h-4 text-[#25F4EE]" />
-                      )}
+                      <Eye className="w-3.5 h-3.5 text-[#25F4EE]" />
+                      <span>Afficher l’interface</span>
                     </button>
                   )}
 
+                  {/* Sound Unmute + Speed Indicator for video playback */}
+                  {!clearDisplayMode && (videoSrc || activeSpeed !== 1) && (
+                    <div className="absolute top-20 right-3 z-20 flex items-center gap-1.5">
+                      {activeSpeed !== 1 && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setLongPressVideo(video);
+                          }}
+                          className="h-9 px-2.5 rounded-full bg-black/65 border border-[#25F4EE]/50 text-[#25F4EE] text-[11px] font-mono-num font-bold cursor-pointer"
+                        >
+                          {activeSpeed}x
+                        </button>
+                      )}
+                      {videoSrc && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setMutedVideos((m) => !m);
+                          }}
+                          aria-label={mutedVideos ? 'Activer le son' : 'Couper le son'}
+                          className="w-9 h-9 rounded-full bg-black/60 border border-white/20 flex items-center justify-center text-white cursor-pointer"
+                        >
+                          {mutedVideos ? (
+                            <VolumeX className="w-4 h-4" />
+                          ) : (
+                            <Volume2 className="w-4 h-4 text-[#25F4EE]" />
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  )}
+
                   {/* Owner Manage Controls (Edit / Delete with confirmation) */}
-                  {isOwner && (
+                  {!clearDisplayMode && isOwner && (
                     <div className="absolute top-20 left-3 z-20 flex items-center gap-1.5">
                       <button
                         type="button"
@@ -1108,7 +1323,7 @@ export function HomeFeedView({
                   )}
 
                   {/* LIVE indicator if live + direct gift button */}
-                  {video.isLive && (
+                  {!clearDisplayMode && video.isLive && (
                     <div
                       className={`absolute ${isOwner ? 'top-30' : 'top-20'} left-4 z-20 flex items-center gap-2`}
                     >
@@ -1130,8 +1345,9 @@ export function HomeFeedView({
                     </div>
                   )}
 
-                  {/* RIGHT ACTION RAIL: Profil +, Cœur, Commentaire, Enregistrer, Partage, Télécharger */}
-                  <div className="absolute right-2.5 bottom-5 z-20 flex flex-col items-center gap-3">
+                  {/* RIGHT ACTION RAIL: Profil +, Cœur, Commentaire, Enregistrer, Partage, Plus/Télécharger */}
+                  {!clearDisplayMode && (
+                  <div className="absolute right-2.5 bottom-6 z-20 flex flex-col items-center gap-2.5">
                     {/* 1. Photo de profil (ou Story) + bouton + */}
                     <div className="relative mb-1">
                       <button
@@ -1191,7 +1407,7 @@ export function HomeFeedView({
                     <button
                       type="button"
                       onClick={() => onToggleLike(video.id)}
-                      className="min-w-[44px] min-h-[40px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
+                      className="min-w-[44px] min-h-[38px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
                     >
                       <Heart
                         className={`w-7 h-7 sm:w-8 sm:h-8 drop-shadow ${
@@ -1209,7 +1425,7 @@ export function HomeFeedView({
                     <button
                       type="button"
                       onClick={() => setCommentDrawerVideoId(video.id)}
-                      className="min-w-[44px] min-h-[40px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
+                      className="min-w-[44px] min-h-[38px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
                     >
                       <MessageCircle className="w-7 h-7 sm:w-8 sm:h-8 text-white fill-white/10 drop-shadow" />
                       <span className="text-[11px] font-semibold font-mono-num drop-shadow">
@@ -1221,7 +1437,7 @@ export function HomeFeedView({
                     <button
                       type="button"
                       onClick={() => onToggleBookmark(video.id)}
-                      className="min-w-[44px] min-h-[40px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
+                      className="min-w-[44px] min-h-[38px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
                     >
                       <Bookmark
                         className={`w-7 h-7 sm:w-8 sm:h-8 drop-shadow ${
@@ -1235,11 +1451,11 @@ export function HomeFeedView({
                       </span>
                     </button>
 
-                    {/* 5. Partage */}
+                    {/* 5. Partage enrichi TikTok */}
                     <button
                       type="button"
-                      onClick={() => triggerShare(video.id)}
-                      className="min-w-[44px] min-h-[40px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
+                      onClick={() => setShareModalVideo(video)}
+                      className="min-w-[44px] min-h-[38px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
                     >
                       <Share2 className="w-6 h-6 sm:w-7 sm:h-7 text-white drop-shadow" />
                       <span className="text-[11px] font-semibold font-mono-num drop-shadow">
@@ -1247,12 +1463,12 @@ export function HomeFeedView({
                       </span>
                     </button>
 
-                    {/* 6. Télécharger la vidéo */}
+                    {/* 6. Télécharger / Menu TikTok */}
                     <button
                       type="button"
-                      onClick={() => void triggerDownloadVideo(video)}
-                      aria-label="Télécharger cette vidéo"
-                      className="min-w-[44px] min-h-[40px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
+                      onClick={() => setLongPressVideo(video)}
+                      aria-label="Options & Télécharger cette vidéo"
+                      className="min-w-[44px] min-h-[38px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
                     >
                       <Download className="w-6 h-6 text-[#25F4EE] drop-shadow" />
                       <span className="text-[10px] font-semibold drop-shadow">
@@ -1269,9 +1485,11 @@ export function HomeFeedView({
                       <Music className="w-3.5 h-3.5 text-white" />
                     </div>
                   </div>
+                  )}
 
-                  {/* BOTTOM-LEFT OVERLAY: Nom, Description, Musique, Vues */}
-                  <div className="absolute left-3.5 right-16 bottom-5 z-20 space-y-1.5 pointer-events-auto">
+                  {/* BOTTOM-LEFT OVERLAY: Nom, Description, Musique, Vues, Badges Duo/Effet */}
+                  {!clearDisplayMode && (
+                  <div className="absolute left-3.5 right-16 bottom-6 z-20 space-y-1.5 pointer-events-auto">
                     <div className="flex items-center gap-2 flex-wrap">
                       <button
                         type="button"
@@ -1315,6 +1533,22 @@ export function HomeFeedView({
                           {video.templateLabel}
                         </span>
                       )}
+                      {video.duetFromHandle && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#25F4EE]/20 text-[#25F4EE] text-[10px] font-semibold">
+                          Duo · {video.duetFromHandle}
+                        </span>
+                      )}
+                      {video.effectLabel && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#FE2C55]/25 text-white text-[10px] font-semibold">
+                          {video.effectLabel}
+                        </span>
+                      )}
+                      {video.isReposted && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-300 text-[10px] font-semibold inline-flex items-center gap-1">
+                          <Repeat2 className="w-3 h-3" />
+                          Reposté
+                        </span>
+                      )}
                     </div>
 
                     <p className="text-sm text-white/95 leading-snug line-clamp-3">
@@ -1322,7 +1556,7 @@ export function HomeFeedView({
                     </p>
 
                     <div className="flex items-center gap-3 text-xs text-white/90">
-                      <div className="flex items-center gap-1.5 overflow-hidden max-w-[200px]">
+                      <div className="flex items-center gap-1.5 overflow-hidden max-w-[190px]">
                         <Music className="w-3.5 h-3.5 shrink-0" />
                         <div className="overflow-hidden whitespace-nowrap">
                           <span className="inline-block animate-marquee">
@@ -1335,15 +1569,55 @@ export function HomeFeedView({
                         <Eye className="w-3 h-3" />
                         {formatCompactCount(video.viewsCount)}
                       </span>
+                      {videoSrc && isPaused && (
+                        <span className="text-[11px] font-mono-num text-[#25F4EE] shrink-0">
+                          {formatDurationMMSS(curTime)} / {formatDurationMMSS(totalDur)}
+                        </span>
+                      )}
                     </div>
                   </div>
+                  )}
 
-                  {/* Real playback progress bar */}
-                  <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-white/20 z-20">
-                    <div
-                      className="h-full bg-white transition-all duration-150"
-                      style={{ width: `${progressPct}%` }}
-                    />
+                  {/* Interactive TikTok Seek Scrubber Progress Bar */}
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="absolute bottom-0 left-0 right-0 z-25 px-1 pb-0.5 group"
+                  >
+                    <div className="relative h-3 flex items-end">
+                      <div className="w-full h-0.5 group-hover:h-1 bg-white/20 rounded-full overflow-hidden transition-all">
+                        <div
+                          className="h-full bg-white transition-all duration-100"
+                          style={{ width: `${progressPct}%` }}
+                        />
+                      </div>
+                      {videoSrc && (
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          step={0.5}
+                          value={progressPct}
+                          aria-label="Avancer ou reculer dans la vidéo"
+                          onChange={(e) => {
+                            const nextPct = Number(e.target.value);
+                            setProgressById((prev) => ({
+                              ...prev,
+                              [video.id]: nextPct,
+                            }));
+                            const el = videoRefs.current[video.id];
+                            if (el && el.duration > 0) {
+                              const nextTime = (nextPct / 100) * el.duration;
+                              el.currentTime = nextTime;
+                              setCurrentTimeById((prev) => ({
+                                ...prev,
+                                [video.id]: nextTime,
+                              }));
+                            }
+                          }}
+                          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                        />
+                      )}
+                    </div>
                   </div>
                 </article>
               );
@@ -1451,6 +1725,14 @@ export function HomeFeedView({
                 <Download className="w-3.5 h-3.5" />
                 <span>Télécharger</span>
               </button>
+              <button
+                type="button"
+                onClick={() => setLongPressVideo(currentVideo)}
+                className="px-3 py-1.5 rounded-lg bg-neutral-900 border border-neutral-700 text-neutral-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Gauge className="w-3.5 h-3.5 text-[#25F4EE]" />
+                <span>{playbackSpeedById[currentVideo.id] ?? 1}x · Options</span>
+              </button>
               {canManageVideo(currentVideo) && (
                 <>
                   <button
@@ -1483,7 +1765,11 @@ export function HomeFeedView({
               Commentaires ({currentVideo.commentsCount})
             </h3>
             <div className="flex-1 overflow-y-auto space-y-3 pr-1">
-              {currentVideo.comments.length === 0 ? (
+              {currentVideo.allowComments === false ? (
+                <p className="text-xs text-neutral-500 py-4">
+                  Le créateur a désactivé les commentaires sur cette publication.
+                </p>
+              ) : currentVideo.comments.length === 0 ? (
                 <p className="text-xs text-neutral-500">
                   Soyez le premier à commenter cette vidéo.
                 </p>
@@ -1515,34 +1801,69 @@ export function HomeFeedView({
                       </div>
                     </div>
                     <p className="text-xs text-neutral-300 mt-1">{c.text}</p>
+                    <div className="mt-2 flex items-center gap-3 text-[11px] text-neutral-400">
+                      <button
+                        type="button"
+                        onClick={() => setCommentInput(`${c.authorHandle} `)}
+                        className="hover:text-white font-semibold cursor-pointer"
+                      >
+                        Répondre
+                      </button>
+                      {onLikeComment && (
+                        <button
+                          type="button"
+                          onClick={() => onLikeComment(currentVideo.id, c.id)}
+                          className="inline-flex items-center gap-1 hover:text-[#FE2C55] cursor-pointer"
+                        >
+                          <Heart className="w-3 h-3" />
+                          <span>{c.likes || 0}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))
               )}
             </div>
 
-            <form
-              onSubmit={(e) => submitComment(e, currentVideo.id)}
-              className="mt-3 flex items-center gap-2"
-            >
-              <input
-                type="text"
-                value={commentInput}
-                onChange={(e) => setCommentInput(e.target.value)}
-                placeholder={
-                  isAuthenticated
-                    ? 'Ajouter un commentaire...'
-                    : 'Connectez-vous pour commenter...'
-                }
-                className="flex-1 h-10 px-3.5 rounded-xl bg-neutral-900 border border-neutral-800 text-xs text-white focus:outline-none focus:border-[#FE2C55]"
-              />
-              <button
-                type="submit"
-                aria-label="Envoyer le commentaire"
-                className="w-10 h-10 rounded-xl bg-[#FE2C55] flex items-center justify-center text-white shrink-0 cursor-pointer"
-              >
-                <Send className="w-4 h-4" />
-              </button>
-            </form>
+            {currentVideo.allowComments !== false && (
+              <div className="mt-3 space-y-2">
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                  {COMMENT_QUICK_EMOJIS.map((em) => (
+                    <button
+                      key={em}
+                      type="button"
+                      onClick={() => setCommentInput((prev) => `${prev}${em}`)}
+                      className="px-2 py-1 rounded-lg bg-neutral-900 border border-neutral-800 hover:border-neutral-700 text-sm cursor-pointer shrink-0"
+                    >
+                      {em}
+                    </button>
+                  ))}
+                </div>
+                <form
+                  onSubmit={(e) => submitComment(e, currentVideo.id)}
+                  className="flex items-center gap-2"
+                >
+                  <input
+                    type="text"
+                    value={commentInput}
+                    onChange={(e) => setCommentInput(e.target.value)}
+                    placeholder={
+                      isAuthenticated
+                        ? 'Ajouter un commentaire...'
+                        : 'Connectez-vous pour commenter...'
+                    }
+                    className="flex-1 h-10 px-3.5 rounded-xl bg-neutral-900 border border-neutral-800 text-xs text-white focus:outline-none focus:border-[#FE2C55]"
+                  />
+                  <button
+                    type="submit"
+                    aria-label="Envoyer le commentaire"
+                    className="w-10 h-10 rounded-xl bg-[#FE2C55] flex items-center justify-center text-white shrink-0 cursor-pointer"
+                  >
+                    <Send className="w-4 h-4" />
+                  </button>
+                </form>
+              </div>
+            )}
           </div>
         </aside>
       )}
@@ -1565,7 +1886,11 @@ export function HomeFeedView({
               </button>
             </div>
             <div className="flex-1 overflow-y-auto p-5 space-y-3">
-              {commentVideo.comments.length === 0 ? (
+              {commentVideo.allowComments === false ? (
+                <p className="text-sm text-neutral-500 text-center py-6">
+                  Les commentaires sont désactivés pour cette vidéo.
+                </p>
+              ) : commentVideo.comments.length === 0 ? (
                 <p className="text-sm text-neutral-500 text-center py-6">
                   Aucun commentaire pour le moment. Lancez la discussion !
                 </p>
@@ -1596,32 +1921,67 @@ export function HomeFeedView({
                       </div>
                     </div>
                     <p className="text-sm text-neutral-800">{c.text}</p>
+                    <div className="flex items-center gap-3 text-xs text-neutral-500 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setCommentInput(`${c.authorHandle} `)}
+                        className="font-semibold hover:text-neutral-900 cursor-pointer"
+                      >
+                        Répondre
+                      </button>
+                      {onLikeComment && (
+                        <button
+                          type="button"
+                          onClick={() => onLikeComment(commentVideo.id, c.id)}
+                          className="inline-flex items-center gap-1 hover:text-[#FE2C55] cursor-pointer"
+                        >
+                          <Heart className="w-3.5 h-3.5" />
+                          <span>{c.likes || 0}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))
               )}
             </div>
-            <form
-              onSubmit={(e) => submitComment(e, commentVideo.id)}
-              className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-neutral-200 flex items-center gap-2"
-            >
-              <input
-                type="text"
-                value={commentInput}
-                onChange={(e) => setCommentInput(e.target.value)}
-                placeholder={
-                  isAuthenticated
-                    ? 'Ajouter un commentaire...'
-                    : 'Connectez-vous pour commenter...'
-                }
-                className="flex-1 h-11 px-4 rounded-xl bg-neutral-100 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#FE2C55]"
-              />
-              <button
-                type="submit"
-                className="h-11 px-4 rounded-xl bg-[#FE2C55] text-white text-sm font-semibold cursor-pointer"
-              >
-                Envoyer
-              </button>
-            </form>
+            {commentVideo.allowComments !== false && (
+              <div className="border-t border-neutral-200">
+                <div className="px-4 pt-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar">
+                  {COMMENT_QUICK_EMOJIS.map((em) => (
+                    <button
+                      key={em}
+                      type="button"
+                      onClick={() => setCommentInput((prev) => `${prev}${em}`)}
+                      className="px-2.5 py-1 rounded-full bg-neutral-100 hover:bg-neutral-200 text-sm cursor-pointer shrink-0"
+                    >
+                      {em}
+                    </button>
+                  ))}
+                </div>
+                <form
+                  onSubmit={(e) => submitComment(e, commentVideo.id)}
+                  className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))] flex items-center gap-2"
+                >
+                  <input
+                    type="text"
+                    value={commentInput}
+                    onChange={(e) => setCommentInput(e.target.value)}
+                    placeholder={
+                      isAuthenticated
+                        ? 'Ajouter un commentaire...'
+                        : 'Connectez-vous pour commenter...'
+                    }
+                    className="flex-1 h-11 px-4 rounded-xl bg-neutral-100 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#FE2C55]"
+                  />
+                  <button
+                    type="submit"
+                    className="h-11 px-4 rounded-xl bg-[#FE2C55] text-white text-sm font-semibold cursor-pointer"
+                  >
+                    Envoyer
+                  </button>
+                </form>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1778,10 +2138,422 @@ export function HomeFeedView({
                   );
                   setConfirmDeleteComment(null);
                 }}
-                className="h-11 rounded-xl bg-[#FE2C55] hover:bg-[#e8244b] text-white text-sm font-bold cursor-pointer"
+                  className="h-11 rounded-xl bg-[#FE2C55] hover:bg-[#e8244b] text-white text-sm font-bold cursor-pointer"
+                >
+                  Supprimer
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+      {/* TikTok-Style Long-Press Action Sheet (Appui maintenu sur l'écran) */}
+      {longPressVideo && (
+        <div
+          onClick={() => setLongPressVideo(null)}
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end justify-center p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg bg-neutral-950 border border-neutral-800 text-white rounded-t-3xl sm:rounded-3xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <div className="min-w-0">
+                <p className="font-display font-bold text-sm text-white truncate">
+                  {longPressVideo.authorName} · {longPressVideo.authorHandle}
+                </p>
+                <p className="text-[11px] text-neutral-400 truncate">
+                  {longPressVideo.musicTitle}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLongPressVideo(null)}
+                aria-label="Fermer le menu"
+                className="w-8 h-8 rounded-full bg-neutral-900 hover:bg-neutral-800 flex items-center justify-center cursor-pointer"
               >
-                Supprimer
+                <X className="w-4 h-4" />
               </button>
+            </div>
+
+            {/* Primary Download CTA */}
+            <button
+              type="button"
+              onClick={() => {
+                const target = longPressVideo;
+                setLongPressVideo(null);
+                void triggerDownloadVideo(target);
+              }}
+              className="w-full h-12 rounded-2xl bg-gradient-to-r from-[#25F4EE] to-[#00d4ce] text-black font-display font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>Enregistrer la vidéo (Télécharger)</span>
+            </button>
+
+            {/* Playback Speed selector */}
+            <div className="p-3 rounded-2xl bg-neutral-900 border border-neutral-800 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-neutral-200 inline-flex items-center gap-1.5">
+                  <Gauge className="w-3.5 h-3.5 text-[#25F4EE]" />
+                  <span>Vitesse de lecture</span>
+                </span>
+                <span className="font-mono-num font-bold text-[#25F4EE]">
+                  {playbackSpeedById[longPressVideo.id] ?? 1}x
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {PLAYBACK_SPEEDS.map((spd) => {
+                  const active = (playbackSpeedById[longPressVideo.id] ?? 1) === spd;
+                  return (
+                    <button
+                      key={spd}
+                      type="button"
+                      onClick={() => handleSetPlaybackSpeed(longPressVideo.id, spd)}
+                      className={`h-9 rounded-xl text-xs font-mono-num font-bold cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-[#FE2C55] text-white'
+                          : 'bg-neutral-950 text-neutral-300 hover:bg-neutral-800'
+                      }`}
+                    >
+                      {spd}x
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* TikTok Action Grid */}
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleBookmark(longPressVideo.id);
+                  showToast(
+                    longPressVideo.isBookmarked
+                      ? 'Retiré des favoris'
+                      : 'Ajouté aux favoris'
+                  );
+                  setLongPressVideo(null);
+                }}
+                className="p-3 rounded-2xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 flex flex-col items-center gap-1.5 text-center cursor-pointer"
+              >
+                <Bookmark
+                  className={`w-5 h-5 ${
+                    longPressVideo.isBookmarked
+                      ? 'text-amber-400 fill-amber-400'
+                      : 'text-white'
+                  }`}
+                />
+                <span className="text-[11px] font-semibold">
+                  {longPressVideo.isBookmarked ? 'Enregistré' : 'Favoris'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleRepost?.(longPressVideo.id);
+                  showToast(
+                    longPressVideo.isReposted ? 'Repost retiré' : 'Vidéo repostée !'
+                  );
+                  setLongPressVideo(null);
+                }}
+                className="p-3 rounded-2xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 flex flex-col items-center gap-1.5 text-center cursor-pointer"
+              >
+                <Repeat2
+                  className={`w-5 h-5 ${
+                    longPressVideo.isReposted ? 'text-amber-400' : 'text-white'
+                  }`}
+                />
+                <span className="text-[11px] font-semibold">
+                  {longPressVideo.isReposted ? 'Reposté' : 'Reposter'}
+                </span>
+              </button>
+
+              {currentUserRole !== 'owner' && onStartDuetOrCollab && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = longPressVideo;
+                    setLongPressVideo(null);
+                    onStartDuetOrCollab(target, 'duo');
+                  }}
+                  className="p-3 rounded-2xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 flex flex-col items-center gap-1.5 text-center cursor-pointer"
+                >
+                  <Columns2 className="w-5 h-5 text-[#25F4EE]" />
+                  <span className="text-[11px] font-semibold">Duo / Collage</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setClearDisplayMode((v) => !v);
+                  setLongPressVideo(null);
+                }}
+                className="p-3 rounded-2xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 flex flex-col items-center gap-1.5 text-center cursor-pointer"
+              >
+                <EyeOff className="w-5 h-5 text-neutral-200" />
+                <span className="text-[11px] font-semibold">
+                  {clearDisplayMode ? 'Afficher tout' : 'Effacer affichage'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const targetId = longPressVideo.id;
+                  setHiddenVideoIds((prev) => ({ ...prev, [targetId]: true }));
+                  setLongPressVideo(null);
+                  showToast('Vidéo masquée de votre fil');
+                }}
+                className="p-3 rounded-2xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 flex flex-col items-center gap-1.5 text-center cursor-pointer"
+              >
+                <HeartOff className="w-5 h-5 text-neutral-300" />
+                <span className="text-[11px] font-semibold">Pas intéressé</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const target = longPressVideo;
+                  setLongPressVideo(null);
+                  setReportModalVideo(target);
+                }}
+                className="p-3 rounded-2xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 flex flex-col items-center gap-1.5 text-center cursor-pointer"
+              >
+                <Flag className="w-5 h-5 text-[#FE2C55]" />
+                <span className="text-[11px] font-semibold">Signaler</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TikTok Enriched Share Sheet */}
+      {shareModalVideo && (
+        <div
+          onClick={() => setShareModalVideo(null)}
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end justify-center p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg bg-neutral-950 border border-neutral-800 text-white rounded-t-3xl sm:rounded-3xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display font-bold text-sm text-white">
+                Envoyer et partager
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShareModalVideo(null)}
+                className="w-8 h-8 rounded-full bg-neutral-900 hover:bg-neutral-800 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {people.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-[11px] font-semibold text-neutral-400">
+                  Envoyer à un ami
+                </p>
+                <div className="flex items-center gap-3 overflow-x-auto no-scrollbar pb-1">
+                  {people.slice(0, 8).map((person) => (
+                    <button
+                      key={person.handle}
+                      type="button"
+                      onClick={() => {
+                        const targetVideo = shareModalVideo;
+                        setShareModalVideo(null);
+                        onShareVideo(targetVideo.id);
+                        if (onSendVideoToFriend) {
+                          void onSendVideoToFriend(targetVideo, person);
+                          showToast(`Vidéo envoyée à ${person.displayName}`);
+                        } else if (onStartChatWithPerson) {
+                          onStartChatWithPerson(person);
+                        }
+                      }}
+                      className="flex flex-col items-center gap-1 shrink-0 w-14 cursor-pointer"
+                    >
+                      <div className="w-11 h-11 rounded-full bg-neutral-900 border border-neutral-700 overflow-hidden flex items-center justify-center">
+                        {person.avatarUrl ? (
+                          <img
+                            src={person.avatarUrl}
+                            alt={person.displayName}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <span className="text-xs font-bold text-white">
+                            {person.displayName.slice(0, 2).toUpperCase()}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[10px] text-neutral-300 truncate w-full text-center">
+                        {person.displayName}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-4 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleRepost?.(shareModalVideo.id);
+                  showToast(
+                    shareModalVideo.isReposted ? 'Repost retiré' : 'Vidéo repostée !'
+                  );
+                  setShareModalVideo(null);
+                }}
+                className="p-2.5 rounded-2xl bg-neutral-900 hover:bg-neutral-800 flex flex-col items-center gap-1.5 cursor-pointer"
+              >
+                <span className="w-10 h-10 rounded-full bg-amber-400/20 text-amber-300 flex items-center justify-center">
+                  <Repeat2 className="w-5 h-5" />
+                </span>
+                <span className="text-[11px] font-semibold">Reposter</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const target = shareModalVideo;
+                  setShareModalVideo(null);
+                  void triggerDownloadVideo(target);
+                }}
+                className="p-2.5 rounded-2xl bg-neutral-900 hover:bg-neutral-800 flex flex-col items-center gap-1.5 cursor-pointer"
+              >
+                <span className="w-10 h-10 rounded-full bg-[#25F4EE]/20 text-[#25F4EE] flex items-center justify-center">
+                  <Download className="w-5 h-5" />
+                </span>
+                <span className="text-[11px] font-semibold">Enregistrer</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const id = shareModalVideo.id;
+                  setShareModalVideo(null);
+                  void triggerNativeOrCopyShare(id, true);
+                }}
+                className="p-2.5 rounded-2xl bg-neutral-900 hover:bg-neutral-800 flex flex-col items-center gap-1.5 cursor-pointer"
+              >
+                <span className="w-10 h-10 rounded-full bg-white/10 text-white flex items-center justify-center">
+                  <Copy className="w-5 h-5" />
+                </span>
+                <span className="text-[11px] font-semibold">Copier lien</span>
+              </button>
+
+              {currentUserRole !== 'owner' && onStartDuetOrCollab ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = shareModalVideo;
+                    setShareModalVideo(null);
+                    onStartDuetOrCollab(target, 'duo');
+                  }}
+                  className="p-2.5 rounded-2xl bg-neutral-900 hover:bg-neutral-800 flex flex-col items-center gap-1.5 cursor-pointer"
+                >
+                  <span className="w-10 h-10 rounded-full bg-[#FE2C55]/20 text-[#FE2C55] flex items-center justify-center">
+                    <Columns2 className="w-5 h-5" />
+                  </span>
+                  <span className="text-[11px] font-semibold">Duo</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const id = shareModalVideo.id;
+                    setShareModalVideo(null);
+                    void triggerNativeOrCopyShare(id, false);
+                  }}
+                  className="p-2.5 rounded-2xl bg-neutral-900 hover:bg-neutral-800 flex flex-col items-center gap-1.5 cursor-pointer"
+                >
+                  <span className="w-10 h-10 rounded-full bg-[#FE2C55]/20 text-[#FE2C55] flex items-center justify-center">
+                    <Share2 className="w-5 h-5" />
+                  </span>
+                  <span className="text-[11px] font-semibold">Plus</span>
+                </button>
+              )}
+            </div>
+
+            {currentUserRole !== 'owner' && onStartDuetOrCollab && (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = shareModalVideo;
+                    setShareModalVideo(null);
+                    onStartDuetOrCollab(target, 'collage');
+                  }}
+                  className="h-10 rounded-xl bg-neutral-900 border border-neutral-800 hover:border-neutral-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#25F4EE]" />
+                  <span>Collage vidéo</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const id = shareModalVideo.id;
+                    setShareModalVideo(null);
+                    void triggerNativeOrCopyShare(id, false);
+                  }}
+                  className="h-10 rounded-xl bg-neutral-900 border border-neutral-800 hover:border-neutral-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5 text-[#FE2C55]" />
+                  <span>Partager via...</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Report Video Sheet */}
+      {reportModalVideo && (
+        <div
+          onClick={() => setReportModalVideo(null)}
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-neutral-950 border border-neutral-800 text-white rounded-3xl p-5 space-y-3 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display font-bold text-base">
+                Signaler la vidéo
+              </h3>
+              <button
+                type="button"
+                onClick={() => setReportModalVideo(null)}
+                className="w-8 h-8 rounded-full hover:bg-neutral-800 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-neutral-400">
+              Choisissez un motif pour cette publication de {reportModalVideo.authorHandle} :
+            </p>
+            <div className="space-y-2">
+              {REPORT_REASONS.map((reason) => (
+                <button
+                  key={reason}
+                  type="button"
+                  onClick={() => {
+                    setHiddenVideoIds((prev) => ({
+                      ...prev,
+                      [reportModalVideo.id]: true,
+                    }));
+                    setReportModalVideo(null);
+                    showToast('Signalement envoyé. Merci pour votre vigilance.');
+                  }}
+                  className="w-full p-3 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-left text-xs font-semibold text-white cursor-pointer"
+                >
+                  {reason}
+                </button>
+              ))}
             </div>
           </div>
         </div>

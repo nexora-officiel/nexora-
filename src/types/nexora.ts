@@ -103,9 +103,20 @@ export interface VideoPost {
   commentsCount: number;
   bookmarksCount: number;
   sharesCount: number;
+  repostCount?: number;
   viewsCount: number;
   isLiked: boolean;
   isBookmarked: boolean;
+  isReposted?: boolean;
+  stickers?: string[];
+  playbackSpeed?: number;
+  visibility?: 'everyone' | 'friends' | 'private';
+  allowComments?: boolean;
+  allowDuet?: boolean;
+  allowStitch?: boolean;
+  coverLabel?: string;
+  effectLabel?: string;
+  duetFromHandle?: string;
   comments: VideoComment[];
   countryCode: EligibleCountryCode;
 }
@@ -183,6 +194,12 @@ export interface DraftPost {
   imageUrl?: string;
   svgMarkup?: string;
   textOverlay?: string;
+  filterCss?: string;
+  stickers?: string[];
+  visibility?: 'everyone' | 'friends' | 'private';
+  allowComments?: boolean;
+  allowDuet?: boolean;
+  allowStitch?: boolean;
   durationSec: number;
   savedAt: string;
 }
