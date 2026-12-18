@@ -2030,6 +2030,7 @@ export default function App() {
               onOpenOwnerEarnings={() => setActiveTab('owner_earnings')}
               onOpenOwnerConnect={() => setActiveTab('owner_connect')}
               onOpenCreatorEarnings={() => setActiveTab('creator_earnings')}
+              onOpenSettings={() => setActiveTab('settings')}
               onOpenUserPayModal={(category) =>
                 setUserPayModal({ open: true, category })
               }

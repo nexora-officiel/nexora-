@@ -6,7 +6,11 @@ import {
   Bookmark,
   Briefcase,
   Camera,
+  ChevronRight,
   Clapperboard,
+  Clock,
+  CloudOff,
+  Copy,
   Edit3,
   FileEdit,
   Gift,
@@ -20,7 +24,9 @@ import {
   MessageCircle,
   Play,
   Plus,
+  QrCode,
   Search,
+  Settings,
   Settings2,
   Share2,
   ShieldCheck,
@@ -44,7 +50,12 @@ import {
 } from '../types/nexora';
 import { NexoraAvatarCrest, VerifiedBadge } from './NexoraLogo';
 import { useBackHandler } from '../utils/backNavigation';
-import { buildAdaptiveMediaUrl } from '../utils/videoEngine';
+import {
+  buildAdaptiveMediaUrl,
+  clearSmartVideoCache,
+  getVideoCacheMetrics,
+  type VideoCacheMetrics,
+} from '../utils/videoEngine';
 import { PWAInstallButton } from './PWAInstallButton';
 import { apiFetch } from '../utils/apiClient';
 import {
@@ -162,12 +173,37 @@ export function ProfileView({
   const [confirmDeleteVideo, setConfirmDeleteVideo] = useState<VideoPost | null>(null);
   const [confirmDeleteDraft, setConfirmDeleteDraft] = useState<DraftPost | null>(null);
   const [busyAction, setBusyAction] = useState(false);
+  const [profileDrawerOpen, setProfileDrawerOpen] = useState(false);
+  const [offlineModalOpen, setOfflineModalOpen] = useState(false);
+  const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [cacheMetrics, setCacheMetrics] = useState<VideoCacheMetrics | null>(null);
+  const [clearingCache, setClearingCache] = useState(false);
+  const [qrCopied, setQrCopied] = useState(false);
 
   useBackHandler(editOpen, () => setEditOpen(false));
   useBackHandler(Boolean(socialModalTab), () => setSocialModalTab(null));
   useBackHandler(Boolean(editingVideo), () => setEditingVideo(null));
   useBackHandler(Boolean(confirmDeleteVideo), () => setConfirmDeleteVideo(null));
   useBackHandler(Boolean(confirmDeleteDraft), () => setConfirmDeleteDraft(null));
+  useBackHandler(offlineModalOpen, () => setOfflineModalOpen(false));
+  useBackHandler(qrModalOpen, () => setQrModalOpen(false));
+  useBackHandler(profileDrawerOpen, () => setProfileDrawerOpen(false));
+
+  const openOfflineModal = async () => {
+    setProfileDrawerOpen(false);
+    setOfflineModalOpen(true);
+    try {
+      const m = await getVideoCacheMetrics();
+      setCacheMetrics(m);
+    } catch {
+      setCacheMetrics({
+        cachedEntries: 0,
+        cacheSizeBytes: 0,
+        bytesSavedEstimate: 0,
+        cacheHits: 0,
+      });
+    }
+  };
 
   const isOwnerAccount = profile.role === 'owner';
   const isProAccount = isOwnerAccount || Boolean(profile.isProfessional);
@@ -356,17 +392,15 @@ export function ProfileView({
               <Share2 className="w-5 h-5" />
             </button>
 
-            {onOpenSettings && (
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                aria-label="Paramètres et confidentialité"
-                title="Paramètres et confidentialité"
-                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-neutral-100 cursor-pointer"
-              >
-                <Menu className="w-5 h-5" />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setProfileDrawerOpen(true)}
+              aria-label="Menu du profil"
+              title="Menu du profil"
+              className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-neutral-100 cursor-pointer"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
           </div>
         </div>
       </header>
@@ -1454,6 +1488,315 @@ export function ProfileView({
                   </div>
                 ));
               })()}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TikTok-style Slide-Over Profile Drawer Menu */}
+      {profileDrawerOpen && (
+        <div
+          onClick={() => setProfileDrawerOpen(false)}
+          className="fixed inset-0 z-50 bg-black/40 flex justify-end"
+        >
+          <aside
+            onClick={(e) => e.stopPropagation()}
+            aria-label="Menu du profil"
+            className="w-[82vw] max-w-[340px] h-full bg-[#F6F6F6] text-neutral-950 p-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] overflow-y-auto space-y-3 shadow-2xl"
+          >
+            {/* Card 1: Portefeuille */}
+            <div className="bg-white rounded-2xl overflow-hidden">
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileDrawerOpen(false);
+                  if (isOwnerAccount) onOpenOwnerEarnings();
+                  else onOpenCreatorEarnings();
+                }}
+                className="w-full px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-neutral-50 text-left cursor-pointer"
+              >
+                <span className="flex items-center gap-3">
+                  <Wallet className="w-5 h-5 text-neutral-600" />
+                  <span className="text-[15px] font-bold text-neutral-950">
+                    Portefeuille
+                  </span>
+                </span>
+                <ChevronRight className="w-4 h-4 text-neutral-400" />
+              </button>
+            </div>
+
+            {/* Card 2: Centre des activités & Vidéos hors ligne */}
+            <div className="bg-white rounded-2xl overflow-hidden divide-y divide-neutral-100">
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileDrawerOpen(false);
+                  onOpenStudio();
+                }}
+                className="w-full px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-neutral-50 text-left cursor-pointer"
+              >
+                <span className="flex items-center gap-3">
+                  <Clock className="w-5 h-5 text-neutral-600" />
+                  <span className="text-[15px] font-bold text-neutral-950">
+                    Centre des activités
+                  </span>
+                </span>
+                <ChevronRight className="w-4 h-4 text-neutral-400" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void openOfflineModal()}
+                className="w-full px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-neutral-50 text-left cursor-pointer"
+              >
+                <span className="flex items-center gap-3">
+                  <CloudOff className="w-5 h-5 text-neutral-600" />
+                  <span className="text-[15px] font-bold text-neutral-950">
+                    Vidéos hors ligne
+                  </span>
+                </span>
+                <ChevronRight className="w-4 h-4 text-neutral-400" />
+              </button>
+            </div>
+
+            {/* Card 3: Ton code QR */}
+            <div className="bg-white rounded-2xl overflow-hidden">
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileDrawerOpen(false);
+                  setQrModalOpen(true);
+                }}
+                className="w-full px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-neutral-50 text-left cursor-pointer"
+              >
+                <span className="flex items-center gap-3">
+                  <QrCode className="w-5 h-5 text-neutral-600" />
+                  <span className="text-[15px] font-bold text-neutral-950">
+                    Ton code QR
+                  </span>
+                </span>
+                <ChevronRight className="w-4 h-4 text-neutral-400" />
+              </button>
+            </div>
+
+            {/* Card 4: NEXORA Studio */}
+            <div className="bg-white rounded-2xl overflow-hidden">
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileDrawerOpen(false);
+                  onOpenStudio();
+                }}
+                className="w-full px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-neutral-50 text-left cursor-pointer"
+              >
+                <span className="flex items-center gap-3">
+                  <Sparkles className="w-5 h-5 text-neutral-600" />
+                  <span className="text-[15px] font-bold text-neutral-950">
+                    NEXORA Studio
+                  </span>
+                </span>
+                <ChevronRight className="w-4 h-4 text-neutral-400" />
+              </button>
+            </div>
+
+            {/* Card 5: Paramètres et confidentialité */}
+            {onOpenSettings && (
+              <div className="bg-white rounded-2xl overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileDrawerOpen(false);
+                    onOpenSettings();
+                  }}
+                  className="w-full px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-neutral-50 text-left cursor-pointer"
+                >
+                  <span className="flex items-center gap-3">
+                    <Settings className="w-5 h-5 text-neutral-600" />
+                    <span className="text-[15px] font-bold text-neutral-950">
+                      Paramètres et confidentialité
+                    </span>
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-neutral-400" />
+                </button>
+              </div>
+            )}
+
+            {/* Account Actions Card */}
+            <div className="bg-white rounded-2xl overflow-hidden divide-y divide-neutral-100 mt-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileDrawerOpen(false);
+                  onSwitchAccount();
+                }}
+                className="w-full px-4 py-3 flex items-center justify-between gap-3 hover:bg-neutral-50 text-left cursor-pointer"
+              >
+                <span className="flex items-center gap-3">
+                  <LogIn className="w-4 h-4 text-neutral-600" />
+                  <span className="text-sm font-semibold text-neutral-900">
+                    {isAuthenticated ? 'Changer de compte' : 'Se connecter'}
+                  </span>
+                </span>
+                <ChevronRight className="w-4 h-4 text-neutral-400" />
+              </button>
+              {isAuthenticated && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileDrawerOpen(false);
+                    onLogout();
+                  }}
+                  className="w-full px-4 py-3 flex items-center gap-3 hover:bg-neutral-50 text-left text-[#FE2C55] cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span className="text-sm font-semibold">Se déconnecter</span>
+                </button>
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Offline Cached Videos Modal */}
+      {offlineModalOpen && (
+        <div
+          onClick={() => setOfflineModalOpen(false)}
+          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-white text-neutral-950 rounded-3xl p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display font-bold text-base flex items-center gap-2">
+                <CloudOff className="w-4 h-4 text-[#FE2C55]" />
+                <span>Vidéos hors ligne</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setOfflineModalOpen(false)}
+                aria-label="Fermer"
+                className="w-8 h-8 rounded-full hover:bg-neutral-100 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 rounded-2xl bg-neutral-50 space-y-1.5 text-sm">
+              <div className="flex justify-between">
+                <span className="text-neutral-500">Vidéos en cache</span>
+                <span className="font-bold font-mono-num">
+                  {cacheMetrics ? cacheMetrics.cachedEntries : '...'}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-neutral-500">Espace utilisé</span>
+                <span className="font-bold font-mono-num">
+                  {cacheMetrics
+                    ? `${(cacheMetrics.cacheSizeBytes / (1024 * 1024)).toFixed(1)} Mo`
+                    : '...'}
+                </span>
+              </div>
+            </div>
+            <p className="text-xs text-neutral-500">
+              Les vidéos déjà visionnées sont conservées localement pour réduire votre consommation de données mobiles.
+            </p>
+            <button
+              type="button"
+              disabled={clearingCache}
+              onClick={async () => {
+                setClearingCache(true);
+                try {
+                  await clearSmartVideoCache();
+                  setCacheMetrics({
+                    cachedEntries: 0,
+                    cacheSizeBytes: 0,
+                    bytesSavedEstimate: 0,
+                    cacheHits: 0,
+                  });
+                } finally {
+                  setClearingCache(false);
+                }
+              }}
+              className="w-full h-11 rounded-full bg-black text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+            >
+              {clearingCache ? 'Nettoyage...' : 'Vider le cache vidéo'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Shareable Profile QR / Link Card Modal */}
+      {qrModalOpen && (
+        <div
+          onClick={() => setQrModalOpen(false)}
+          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-white text-neutral-950 rounded-3xl p-6 text-center space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-bold">Ton code QR NEXORA</span>
+              <button
+                type="button"
+                onClick={() => setQrModalOpen(false)}
+                aria-label="Fermer"
+                className="w-8 h-8 rounded-full hover:bg-neutral-100 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="mx-auto w-44 h-44 rounded-3xl bg-neutral-50 border border-neutral-200 flex flex-col items-center justify-center gap-2">
+              <QrCode className="w-24 h-24 text-neutral-950" />
+              <span className="text-xs font-bold text-[#FE2C55]">{profile.handle}</span>
+            </div>
+            <div className="space-y-0.5">
+              <div className="font-display font-bold text-base inline-flex items-center gap-1">
+                <span>{profile.displayName}</span>
+                {isVerifiedAccount && <VerifiedBadge size={15} />}
+              </div>
+              <p className="text-xs text-neutral-500">
+                Partage ce lien pour permettre aux autres utilisateurs de retrouver ton profil NEXORA.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  const url = `${window.location.origin}/?u=${encodeURIComponent(profile.handle)}`;
+                  try {
+                    await navigator.clipboard.writeText(url);
+                  } catch {
+                    // ignore clipboard fallback
+                  }
+                  setQrCopied(true);
+                  setTimeout(() => setQrCopied(false), 1800);
+                }}
+                className="h-10 rounded-full bg-neutral-100 hover:bg-neutral-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>{qrCopied ? 'Copié !' : 'Copier le lien'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const url = `${window.location.origin}/?u=${encodeURIComponent(profile.handle)}`;
+                  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+                    try {
+                      await navigator.share({
+                        title: `${profile.displayName} (${profile.handle}) · NEXORA`,
+                        url,
+                      });
+                    } catch {
+                      // cancelled
+                    }
+                  }
+                }}
+                className="h-10 rounded-full bg-black text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                <span>Partager</span>
+              </button>
             </div>
           </div>
         </div>

@@ -6,6 +6,7 @@ import {
   BarChart3,
   Bookmark,
   Briefcase,
+  Calendar,
   ChevronRight,
   Clapperboard,
   Clock,
@@ -15,14 +16,19 @@ import {
   Globe,
   Heart,
   MessageCircle,
+  Music,
   Play,
+  Radio,
   Repeat2,
   Search,
+  Settings,
   Settings2,
   Share2,
   ShieldCheck,
   ShoppingBag,
   Sparkles,
+  Star,
+  Store,
   TrendingUp,
   UserCheck,
   UserMinus,
@@ -49,6 +55,7 @@ import {
   getCountryByCode,
 } from '../data/countriesAndPayments';
 import { NexoraAvatarCrest, VerifiedBadge } from './NexoraLogo';
+import { useBackHandler } from '../utils/backNavigation';
 
 export type StudioPanel =
   | 'overview'
@@ -81,6 +88,7 @@ interface StudioViewProps {
   onToggleFollowHandle?: (handle: string, followed: boolean) => void;
   onToggleFriendHandle?: (handle: string, isFriend: boolean) => void;
   onStartChatWithPerson?: (person: CreatorDirectoryItem) => void;
+  onOpenSettings?: () => void;
 }
 
 type PeriodKey = '7j' | '28j' | '60j' | 'all';
@@ -235,8 +243,10 @@ export function StudioView({
   onToggleFollowHandle,
   onToggleFriendHandle,
   onStartChatWithPerson,
+  onOpenSettings,
 }: StudioViewProps) {
-  const [period, setPeriod] = useState<PeriodKey>('28j');
+  const [studioTopTab, setStudioTopTab] = useState<'publications' | 'live'>('publications');
+  const [period, setPeriod] = useState<PeriodKey>('7j');
   const [activePanel, setActivePanel] = useState<StudioPanel>(initialPanel || 'overview');
   const [selectedVideoId, setSelectedVideoId] = useState<string | null>(initialVideoId || null);
   const [selectedDayIdx, setSelectedDayIdx] = useState<number | null>(null);
@@ -245,6 +255,11 @@ export function StudioView({
   const [communityTab, setCommunityTab] = useState<CommunityTabKey>('followers');
   const [communitySearch, setCommunitySearch] = useState('');
   const [savingPro, setSavingPro] = useState(false);
+
+  useBackHandler(Boolean(selectedVideoId), () => setSelectedVideoId(null));
+  useBackHandler(!selectedVideoId && activePanel !== 'overview', () =>
+    setActivePanel('overview')
+  );
 
   useEffect(() => {
     if (initialVideoId) {
@@ -445,7 +460,7 @@ export function StudioView({
 
   return (
     <div className="min-h-[calc(100dvh-64px)] bg-neutral-50 text-neutral-950 pb-28">
-      {/* Studio Sticky Header */}
+      {/* Studio Sticky Header matching TikTok Studio screenshot */}
       <header className="sticky top-0 z-20 bg-white border-b border-neutral-200 pt-[env(safe-area-inset-top)]">
         <div className="max-w-5xl mx-auto px-4">
           <div className="h-14 flex items-center justify-between gap-2">
@@ -461,73 +476,108 @@ export function StudioView({
                 }
               }}
               aria-label="Retour"
-              className="min-w-[40px] min-h-[40px] -ml-2 flex items-center justify-center rounded-xl hover:bg-neutral-100 cursor-pointer"
+              className="w-10 h-10 -ml-2 flex items-center justify-center rounded-full hover:bg-neutral-100 cursor-pointer"
             >
-              <ArrowLeft className="w-5 h-5" />
+              <ArrowLeft className="w-6 h-6 text-neutral-950" />
             </button>
 
-            <div className="flex items-center gap-1.5 min-w-0">
-              <Sparkles className="w-4 h-4 text-[#FE2C55] shrink-0" />
-              <h1 className="font-display font-bold text-base truncate">
-                {selectedVideo
-                  ? 'Analyse de la vidéo'
-                  : activePanel === 'shop'
-                    ? 'NEXORA Shop'
-                    : activePanel === 'subscription'
-                      ? 'Abonnements Fans'
-                      : 'NEXORA Studio'}
-              </h1>
-            </div>
+            <h1 className="font-display font-bold text-[17px] text-neutral-950 truncate">
+              {selectedVideo
+                ? 'Analyse de la vidéo'
+                : activePanel === 'shop'
+                  ? 'NEXORA Shop'
+                  : activePanel === 'subscription'
+                    ? 'Abonnements Fans'
+                    : activePanel === 'content'
+                      ? 'Publications'
+                      : activePanel === 'community'
+                        ? 'Abonnés'
+                        : activePanel === 'monetization'
+                          ? 'Monétisation'
+                          : 'NEXORA Studio'}
+            </h1>
 
-            <div className="text-xs font-semibold text-neutral-500 truncate hidden sm:block">
-              {profile.handle}
-            </div>
-            <div className="w-8 sm:hidden" aria-hidden="true" />
+            {onOpenSettings ? (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                aria-label="Paramètres"
+                className="w-10 h-10 -mr-2 flex items-center justify-center rounded-full hover:bg-neutral-100 cursor-pointer"
+              >
+                <Settings className="w-5 h-5 text-neutral-950" />
+              </button>
+            ) : (
+              <div className="w-10" aria-hidden="true" />
+            )}
           </div>
 
-          {/* TikTok Studio Navigation Tabs */}
-          {!selectedVideo && activePanel !== 'shop' && activePanel !== 'subscription' && (
-            <nav
-              aria-label="Navigation Studio"
-              className="flex items-center gap-1 overflow-x-auto no-scrollbar pb-2"
-            >
-              {[
-                { id: 'overview' as StudioPanel, label: 'Aperçu' },
-                ...(!isOwnerAccount
-                  ? [
-                      {
-                        id: 'content' as StudioPanel,
-                        label: `Contenu (${myVideos.length})`,
-                      },
-                    ]
-                  : []),
-                {
-                  id: 'community' as StudioPanel,
-                  label: `Abonnés (${Math.max(profile.followersCount, followersList.length)})`,
-                },
-                {
-                  id: 'monetization' as StudioPanel,
-                  label: isOwnerAccount ? 'Paiements' : 'Monétisation',
-                },
-              ].map((t) => {
-                const active = activePanel === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setActivePanel(t.id)}
-                    className={`h-9 px-3.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-neutral-950 text-white'
-                        : 'bg-neutral-100 text-neutral-600 hover:text-neutral-950'
-                    }`}
-                  >
-                    {t.label}
-                  </button>
-                );
-              })}
-            </nav>
+          {/* Primary Underline Tabs: Publications | LIVE */}
+          {!selectedVideo && activePanel === 'overview' && (
+            <div className="grid grid-cols-2">
+              <button
+                type="button"
+                onClick={() => setStudioTopTab('publications')}
+                className={`py-2.5 text-sm font-bold border-b-2 transition-colors cursor-pointer ${
+                  studioTopTab === 'publications'
+                    ? 'border-black text-black'
+                    : 'border-transparent text-neutral-500'
+                }`}
+              >
+                Publications
+              </button>
+              <button
+                type="button"
+                onClick={() => setStudioTopTab('live')}
+                className={`py-2.5 text-sm font-bold border-b-2 transition-colors cursor-pointer ${
+                  studioTopTab === 'live'
+                    ? 'border-black text-black'
+                    : 'border-transparent text-neutral-500'
+                }`}
+              >
+                LIVE
+              </button>
+            </div>
           )}
+
+          {/* Secondary Sub-nav when inside sub-panels */}
+          {!selectedVideo &&
+            activePanel !== 'overview' &&
+            activePanel !== 'shop' &&
+            activePanel !== 'subscription' && (
+              <nav
+                aria-label="Navigation Studio"
+                className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-2.5"
+              >
+                {[
+                  { id: 'overview' as StudioPanel, label: 'Aperçu' },
+                  ...(!isOwnerAccount
+                    ? [{ id: 'content' as StudioPanel, label: `Contenu (${myVideos.length})` }]
+                    : []),
+                  {
+                    id: 'community' as StudioPanel,
+                    label: `Abonnés (${Math.max(profile.followersCount, followersList.length)})`,
+                  },
+                  {
+                    id: 'monetization' as StudioPanel,
+                    label: isOwnerAccount ? 'Paiements' : 'Monétisation',
+                  },
+                ].map((t) => {
+                  const active = activePanel === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setActivePanel(t.id)}
+                      className={`h-8 px-3.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer ${
+                        active ? 'bg-black text-white' : 'bg-neutral-100 text-neutral-700'
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  );
+                })}
+              </nav>
+            )}
         </div>
       </header>
 
@@ -749,6 +799,54 @@ export function StudioView({
               </div>
             );
           })()
+        ) : activePanel === 'overview' && studioTopTab === 'live' ? (
+          /* ================= LIVE ANALYTICS TAB (Real rooms only) ================= */
+          <section className="bg-white rounded-3xl p-5 space-y-4 border border-neutral-100">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-display font-bold text-base text-neutral-950">
+                  Diffusions LIVE en cours
+                </h2>
+                <p className="text-xs text-neutral-500">
+                  Uniquement les vrais LIVE actifs sur NEXORA
+                </p>
+              </div>
+              <Radio className="w-5 h-5 text-[#FE2C55]" />
+            </div>
+
+            {liveRooms.length === 0 ? (
+              <div className="py-10 text-center space-y-2.5 bg-neutral-50 rounded-2xl border border-neutral-100">
+                <Radio className="w-8 h-8 text-neutral-300 mx-auto" />
+                <p className="text-sm font-bold text-neutral-900">
+                  Aucun LIVE actif pour le moment
+                </p>
+                <p className="text-xs text-neutral-500 max-w-xs mx-auto">
+                  Lancez une diffusion en direct depuis l&apos;onglet Créer pour suivre vos spectateurs réels ici.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {liveRooms.map((room) => (
+                  <div
+                    key={room.roomId}
+                    className="p-3.5 rounded-2xl bg-neutral-50 border border-neutral-200/70 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-neutral-950 truncate">
+                        {room.title}
+                      </div>
+                      <div className="text-xs text-neutral-500">
+                        {room.hostHandle} · {room.viewerCount} spectateur{room.viewerCount > 1 ? 's' : ''}
+                      </div>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-full bg-[#FE2C55] text-white text-[11px] font-bold shrink-0">
+                      EN DIRECT
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
         ) : activePanel === 'overview' ? (
           /* ================= 1. APERÇU & ANALYTIQUES ================= */
           <>
@@ -793,8 +891,172 @@ export function StudioView({
                 </div>
               </section>
             ) : (
-              /* Creator Real Analytics Overview */
+              /* Creator Real Analytics Overview matching TikTok Studio screenshot */
               <>
+                {/* Top 3-column KPI strip */}
+                <section className="bg-white rounded-3xl p-4 sm:p-5 border border-neutral-100">
+                  <div className="grid grid-cols-3 divide-x divide-neutral-100">
+                    <button
+                      type="button"
+                      onClick={() => setActivePanel('content')}
+                      className="pr-2 text-left cursor-pointer"
+                    >
+                      <div className="text-xs font-medium text-neutral-600 leading-tight">
+                        Vues de publication
+                      </div>
+                      <div className="mt-1.5 font-display font-extrabold text-2xl font-mono-num text-neutral-950">
+                        {formatCompact(aggregated.views)}
+                      </div>
+                      <div className="mt-1 text-[11px] font-semibold text-neutral-500 font-mono-num">
+                        {myVideos.length} vid. · {period}
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setActivePanel('community')}
+                      className="px-3 text-left cursor-pointer"
+                    >
+                      <div className="text-xs font-medium text-neutral-600 leading-tight">
+                        Abonnés nets
+                      </div>
+                      <div className="mt-1.5 font-display font-extrabold text-2xl font-mono-num text-neutral-950">
+                        {formatCompact(Math.max(profile.followersCount, followersList.length))}
+                      </div>
+                      <div className="mt-1 text-[11px] font-semibold text-neutral-500 font-mono-num">
+                        {friendsList.length} ami{friendsList.length > 1 ? 's' : ''} · {period}
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setActivePanel('content')}
+                      className="pl-3 text-left cursor-pointer"
+                    >
+                      <div className="text-xs font-medium text-neutral-600 leading-tight">
+                        J&apos;aime
+                      </div>
+                      <div className="mt-1.5 font-display font-extrabold text-2xl font-mono-num text-neutral-950">
+                        {formatCompact(aggregated.likes)}
+                      </div>
+                      <div className="mt-1 text-[11px] font-semibold text-neutral-500 font-mono-num">
+                        {aggregated.engagementRate.toFixed(0)}% · {period}
+                      </div>
+                    </button>
+                  </div>
+                </section>
+
+                {/* TikTok-style Monétisation Card */}
+                <section className="bg-white rounded-3xl p-4 sm:p-5 border border-neutral-100 space-y-4">
+                  <button
+                    type="button"
+                    onClick={() => setActivePanel('monetization')}
+                    className="w-full flex items-center justify-between text-left cursor-pointer"
+                  >
+                    <h2 className="font-display font-bold text-lg text-neutral-950">
+                      Monétisation
+                    </h2>
+                    <ChevronRight className="w-5 h-5 text-neutral-700" />
+                  </button>
+
+                  {/* 2 Side-by-Side Colorful Feature Cards */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="rounded-2xl bg-[#FF6E8E] p-3.5 flex flex-col justify-between min-h-[178px]">
+                      <div className="space-y-1.5">
+                        <Music className="w-5 h-5 text-neutral-950" />
+                        <h3 className="font-display font-extrabold text-[15px] leading-tight text-neutral-950">
+                          Travailler avec les artistes
+                        </h3>
+                        <p className="text-[11px] text-neutral-900/80 leading-snug line-clamp-2">
+                          Crée des publications avec des sons et gagne des récompenses.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={onOpenRewards}
+                        className="mt-3 w-full h-9 rounded-full bg-white text-neutral-950 text-xs font-bold cursor-pointer active:scale-[0.98]"
+                      >
+                        Participer
+                      </button>
+                    </div>
+
+                    <div className="rounded-2xl bg-[#F4E84A] p-3.5 flex flex-col justify-between min-h-[178px]">
+                      <div className="space-y-1.5">
+                        <Sparkles className="w-5 h-5 text-neutral-950" />
+                        <h3 className="font-display font-extrabold text-[15px] leading-tight text-neutral-950">
+                          Service+
+                        </h3>
+                        <p className="text-[11px] text-neutral-900/80 leading-snug line-clamp-2">
+                          Développe ta communauté et tes revenus créateur NEXORA.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActivePanel('monetization')}
+                        className="mt-3 w-full h-9 rounded-full bg-white text-neutral-950 text-xs font-bold cursor-pointer active:scale-[0.98]"
+                      >
+                        Participer
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Horizontal Scrollable Shortcut Icons */}
+                  <div className="flex items-start gap-3 overflow-x-auto no-scrollbar pt-1 pb-1">
+                    {[
+                      {
+                        label: 'Activités',
+                        icon: Calendar,
+                        onClick: () => setActivePanel('content'),
+                      },
+                      {
+                        label: 'NEXORA Shop pour vendeurs',
+                        icon: Store,
+                        onClick: () => setActivePanel('shop'),
+                      },
+                      {
+                        label: 'Programme de récompenses',
+                        icon: Award,
+                        onClick: onOpenRewards,
+                      },
+                      {
+                        label: 'Abonnement',
+                        icon: Star,
+                        onClick: () => setActivePanel('subscription'),
+                      },
+                      {
+                        label: 'Abonnés',
+                        icon: Users,
+                        onClick: () => setActivePanel('community'),
+                      },
+                    ].map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <button
+                          key={item.label}
+                          type="button"
+                          onClick={item.onClick}
+                          className="w-20 shrink-0 flex flex-col items-center gap-1.5 text-center cursor-pointer"
+                        >
+                          <span className="w-16 h-12 rounded-xl bg-neutral-100 hover:bg-neutral-200 flex items-center justify-center">
+                            <Icon className="w-5 h-5 text-neutral-950" />
+                          </span>
+                          <span className="text-[11px] font-medium text-neutral-800 leading-tight line-clamp-2">
+                            {item.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={onOpenCreatorEarnings}
+                    className="w-full h-11 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-950 text-xs font-bold cursor-pointer"
+                  >
+                    Plus de façons d&apos;être payé(e)
+                  </button>
+                </section>
+
                 <section className="bg-white rounded-2xl border border-neutral-200 p-4 sm:p-5 space-y-5">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
