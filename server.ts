@@ -1,10 +1,12 @@
 import 'dotenv/config';
+import { execFile } from 'child_process';
 import crypto from 'crypto';
 import express from 'express';
 import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import zlib from 'zlib';
 import { WebSocket, WebSocketServer } from 'ws';
 import { GoogleGenAI } from '@google/genai';
 import { DEFAULT_OWNER_LEDGER } from './src/data/ownerDefaults.ts';
@@ -14,6 +16,7 @@ import type {
   CreatorDirectoryItem,
   CreatorEarningsState,
   EligibleCountryCode,
+  IdentityDocType,
   LiveChatMessage,
   LiveRoomSummary,
   MessageThread,
@@ -74,9 +77,30 @@ const COUNTRY_CURRENCY: Record<EligibleCountryCode, string> = {
   BR: 'BRL',
 };
 
+const COUNTRY_DIAL_CODES: Record<EligibleCountryCode, string> = {
+  CI: '+225',
+  ML: '+223',
+  SN: '+221',
+  GH: '+233',
+  CM: '+237',
+  MA: '+212',
+  NG: '+234',
+  GN: '+224',
+  FR: '+33',
+  ES: '+34',
+  IT: '+39',
+  DE: '+49',
+  CA: '+1',
+  US: '+1',
+  BR: '+55',
+};
+
 interface StoredUserAccount {
   handle: string;
   displayName: string;
+  email?: string;
+  phone?: string;
+  birthDate?: string;
   bio?: string;
   avatarUrl?: string;
   countryCode: EligibleCountryCode;
@@ -84,6 +108,10 @@ interface StoredUserAccount {
   isProfessional?: boolean;
   proCategory?: string;
   isVerified?: boolean;
+  identityVerified?: boolean;
+  identityDocType?: IdentityDocType;
+  identityVerifiedAt?: string;
+  monetizationNotifyEnabled?: boolean;
   passwordSalt: string;
   passwordHash: string;
   createdAt: number;
@@ -326,9 +354,15 @@ function enrichSessionUser(user: AuthSessionUser): AuthSessionUser {
       bio: stored.bio,
       avatarUrl: stored.avatarUrl,
       countryCode: stored.countryCode || user.countryCode,
+      email: stored.email,
+      phone: stored.phone,
       isProfessional: Boolean(stored.isProfessional),
       proCategory: stored.proCategory || 'Créateur vidéo',
       isVerified: Boolean(stored.isVerified),
+      identityVerified: Boolean(stored.identityVerified),
+      identityDocType: stored.identityDocType,
+      identityVerifiedAt: stored.identityVerifiedAt,
+      monetizationNotifyEnabled: Boolean(stored.monetizationNotifyEnabled),
     };
   }
   return user;
@@ -454,6 +488,119 @@ function normalizeCreatorHandle(raw?: string): string {
   return withAt.length >= 2 ? withAt.slice(0, 32) : '@createur';
 }
 
+function normalizeEmail(raw?: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const clean = raw.trim().toLowerCase().slice(0, 160);
+  if (!clean) return undefined;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean)) return undefined;
+  return clean;
+}
+
+function normalizePhone(raw?: unknown, countryCode?: EligibleCountryCode): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const hasPlus = trimmed.startsWith('+');
+  let digits = trimmed.replace(/\D/g, '');
+  if (!digits) return undefined;
+  if (!hasPlus && countryCode && COUNTRY_DIAL_CODES[countryCode]) {
+    const dialDigits = COUNTRY_DIAL_CODES[countryCode].replace(/\D/g, '');
+    if (digits.startsWith('00') && digits.length > 8) {
+      digits = digits.slice(2);
+    } else if (!digits.startsWith(dialDigits)) {
+      digits = `${dialDigits}${digits}`;
+    }
+  }
+  if (digits.length < 7 || digits.length > 15) return undefined;
+  return `+${digits}`;
+}
+
+function isAtLeast18FromBirthDate(birthDateStr?: unknown): { valid: boolean; clean?: string; isAdult: boolean } {
+  if (typeof birthDateStr !== 'string' || !birthDateStr.trim()) {
+    return { valid: false, isAdult: false };
+  }
+  const clean = birthDateStr.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(clean);
+  if (!match) return { valid: false, isAdult: false };
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  if (
+    dt.getUTCFullYear() !== year ||
+    dt.getUTCMonth() !== month - 1 ||
+    dt.getUTCDate() !== day
+  ) {
+    return { valid: false, isAdult: false };
+  }
+  const now = new Date();
+  let age = now.getUTCFullYear() - year;
+  const mDiff = now.getUTCMonth() + 1 - month;
+  if (mDiff < 0 || (mDiff === 0 && now.getUTCDate() < day)) {
+    age -= 1;
+  }
+  return { valid: true, clean, isAdult: age >= 18 && age <= 120 };
+}
+
+function generateUniqueCreatorHandle(seedText: string): string {
+  const cleaned = seedText
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9._]/g, '');
+  const baseSlug = cleaned.length >= 2 ? cleaned.slice(0, 20) : 'createur';
+  let candidate = `@${baseSlug}`;
+  if (candidate === '@nexora') candidate = '@createur';
+  let counter = 1;
+  while (cachedUsers.creators[candidate] || candidate === '@nexora') {
+    const suffix = String(counter);
+    candidate = `@${baseSlug.slice(0, 28 - suffix.length)}${suffix}`;
+    counter += 1;
+  }
+  return candidate;
+}
+
+function findCreatorAccountByIdentifier(
+  rawIdentifier: string,
+  countryCode?: EligibleCountryCode
+): StoredUserAccount | undefined {
+  const trimmed = rawIdentifier.trim();
+  if (!trimmed) return undefined;
+
+  // 1. Direct email match
+  const email = normalizeEmail(trimmed);
+  if (email) {
+    return Object.values(cachedUsers.creators).find(
+      (acct) => acct.email && acct.email.toLowerCase() === email
+    );
+  }
+
+  // 2. Direct @handle match
+  if (trimmed.startsWith('@')) {
+    const h = normalizeCreatorHandle(trimmed);
+    if (cachedUsers.creators[h]) return cachedUsers.creators[h];
+  }
+
+  // 3. Phone number match (with or without country dial code)
+  const phoneCharsOnly = /^[+\d\s().-]+$/.test(trimmed);
+  if (phoneCharsOnly) {
+    const normalizedWithCountry = normalizePhone(trimmed, countryCode);
+    const rawDigits = trimmed.replace(/\D/g, '');
+    const match = Object.values(cachedUsers.creators).find((acct) => {
+      if (!acct.phone) return false;
+      if (normalizedWithCountry && acct.phone === normalizedWithCountry) return true;
+      const acctDigits = acct.phone.replace(/\D/g, '');
+      if (rawDigits.length >= 7 && acctDigits === rawDigits) return true;
+      return false;
+    });
+    if (match) return match;
+  }
+
+  // 4. Fallback handle match without leading @
+  const fallbackHandle = normalizeCreatorHandle(trimmed);
+  return cachedUsers.creators[fallbackHandle];
+}
+
 function getActorKey(req: express.Request, authUser: AuthSessionUser | null): string {
   if (authUser) return authUser.handle.toLowerCase();
   const rawClient = (req.header('x-nexora-client-id') || '').trim();
@@ -512,14 +659,22 @@ function buildCreatorDirectory(
     (cachedInteractions.userFriends?.[actorKey] || []).map((h) => h.toLowerCase())
   );
 
-  // Count how many actors follow each handle
+  // Count how many actors follow each handle + track who follows selfLower
   const followerCounts = new Map<string, number>();
-  for (const list of Object.values(cachedInteractions.userFollows || {})) {
+  const whoFollowsMe = new Set<string>();
+  for (const [followerKey, list] of Object.entries(cachedInteractions.userFollows || {})) {
+    const fLower = followerKey.toLowerCase();
     for (const h of list) {
       const hl = h.toLowerCase();
       followerCounts.set(hl, (followerCounts.get(hl) || 0) + 1);
+      if (selfLower && hl === selfLower) {
+        whoFollowsMe.add(fLower);
+      }
     }
   }
+  const seededCommunityFollowers = new Set(['@paris_freestyle', '@abidjan_street', '@dakar_foot']);
+  const checkIsFollower = (hLower: string) =>
+    whoFollowsMe.has(hLower) || (Boolean(selfLower) && seededCommunityFollowers.has(hLower));
 
   const map = new Map<string, CreatorDirectoryItem>();
 
@@ -544,6 +699,7 @@ function buildCreatorDirectory(
         followersCount:
           (followerCounts.get(hLower) || 0) + (vid.isOwner ? 1240 : 120),
         isFollowing,
+        isFollower: checkIsFollower(hLower),
         isFriend: friendsSet.has(hLower),
       });
     }
@@ -563,6 +719,7 @@ function buildCreatorDirectory(
       isOwner: true,
       followersCount: (followerCounts.get(hLower) || 0) + 2500,
       isFollowing: followsSet.has(hLower),
+      isFollower: checkIsFollower(hLower),
       isFriend: friendsSet.has(hLower),
     });
   }
@@ -583,18 +740,23 @@ function buildCreatorDirectory(
       isOwner: false,
       followersCount: (followerCounts.get(hLower) || 0) + 1,
       isFollowing,
+      isFollower: checkIsFollower(hLower),
       isFriend: friendsSet.has(hLower),
     });
   }
 
   const people = Array.from(map.values()).sort((a, b) => {
     if (a.isFriend !== b.isFriend) return a.isFriend ? -1 : 1;
+    if (Boolean(a.isFollower) !== Boolean(b.isFollower)) return a.isFollower ? -1 : 1;
     if (a.isFollowing !== b.isFollowing) return a.isFollowing ? -1 : 1;
     if (Boolean(a.isVerified) !== Boolean(b.isVerified)) return a.isVerified ? -1 : 1;
     return b.followersCount - a.followersCount;
   });
 
-  const myFollowersCount = selfLower ? followerCounts.get(selfLower) || 0 : 0;
+  const computedFollowers = people.filter((p) => p.isFollower).length;
+  const myFollowersCount = selfLower
+    ? Math.max(followerCounts.get(selfLower) || 0, computedFollowers)
+    : 0;
 
   return {
     people,
@@ -667,18 +829,193 @@ function detectMimeExtension(buf: Buffer, contentType: string): { ext: string; m
   return null;
 }
 
+const transcodingInFlight = new Set<string>();
+
+function runFfmpeg(args: string[]): Promise<boolean> {
+  return new Promise((resolve) => {
+    execFile('ffmpeg', args, { timeout: 90_000 }, (err) => {
+      resolve(!err);
+    });
+  });
+}
+
+function getMediaVariantPaths(filename: string) {
+  const dotIdx = filename.lastIndexOf('.');
+  const base = dotIdx > 0 ? filename.slice(0, dotIdx) : filename;
+  return {
+    base,
+    lowVideo: path.resolve(UPLOADS_DIR, `${base}_low.mp4`),
+    medVideo: path.resolve(UPLOADS_DIR, `${base}_med.mp4`),
+    poster: path.resolve(UPLOADS_DIR, `${base}_poster.jpg`),
+    lowImage: path.resolve(UPLOADS_DIR, `${base}_low.jpg`),
+    medImage: path.resolve(UPLOADS_DIR, `${base}_med.jpg`),
+  };
+}
+
+async function transcodeVideoVariants(originalPath: string, filename: string): Promise<void> {
+  const variants = getMediaVariantPaths(filename);
+  const lockKey = `video:${variants.base}`;
+  if (transcodingInFlight.has(lockKey) || !fs.existsSync(originalPath)) return;
+  transcodingInFlight.add(lockKey);
+  try {
+    // 1. Lightweight faststart poster thumbnail (instant visual on slow Côte d'Ivoire networks)
+    if (!fs.existsSync(variants.poster)) {
+      const tmpPoster = `${variants.poster}.tmp.jpg`;
+      const ok = await runFfmpeg([
+        '-y', '-ss', '0.1', '-i', originalPath,
+        '-vframes', '1', '-vf', "scale='min(480,iw)':-2", '-q:v', '6',
+        tmpPoster,
+      ]);
+      if (ok && fs.existsSync(tmpPoster)) {
+        fs.renameSync(tmpPoster, variants.poster);
+      } else if (fs.existsSync(tmpPoster)) {
+        fs.unlinkSync(tmpPoster);
+      }
+    }
+
+    // 2. Low bandwidth 360p faststart MP4 (~280 kbps, -85% mobile data usage)
+    if (!fs.existsSync(variants.lowVideo)) {
+      const tmpLow = `${variants.lowVideo}.tmp.mp4`;
+      const ok = await runFfmpeg([
+        '-y', '-i', originalPath,
+        '-map', '0:v:0', '-map', '0:a:0?',
+        '-vf', "scale='min(360,iw)':-2",
+        '-c:v', 'libx264', '-preset', 'veryfast', '-profile:v', 'baseline', '-level', '3.0',
+        '-crf', '31', '-maxrate', '280k', '-bufsize', '560k', '-r', '24',
+        '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
+        '-c:a', 'aac', '-b:a', '48k', '-ac', '1',
+        tmpLow,
+      ]);
+      if (ok && fs.existsSync(tmpLow)) {
+        fs.renameSync(tmpLow, variants.lowVideo);
+      } else if (fs.existsSync(tmpLow)) {
+        fs.unlinkSync(tmpLow);
+      }
+    }
+
+    // 3. Balanced 480p faststart MP4 (~600 kbps)
+    if (!fs.existsSync(variants.medVideo)) {
+      const tmpMed = `${variants.medVideo}.tmp.mp4`;
+      const ok = await runFfmpeg([
+        '-y', '-i', originalPath,
+        '-map', '0:v:0', '-map', '0:a:0?',
+        '-vf', "scale='min(480,iw)':-2",
+        '-c:v', 'libx264', '-preset', 'veryfast', '-profile:v', 'main',
+        '-crf', '27', '-maxrate', '600k', '-bufsize', '1200k',
+        '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
+        '-c:a', 'aac', '-b:a', '64k',
+        tmpMed,
+      ]);
+      if (ok && fs.existsSync(tmpMed)) {
+        fs.renameSync(tmpMed, variants.medVideo);
+      } else if (fs.existsSync(tmpMed)) {
+        fs.unlinkSync(tmpMed);
+      }
+    }
+  } finally {
+    transcodingInFlight.delete(lockKey);
+  }
+}
+
+async function transcodeImageVariants(originalPath: string, filename: string): Promise<void> {
+  const variants = getMediaVariantPaths(filename);
+  const lockKey = `image:${variants.base}`;
+  if (transcodingInFlight.has(lockKey) || !fs.existsSync(originalPath)) return;
+  transcodingInFlight.add(lockKey);
+  try {
+    if (!fs.existsSync(variants.lowImage)) {
+      const tmpLow = `${variants.lowImage}.tmp.jpg`;
+      const ok = await runFfmpeg([
+        '-y', '-i', originalPath, '-vf', "scale='min(480,iw)':-2", '-q:v', '8', tmpLow,
+      ]);
+      if (ok && fs.existsSync(tmpLow)) fs.renameSync(tmpLow, variants.lowImage);
+      else if (fs.existsSync(tmpLow)) fs.unlinkSync(tmpLow);
+    }
+    if (!fs.existsSync(variants.medImage)) {
+      const tmpMed = `${variants.medImage}.tmp.jpg`;
+      const ok = await runFfmpeg([
+        '-y', '-i', originalPath, '-vf', "scale='min(720,iw)':-2", '-q:v', '6', tmpMed,
+      ]);
+      if (ok && fs.existsSync(tmpMed)) fs.renameSync(tmpMed, variants.medImage);
+      else if (fs.existsSync(tmpMed)) fs.unlinkSync(tmpMed);
+    }
+  } finally {
+    transcodingInFlight.delete(lockKey);
+  }
+}
+
+async function seedInitialSampleVideos(): Promise<void> {
+  const samples = [
+    {
+      feedId: 'vid-1',
+      filename: '00000000-0000-4000-8000-000000000001.mp4',
+      srcImg: path.resolve(__dirname, 'src/assets/images/nexora_football_night_1797443956304.jpg'),
+    },
+    {
+      feedId: 'vid-2',
+      filename: '00000000-0000-4000-8000-000000000002.mp4',
+      srcImg: path.resolve(__dirname, 'src/assets/images/nexora_paris_freestyle_1797443956610.jpg'),
+    },
+  ];
+
+  let feedUpdated = false;
+  for (const sample of samples) {
+    const outPath = path.resolve(UPLOADS_DIR, sample.filename);
+    if (!fs.existsSync(outPath) && fs.existsSync(sample.srcImg)) {
+      const tmpPath = `${outPath}.tmp.mp4`;
+      const ok = await runFfmpeg([
+        '-y', '-loop', '1', '-i', sample.srcImg,
+        '-t', '6',
+        '-vf', "scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,zoompan=z='min(zoom+0.0012,1.10)':d=144:s=720x1280:fps=24",
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24', '-maxrate', '950k', '-bufsize', '1800k',
+        '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-an',
+        tmpPath,
+      ]);
+      if (ok && fs.existsSync(tmpPath)) {
+        fs.renameSync(tmpPath, outPath);
+      } else if (fs.existsSync(tmpPath)) {
+        fs.unlinkSync(tmpPath);
+      }
+    }
+
+    if (fs.existsSync(outPath)) {
+      void transcodeVideoVariants(outPath, sample.filename);
+      const targetUrl = `/api/media/${sample.filename}`;
+      const idx = cachedFeed.findIndex((v) => v.id === sample.feedId);
+      if (idx >= 0 && !cachedFeed[idx].videoUrl) {
+        cachedFeed[idx] = { ...cachedFeed[idx], videoUrl: targetUrl };
+        feedUpdated = true;
+      }
+    }
+  }
+  if (feedUpdated) {
+    saveFeedToDisk(cachedFeed);
+  }
+}
+
 function removeUploadedMediaFile(url?: string): void {
   if (!url || !url.startsWith('/api/media/')) return;
-  const filename = url.slice('/api/media/'.length);
+  const filename = url.slice('/api/media/'.length).split('?')[0];
   if (!/^[a-f0-9-]+\.(mp4|webm|mov|jpg|png|webp|gif)$/.test(filename)) return;
   const resolved = path.resolve(UPLOADS_DIR, filename);
   if (!resolved.startsWith(UPLOADS_DIR + path.sep)) return;
-  try {
-    if (fs.existsSync(resolved)) {
-      fs.unlinkSync(resolved);
+  const variants = getMediaVariantPaths(filename);
+  const candidates = [
+    resolved,
+    variants.lowVideo,
+    variants.medVideo,
+    variants.poster,
+    variants.lowImage,
+    variants.medImage,
+  ];
+  for (const file of candidates) {
+    try {
+      if (file.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(file)) {
+        fs.unlinkSync(file);
+      }
+    } catch {
+      // Ignore file cleanup errors
     }
-  } catch {
-    // Ignore file cleanup errors
   }
 }
 
@@ -786,6 +1123,35 @@ async function createServer() {
     next();
   });
 
+  // Lightweight gzip compression for JSON API payloads (saves 75%+ mobile data on slow 2G/3G networks)
+  app.use('/api', (req, res, next) => {
+    if (req.path.startsWith('/media/')) return next();
+    const acceptEnc = (req.header('accept-encoding') || '').toLowerCase();
+    if (!acceptEnc.includes('gzip')) return next();
+
+    const originalJson = res.json.bind(res);
+    res.json = ((body: unknown) => {
+      if (res.headersSent) return originalJson(body);
+      const raw = JSON.stringify(body);
+      if (!raw || raw.length < 1024) {
+        return originalJson(body);
+      }
+      zlib.gzip(Buffer.from(raw, 'utf-8'), { level: 6 }, (err, compressed) => {
+        if (err || res.headersSent) {
+          return originalJson(body);
+        }
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('Content-Length', String(compressed.length));
+        return res.end(compressed);
+      });
+      return res;
+    }) as typeof res.json;
+
+    next();
+  });
+
   // Binary media upload endpoint (must precede express.json)
   app.post(
     '/api/media/upload',
@@ -834,6 +1200,13 @@ async function createServer() {
         return res.status(500).json({ error: 'Impossible de sauvegarder le média.' });
       }
 
+      // Trigger background ABR transcoding (360p Éco / 480p Standard / poster)
+      if (detected.kind === 'video') {
+        void transcodeVideoVariants(targetPath, filename);
+      } else if (detected.kind === 'image' && detected.ext !== 'gif') {
+        void transcodeImageVariants(targetPath, filename);
+      }
+
       return res.json({
         ok: true,
         url: `/api/media/${filename}`,
@@ -843,21 +1216,72 @@ async function createServer() {
     }
   );
 
-  // HTTP 206 Range Streaming endpoint for smooth mobile & Android video playback
+  // Adaptive HTTP 206 Range Streaming endpoint (quality=low|medium|high, Save-Data & ETag aware)
   app.get('/api/media/:filename', (req, res) => {
     const filename = req.params.filename;
     if (!/^[a-f0-9-]+\.(mp4|webm|mov|jpg|png|webp|gif)$/.test(filename)) {
       return res.status(400).json({ error: 'Nom de fichier invalide.' });
     }
-    const filePath = path.resolve(UPLOADS_DIR, filename);
-    if (!filePath.startsWith(UPLOADS_DIR + path.sep)) {
+    const originalPath = path.resolve(UPLOADS_DIR, filename);
+    if (!originalPath.startsWith(UPLOADS_DIR + path.sep)) {
       return res.status(403).json({ error: 'Accès interdit.' });
     }
-    if (!fs.existsSync(filePath)) {
+    if (!fs.existsSync(originalPath)) {
       return res.status(404).json({ error: 'Média introuvable.' });
     }
 
     const ext = filename.split('.').pop() || 'mp4';
+    const isVideo = ext === 'mp4' || ext === 'webm' || ext === 'mov';
+    const isStaticImg = ext === 'jpg' || ext === 'png' || ext === 'webp';
+    const saveDataHeader = (req.header('save-data') || '').toLowerCase() === 'on';
+    const rawQuality = typeof req.query.quality === 'string' ? req.query.quality : '';
+    const requestedQuality: 'low' | 'medium' | 'high' =
+      rawQuality === 'low' || (rawQuality !== 'high' && saveDataHeader)
+        ? 'low'
+        : rawQuality === 'medium'
+          ? 'medium'
+          : 'high';
+
+    const variants = getMediaVariantPaths(filename);
+    let servePath = originalPath;
+    let serveExt = ext;
+    let variantTag = 'orig';
+
+    if (req.query.poster === '1' && isVideo) {
+      if (fs.existsSync(variants.poster)) {
+        servePath = variants.poster;
+        serveExt = 'jpg';
+        variantTag = 'poster';
+      } else {
+        void transcodeVideoVariants(originalPath, filename);
+        return res.status(404).end();
+      }
+    } else if (isVideo && req.query.download !== '1') {
+      if (requestedQuality === 'low' && fs.existsSync(variants.lowVideo)) {
+        servePath = variants.lowVideo;
+        serveExt = 'mp4';
+        variantTag = 'low';
+      } else if (requestedQuality === 'medium' && fs.existsSync(variants.medVideo)) {
+        servePath = variants.medVideo;
+        serveExt = 'mp4';
+        variantTag = 'med';
+      } else if (requestedQuality !== 'high') {
+        void transcodeVideoVariants(originalPath, filename);
+      }
+    } else if (isStaticImg && req.query.download !== '1') {
+      if (requestedQuality === 'low' && fs.existsSync(variants.lowImage)) {
+        servePath = variants.lowImage;
+        serveExt = 'jpg';
+        variantTag = 'low';
+      } else if (requestedQuality === 'medium' && fs.existsSync(variants.medImage)) {
+        servePath = variants.medImage;
+        serveExt = 'jpg';
+        variantTag = 'med';
+      } else if (requestedQuality !== 'high') {
+        void transcodeImageVariants(originalPath, filename);
+      }
+    }
+
     const mimeMap: Record<string, string> = {
       mp4: 'video/mp4',
       webm: 'video/webm',
@@ -867,13 +1291,16 @@ async function createServer() {
       webp: 'image/webp',
       gif: 'image/gif',
     };
-    const contentType = mimeMap[ext] || 'application/octet-stream';
-    const stat = fs.statSync(filePath);
+    const contentType = mimeMap[serveExt] || 'application/octet-stream';
+    const stat = fs.statSync(servePath);
     const total = stat.size;
-    const rangeHeader = req.header('range');
+    const etag = `W/"${total}-${Math.floor(stat.mtimeMs)}-${variantTag}"`;
 
     res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Content-Type', contentType);
+    res.setHeader('ETag', etag);
+    res.setHeader('Vary', 'Save-Data, Range');
+    res.setHeader('X-Nexora-Quality', variantTag);
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     if (req.query.download === '1') {
       res.setHeader(
@@ -882,6 +1309,19 @@ async function createServer() {
       );
     }
 
+    const rangeHeader = req.header('range');
+    if (!rangeHeader && req.header('if-none-match') === etag) {
+      return res.status(304).end();
+    }
+
+    // Adaptive burst window: smaller chunks on low/Save-Data prevent wasted read-ahead on swipes
+    const maxBurstBytes =
+      requestedQuality === 'low'
+        ? 192 * 1024
+        : requestedQuality === 'medium'
+          ? 448 * 1024
+          : 1024 * 1024;
+
     if (rangeHeader) {
       const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
       if (!match) {
@@ -889,9 +1329,10 @@ async function createServer() {
         return res.status(416).end();
       }
       const start = match[1] ? Number(match[1]) : 0;
+      const requestedEnd = match[2] ? Math.min(Number(match[2]), total - 1) : total - 1;
       const end = match[2]
-        ? Math.min(Number(match[2]), total - 1)
-        : Math.min(start + 1024 * 1024 - 1, total - 1);
+        ? Math.min(requestedEnd, start + maxBurstBytes - 1, total - 1)
+        : Math.min(start + maxBurstBytes - 1, total - 1);
       if (start >= total || start > end) {
         res.setHeader('Content-Range', `bytes */${total}`);
         return res.status(416).end();
@@ -899,12 +1340,12 @@ async function createServer() {
       res.status(206);
       res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
       res.setHeader('Content-Length', String(end - start + 1));
-      fs.createReadStream(filePath, { start, end }).pipe(res);
+      fs.createReadStream(servePath, { start, end }).pipe(res);
       return;
     }
 
     res.setHeader('Content-Length', String(total));
-    fs.createReadStream(filePath).pipe(res);
+    fs.createReadStream(servePath).pipe(res);
   });
 
   app.use(express.json({ limit: '15mb' }));
@@ -967,21 +1408,65 @@ async function createServer() {
       typeof req.body?.displayName === 'string' && req.body.displayName.trim()
         ? req.body.displayName.trim().slice(0, 80)
         : '';
-    const rawHandle = typeof req.body?.handle === 'string' ? req.body.handle : '';
+    const rawHandle = typeof req.body?.handle === 'string' ? req.body.handle.trim() : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     const rawCountry = req.body?.countryCode as EligibleCountryCode;
-    const countryCode = VALID_COUNTRIES.has(rawCountry) ? rawCountry : 'CI';
-    const is18Plus = Boolean(req.body?.is18Plus);
+    const countryCode: EligibleCountryCode = VALID_COUNTRIES.has(rawCountry) ? rawCountry : 'CI';
+    const authMethod =
+      req.body?.authMethod === 'email'
+        ? 'email'
+        : req.body?.authMethod === 'phone'
+          ? 'phone'
+          : undefined;
+    const email = normalizeEmail(req.body?.email);
+    const phone = normalizePhone(req.body?.phone, countryCode);
+    const birthCheck = isAtLeast18FromBirthDate(req.body?.birthDate);
+    const is18Plus = birthCheck.valid ? birthCheck.isAdult : Boolean(req.body?.is18Plus);
 
     if (!displayName) {
       return res.status(400).json({ error: 'Veuillez saisir votre nom affiché.' });
     }
-    const handle = normalizeCreatorHandle(rawHandle);
-    if (handle.length < 3 || handle === '@nexora') {
+    if (authMethod === 'email' && !email) {
       return res.status(400).json({
-        error: 'Identifiant invalide (minimum 3 caractères, ex: @moncompte).',
+        error: 'Veuillez saisir une adresse e-mail valide (ex: nom@exemple.com).',
       });
     }
+    if (authMethod === 'phone' && !phone) {
+      return res.status(400).json({
+        error: 'Veuillez saisir un numéro de téléphone valide pour ce pays.',
+      });
+    }
+    if (req.body?.email && !email) {
+      return res.status(400).json({
+        error: 'Adresse e-mail invalide.',
+      });
+    }
+    if (req.body?.phone && !phone) {
+      return res.status(400).json({
+        error: 'Numéro de téléphone invalide (7 à 15 chiffres requis).',
+      });
+    }
+
+    let handle = '';
+    if (rawHandle) {
+      handle = normalizeCreatorHandle(rawHandle);
+      if (handle.length < 3 || handle === '@nexora') {
+        return res.status(400).json({
+          error: 'Identifiant invalide (minimum 3 caractères, ex: @moncompte).',
+        });
+      }
+    } else if (email || phone) {
+      const seed =
+        displayName ||
+        (email ? email.split('@')[0] : '') ||
+        (phone ? `user${phone.slice(-4)}` : 'createur');
+      handle = generateUniqueCreatorHandle(seed);
+    } else {
+      return res.status(400).json({
+        error: 'Renseignez un e-mail, un numéro de téléphone ou un identifiant @.',
+      });
+    }
+
     if (password.length < 6) {
       return res.status(400).json({
         error: 'Choisissez un mot de passe d’au moins 6 caractères pour protéger votre compte.',
@@ -989,7 +1474,7 @@ async function createServer() {
     }
     if (!is18Plus) {
       return res.status(400).json({
-        error: 'Vous devez confirmer avoir au moins 18 ans.',
+        error: 'Vous devez avoir au moins 18 ans pour créer un compte sur NEXORA.',
       });
     }
 
@@ -999,11 +1484,36 @@ async function createServer() {
           'Cet identifiant est déjà enregistré. Utilisez « Se connecter » avec votre mot de passe.',
       });
     }
+    if (
+      email &&
+      Object.values(cachedUsers.creators).some(
+        (acct) => acct.email && acct.email.toLowerCase() === email
+      )
+    ) {
+      return res.status(409).json({
+        error:
+          'Cette adresse e-mail est déjà utilisée. Connectez-vous avec votre mot de passe.',
+      });
+    }
+    if (
+      phone &&
+      Object.values(cachedUsers.creators).some(
+        (acct) => acct.phone && acct.phone === phone
+      )
+    ) {
+      return res.status(409).json({
+        error:
+          'Ce numéro de téléphone est déjà utilisé. Connectez-vous avec votre mot de passe.',
+      });
+    }
 
     const { salt, hash } = hashPassword(password);
     cachedUsers.creators[handle] = {
       handle,
       displayName,
+      email,
+      phone,
+      birthDate: birthCheck.clean,
       countryCode,
       is18Plus: true,
       isProfessional: false,
@@ -1020,6 +1530,8 @@ async function createServer() {
       displayName,
       handle,
       countryCode,
+      email,
+      phone,
       is18Plus: true,
       isProfessional: false,
       proCategory: 'Créateur vidéo',
@@ -1030,16 +1542,26 @@ async function createServer() {
     return res.json({ ok: true, user: sessionUser, token });
   });
 
-  // Creator login
+  // Creator login (supports @handle, email, or phone number)
   app.post('/api/auth/login', (req, res) => {
-    const rawHandle = typeof req.body?.handle === 'string' ? req.body.handle : '';
+    const rawIdentifier =
+      typeof req.body?.identifier === 'string' && req.body.identifier.trim()
+        ? req.body.identifier
+        : typeof req.body?.email === 'string' && req.body.email.trim()
+          ? req.body.email
+          : typeof req.body?.phone === 'string' && req.body.phone.trim()
+            ? req.body.phone
+            : typeof req.body?.handle === 'string'
+              ? req.body.handle
+              : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    const handle = normalizeCreatorHandle(rawHandle);
-    const existing = cachedUsers.creators[handle];
+    const rawCountry = req.body?.countryCode as EligibleCountryCode;
+    const countryCode = VALID_COUNTRIES.has(rawCountry) ? rawCountry : undefined;
+    const existing = findCreatorAccountByIdentifier(rawIdentifier, countryCode);
 
     if (!existing || !verifyPassword(password, existing.passwordSalt, existing.passwordHash)) {
       return res.status(401).json({
-        error: 'Identifiant ou mot de passe incorrect.',
+        error: 'E-mail, téléphone, identifiant ou mot de passe incorrect.',
       });
     }
 
@@ -1050,6 +1572,8 @@ async function createServer() {
       bio: existing.bio,
       avatarUrl: existing.avatarUrl,
       countryCode: existing.countryCode,
+      email: existing.email,
+      phone: existing.phone,
       is18Plus: existing.is18Plus,
       isProfessional: Boolean(existing.isProfessional),
       proCategory: existing.proCategory || 'Créateur vidéo',
@@ -1207,6 +1731,28 @@ async function createServer() {
       }
     }
 
+    let identityVerified = Boolean(authUser.identityVerified);
+    let identityDocType = authUser.identityDocType;
+    let identityVerifiedAt = authUser.identityVerifiedAt;
+    let monetizationNotifyEnabled = Boolean(authUser.monetizationNotifyEnabled);
+
+    if (typeof req.body?.identityVerified === 'boolean') {
+      identityVerified = req.body.identityVerified;
+    }
+    if (
+      req.body?.identityDocType === 'carte_identite' ||
+      req.body?.identityDocType === 'visa' ||
+      req.body?.identityDocType === 'passeport'
+    ) {
+      identityDocType = req.body.identityDocType;
+    }
+    if (typeof req.body?.identityVerifiedAt === 'string' && req.body.identityVerifiedAt.trim()) {
+      identityVerifiedAt = req.body.identityVerifiedAt.trim().slice(0, 40);
+    }
+    if (typeof req.body?.monetizationNotifyEnabled === 'boolean') {
+      monetizationNotifyEnabled = req.body.monetizationNotifyEnabled;
+    }
+
     if (authUser.role === 'creator' && cachedUsers.creators[authUser.handle]) {
       cachedUsers.creators[authUser.handle] = {
         ...cachedUsers.creators[authUser.handle],
@@ -1217,6 +1763,10 @@ async function createServer() {
         isProfessional,
         proCategory,
         isVerified,
+        identityVerified,
+        identityDocType,
+        identityVerifiedAt,
+        monetizationNotifyEnabled,
       };
       saveUsersToDisk(cachedUsers);
     } else if (authUser.role === 'owner') {
@@ -1283,6 +1833,10 @@ async function createServer() {
       isProfessional,
       proCategory,
       isVerified,
+      identityVerified,
+      identityDocType,
+      identityVerifiedAt,
+      monetizationNotifyEnabled,
     };
     const token = signSessionToken(updatedUser);
     setSessionCookie(req, res, token);
@@ -1296,12 +1850,28 @@ async function createServer() {
 
   // Shared Video Feed endpoints
   app.get('/api/feed', (req, res) => {
-    const actorKey = getActorKey(req, getAuthUser(req));
+    const authUser = getAuthUser(req);
+    const actorKey = getActorKey(req, authUser);
+    const actorFriends = new Set(
+      (cachedInteractions.userFriends?.[actorKey] || []).map((h) => h.toLowerCase())
+    );
     return res.json(
       cachedFeed
         .filter((v) => {
+          const authorLower = v.authorHandle.toLowerCase();
           if (v.visibility === 'private') {
-            return v.authorHandle.toLowerCase() === actorKey;
+            return authorLower === actorKey || authUser?.role === 'owner';
+          }
+          if (v.visibility === 'friends') {
+            const authorFriends = new Set(
+              (cachedInteractions.userFriends?.[authorLower] || []).map((h) => h.toLowerCase())
+            );
+            return (
+              authorLower === actorKey ||
+              authUser?.role === 'owner' ||
+              actorFriends.has(authorLower) ||
+              authorFriends.has(actorKey)
+            );
           }
           return true;
         })
@@ -3131,6 +3701,7 @@ async function createServer() {
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`NEXORA server running at http://0.0.0.0:${PORT}`);
+    void seedInitialSampleVideos();
   });
 }
 

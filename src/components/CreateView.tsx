@@ -446,7 +446,15 @@ export function CreateView({
     if (!streamRef.current) return;
     try {
       chunksRef.current = [];
-      const recorder = new MediaRecorder(streamRef.current);
+      let recorder: MediaRecorder;
+      try {
+        recorder = new MediaRecorder(streamRef.current, {
+          videoBitsPerSecond: 900_000,
+          audioBitsPerSecond: 64_000,
+        });
+      } catch {
+        recorder = new MediaRecorder(streamRef.current);
+      }
       recorder.ondataavailable = (ev) => {
         if (ev.data.size > 0) chunksRef.current.push(ev.data);
       };
@@ -459,7 +467,7 @@ export function CreateView({
         setPublishSheetOpen(true);
       };
       recorderRef.current = recorder;
-      recorder.start();
+      recorder.start(1000);
       setIsRecording(true);
       setRecordingSec(0);
     } catch {

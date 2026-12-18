@@ -1,19 +1,26 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Camera,
   Check,
   CheckCircle2,
   ChevronLeft,
+  Clapperboard,
   Eye,
   FileBadge2,
   IdCard,
   ShieldCheck,
+  TrendingUp,
   Upload,
   User,
   Users,
   Wallet,
 } from 'lucide-react';
-import { IdentityDocType, UserProfile } from '../types/nexora';
+import {
+  CreatorEarningsState,
+  IdentityDocType,
+  UserProfile,
+  VideoPost,
+} from '../types/nexora';
 import {
   formatLocalAmount,
   formatUsdAmount,
@@ -23,6 +30,8 @@ import {
 
 interface MonetizationViewProps {
   profile: UserProfile;
+  videos?: VideoPost[];
+  creatorLedger?: CreatorEarningsState;
   creatorBalanceUsd: number;
   onBack: () => void;
   onToggleNotify: () => void;
@@ -55,6 +64,8 @@ const DOC_OPTIONS: Array<{
 
 export function MonetizationView({
   profile,
+  videos = [],
+  creatorLedger,
   creatorBalanceUsd,
   onBack,
   onToggleNotify,
@@ -66,10 +77,29 @@ export function MonetizationView({
 
   const followersTarget = 10000;
   const viewsTarget = 100000;
+
+  const myVideos = useMemo(
+    () =>
+      videos.filter(
+        (v) => v.authorHandle.toLowerCase() === profile.handle.toLowerCase()
+      ),
+    [videos, profile.handle]
+  );
+
+  const eligibleVideos = useMemo(
+    () => myVideos.filter((v) => v.durationSec >= 60),
+    [myVideos]
+  );
+
+  const shortVideosCount = myVideos.length - eligibleVideos.length;
+
+  const realEligibleViews = eligibleVideos.reduce((s, v) => s + v.viewsCount, 0);
+  const countedMonthlyViews = Math.max(profile.monthlyViewsCount, realEligibleViews);
+
   const criteriaMet =
     profile.is18Plus &&
     profile.followersCount >= followersTarget &&
-    profile.monthlyViewsCount >= viewsTarget;
+    countedMonthlyViews >= viewsTarget;
 
   const followersPct = Math.min(
     100,
@@ -77,7 +107,7 @@ export function MonetizationView({
   );
   const viewsPct = Math.min(
     100,
-    Math.round((profile.monthlyViewsCount / viewsTarget) * 100)
+    Math.round((countedMonthlyViews / viewsTarget) * 100)
   );
 
   const [docType, setDocType] = useState<IdentityDocType>(
@@ -113,9 +143,21 @@ export function MonetizationView({
     onVerifyIdentity(docType, photoPreview);
   };
 
-  const estimatedEur = Math.round((profile.monthlyViewsCount / 1000) * 0.85);
+  const qualifiedTotalViews = useMemo(() => {
+    if (eligibleVideos.length === 0) {
+      return Math.round(countedMonthlyViews * 0.68);
+    }
+    const fromVideos = eligibleVideos.reduce(
+      (sum, v) => sum + Math.round(v.viewsCount * 0.68),
+      0
+    );
+    return Math.max(fromVideos, Math.round(countedMonthlyViews * 0.68));
+  }, [eligibleVideos, countedMonthlyViews]);
+
+  const rpmBaseEur = 0.85;
+  const estimatedEur = Math.round((qualifiedTotalViews / 1000) * rpmBaseEur * 100) / 100;
   const estimatedLocalLabel = formatLocalAmount(estimatedEur, country);
-  const ratePer1kLabel = formatLocalAmount(0.85, country);
+  const ratePer1kLabel = formatLocalAmount(rpmBaseEur, country);
 
   const docLabel =
     DOC_OPTIONS.find((d) => d.id === (profile.identityDocType ?? docType))
@@ -123,7 +165,7 @@ export function MonetizationView({
 
   return (
     <div className="min-h-[calc(100dvh-64px)] bg-white text-black pb-24 flex flex-col">
-      <header className="bg-white pt-3 pb-2 px-4 border-b border-neutral-100">
+      <header className="bg-white pt-3 pb-2 px-4 border-b border-neutral-100 sticky top-0 z-20">
         <div className="max-w-xl mx-auto flex items-center justify-between gap-2">
           <button
             type="button"
@@ -143,7 +185,7 @@ export function MonetizationView({
       </header>
 
       <div className="max-w-xl w-full mx-auto flex-1 px-5 sm:px-6 pt-7 pb-6 flex flex-col justify-between gap-8">
-        {/* ÉTAPE 1 : Tant que 10 000 abonnés et 100 000 vues ne sont pas atteints -> afficher simplement les critères */}
+        {/* ÉTAPE 1 : Critères d'éligibilité façon TikTok */}
         {!criteriaMet ? (
           <>
             <div className="space-y-8">
@@ -154,8 +196,7 @@ export function MonetizationView({
                 <p className="text-sm leading-relaxed text-neutral-500">
                   Si tu aimes créer des vidéos originales de plus d&apos;une
                   minute, le Programme de récompenses pour les créateurs peut
-                  t&apos;aider à augmenter tes revenus et à débloquer d&apos;autres
-                  opportunités.
+                  t&apos;aider à augmenter tes revenus grâce aux vues qualifiées et au RPM.
                 </p>
               </section>
 
@@ -175,7 +216,7 @@ export function MonetizationView({
                           Être âgé d&apos;au moins 18 ans
                         </span>
                         <span className="text-xs font-semibold text-emerald-600 shrink-0">
-                          Validé
+                          {profile.is18Plus ? 'Validé' : 'Requis'}
                         </span>
                       </div>
                     </div>
@@ -214,7 +255,7 @@ export function MonetizationView({
                           au cours des 30 derniers jours
                         </span>
                         <span className="text-xs font-mono-num font-bold text-neutral-700 shrink-0">
-                          {profile.monthlyViewsCount.toLocaleString('fr-FR')} / 100 000
+                          {countedMonthlyViews.toLocaleString('fr-FR')} / 100 000
                         </span>
                       </div>
                       <div className="h-1.5 w-full rounded-full bg-neutral-100 overflow-hidden">
@@ -223,6 +264,28 @@ export function MonetizationView({
                           style={{ width: `${viewsPct}%` }}
                         />
                       </div>
+                    </div>
+                  </li>
+
+                  <li className="flex items-start gap-3.5">
+                    <span className="w-6 h-6 mt-0.5 flex items-center justify-center text-black shrink-0">
+                      <ShieldCheck className="w-5 h-5" strokeWidth={2} />
+                    </span>
+                    <div className="flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-medium text-neutral-900 leading-snug">
+                          Compte en règle et contenu original (+1 min)
+                        </span>
+                        <span className="text-xs font-semibold text-emerald-600 shrink-0">
+                          Validé
+                        </span>
+                      </div>
+                      <p className="text-xs text-neutral-500 mt-1">
+                        {eligibleVideos.length} vidéo(s) de plus de 1 min publiée(s)
+                        {shortVideosCount > 0
+                          ? ` · ${shortVideosCount} vidéo(s) de moins de 1 min (non éligibles aux récompenses)`
+                          : ''}
+                      </p>
                     </div>
                   </li>
                 </ul>
@@ -259,7 +322,7 @@ export function MonetizationView({
             </div>
           </>
         ) : !profile.identityVerified ? (
-          /* ÉTAPE 2 : Dès que 10 000 abonnés et 100 000 vues sont remplis -> demande la photo d'identité */
+          /* ÉTAPE 2 : Vérification pièce d'identité */
           <form onSubmit={handleConfirmVerification} className="space-y-6">
             <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800 flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -383,8 +446,8 @@ export function MonetizationView({
             </button>
           </form>
         ) : (
-          /* ÉTAPE 3 : Identité vérifiée -> Rémunération active par vues + Retirer mes gains */
-          <div className="space-y-6">
+          /* ÉTAPE 3 : Tableau de bord TikTok Creator Rewards (RPM, Vues qualifiées, Vidéos +1 min) */
+          <div className="space-y-5">
             <section className="rounded-2xl bg-neutral-950 text-white p-6 space-y-4">
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#25F4EE]">
@@ -398,7 +461,7 @@ export function MonetizationView({
 
               <div>
                 <div className="text-xs text-neutral-400">
-                  Solde disponible · Paiements selon vos vues
+                  Solde disponible · Programme de récompenses
                 </div>
                 <div className="mt-1 font-display font-extrabold text-3xl font-mono-num">
                   {formatUsdAsLocal(creatorBalanceUsd, country.code)}{' '}
@@ -407,28 +470,86 @@ export function MonetizationView({
                   </span>
                 </div>
                 <div className="text-xs text-neutral-400 mt-1">
-                  Revenus estimés ce mois : {estimatedLocalLabel}
+                  Récompenses estimées sur 30 jours : {estimatedLocalLabel}
+                  {creatorLedger && creatorLedger.videoRewardsUsd > 0
+                    ? ` · Déjà crédité : ${formatUsdAmount(creatorLedger.videoRewardsUsd)}`
+                    : ''}
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 pt-3 border-t border-neutral-800 text-xs">
+              <div className="grid grid-cols-3 gap-3 pt-3 border-t border-neutral-800 text-xs">
                 <div>
                   <span className="text-neutral-400 block">
-                    Vues comptabilisées
+                    Vues qualifiées
                   </span>
                   <span className="font-mono-num font-bold text-sm text-white">
-                    {profile.monthlyViewsCount.toLocaleString('fr-FR')} vues
+                    {qualifiedTotalViews.toLocaleString('fr-FR')}
                   </span>
                 </div>
                 <div>
                   <span className="text-neutral-400 block">
-                    Taux par 1 000 vues
+                    RPM moyen / 1k
                   </span>
-                  <span className="font-mono-num font-bold text-sm text-white">
+                  <span className="font-mono-num font-bold text-sm text-[#25F4EE]">
                     {ratePer1kLabel}
                   </span>
                 </div>
+                <div>
+                  <span className="text-neutral-400 block">
+                    Vidéos +1 min
+                  </span>
+                  <span className="font-mono-num font-bold text-sm text-white">
+                    {eligibleVideos.length}
+                  </span>
+                </div>
               </div>
+            </section>
+
+            {/* TikTok Eligible Videos (+1 min) Breakdown */}
+            <section className="rounded-2xl border border-neutral-200 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="font-display font-bold text-sm text-neutral-950 inline-flex items-center gap-1.5">
+                  <TrendingUp className="w-4 h-4 text-[#FE2C55]" />
+                  <span>Vidéos éligibles (+1 min)</span>
+                </h3>
+                <span className="text-xs text-neutral-500 font-mono-num">
+                  {eligibleVideos.length} / {myVideos.length} vidéos
+                </span>
+              </div>
+
+              {eligibleVideos.length === 0 ? (
+                <p className="text-xs text-neutral-500 py-2">
+                  Publiez des vidéos d&apos;au moins 1 minute (≥ 60s) pour suivre leurs vues qualifiées (&gt;5s sur le fil Pour toi) et leur RPM ici.
+                </p>
+              ) : (
+                <div className="divide-y divide-neutral-100">
+                  {eligibleVideos.map((vid) => {
+                    const qViews = Math.round(vid.viewsCount * 0.68);
+                    const estUsd = Math.round((qViews / 1000) * 0.85 * 100) / 100;
+                    return (
+                      <div
+                        key={vid.id}
+                        className="py-2.5 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-neutral-950 truncate flex items-center gap-1.5">
+                            <Clapperboard className="w-3.5 h-3.5 text-[#FE2C55] shrink-0" />
+                            <span className="truncate">
+                              {vid.description || 'Vidéo +1 min'}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-neutral-500 font-mono-num mt-0.5">
+                            {qViews.toLocaleString('fr-FR')} vues qualifiées · RPM {ratePer1kLabel}
+                          </div>
+                        </div>
+                        <div className="text-xs font-mono-num font-bold text-emerald-700 shrink-0">
+                          +{formatUsdAsLocal(estUsd, country.code)}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </section>
 
             {profile.identityPhotoDataUrl && (

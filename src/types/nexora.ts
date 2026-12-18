@@ -166,10 +166,16 @@ export interface AuthSessionUser {
   bio?: string;
   avatarUrl?: string;
   countryCode: EligibleCountryCode;
+  email?: string;
+  phone?: string;
   is18Plus: boolean;
   isProfessional?: boolean;
   proCategory?: string;
   isVerified?: boolean;
+  identityVerified?: boolean;
+  identityDocType?: IdentityDocType;
+  identityVerifiedAt?: string;
+  monetizationNotifyEnabled?: boolean;
 }
 
 export interface CreatorDirectoryItem {
@@ -183,6 +189,7 @@ export interface CreatorDirectoryItem {
   isOwner?: boolean;
   followersCount: number;
   isFollowing: boolean;
+  isFollower?: boolean;
   isFriend: boolean;
 }
 
@@ -243,6 +250,8 @@ export interface UserProfile {
   bio: string;
   avatarUrl?: string;
   countryCode: EligibleCountryCode;
+  email?: string;
+  phone?: string;
   is18Plus: boolean;
   isProfessional?: boolean;
   proCategory?: string;
@@ -323,6 +332,22 @@ export interface OwnerLedgerState {
   history: OwnerHistoryItem[];
 }
 
+export type VideoQualityMode = 'auto' | 'high' | 'medium' | 'low';
+export type ResolvedVideoQuality = 'high' | 'medium' | 'low';
+export type PreloadStrategy = 'smart' | 'wifi_only' | 'off';
+
+export interface NetworkProfileState {
+  isOnline: boolean;
+  effectiveType: 'slow-2g' | '2g' | '3g' | '4g' | 'unknown';
+  downlinkMbps: number | null;
+  rttMs: number | null;
+  saveData: boolean;
+  resolvedQuality: ResolvedVideoQuality;
+  isSlowConnection: boolean;
+  shouldPreloadNext: boolean;
+  preloadDepth: 'full_prefetch' | 'initial_chunk' | 'poster_only' | 'none';
+}
+
 export interface AppSettings {
   privateAccount: boolean;
   showActivityStatus: boolean;
@@ -332,6 +357,10 @@ export interface AppSettings {
   messagesAudience: 'everyone' | 'friends' | 'off';
   autoPlayVideos: boolean;
   dataSaver: boolean;
+  lowBandwidthMode: boolean;
+  videoQuality: VideoQualityMode;
+  smartCacheEnabled: boolean;
+  preloadMode: PreloadStrategy;
   appLanguage: 'fr' | 'en' | 'es';
   screenTimeLimitMin: 0 | 40 | 60 | 90;
   notifications: {
@@ -343,5 +372,6 @@ export interface AppSettings {
   };
   blockedHandles: string[];
 }
+
 
 

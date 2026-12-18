@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { StoryItem, UserRole } from '../types/nexora';
 import { NexoraAvatarCrest, VerifiedBadge } from './NexoraLogo';
+import { buildAdaptiveMediaUrl } from '../utils/videoEngine';
 
 interface StoryViewerModalProps {
   stories: StoryItem[];
@@ -230,9 +231,11 @@ export function StoryViewerModal({
             <video
               key={current.id}
               ref={videoRef}
-              src={current.videoUrl}
+              src={buildAdaptiveMediaUrl(current.videoUrl, 'medium') || current.videoUrl}
+              poster={buildAdaptiveMediaUrl(current.videoUrl, 'low', { poster: true })}
               autoPlay
               playsInline
+              preload="auto"
               style={{ filter: current.filterCss }}
               onTimeUpdate={(e) => {
                 const el = e.currentTarget;

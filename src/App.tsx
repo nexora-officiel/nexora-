@@ -19,6 +19,7 @@ import {
   DraftPost,
   EligibleCountryCode,
   HomeFeedTab,
+  IdentityDocType,
   LiveRoomSummary,
   MessageThread,
   OwnerConfig,
@@ -41,7 +42,7 @@ import { RegistrationModal } from './components/RegistrationModal';
 import { BottomNavBar } from './components/BottomNavBar';
 import { HomeFeedView } from './components/HomeFeedView';
 import { ProfileView } from './components/ProfileView';
-import { StudioView } from './components/StudioView';
+import { StudioPanel, StudioView } from './components/StudioView';
 import { MonetizationView } from './components/MonetizationView';
 import { CreateView } from './components/CreateView';
 import { MessagesView } from './components/MessagesView';
@@ -61,6 +62,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { SettingsPrivacyView } from './components/SettingsPrivacyView';
 import { apiFetch, getAuthToken, setAuthToken } from './utils/apiClient';
 import { useLiveSocket } from './hooks/useLiveSocket';
+import { useNetworkProfile } from './hooks/useNetworkProfile';
 
 const STORAGE_KEYS = {
   profile: 'nexora_profile_v3',
@@ -80,6 +82,10 @@ const DEFAULT_APP_SETTINGS: AppSettings = {
   messagesAudience: 'everyone',
   autoPlayVideos: true,
   dataSaver: false,
+  lowBandwidthMode: false,
+  videoQuality: 'auto',
+  smartCacheEnabled: true,
+  preloadMode: 'smart',
   appLanguage: 'fr',
   screenTimeLimitMin: 0,
   notifications: {
@@ -153,6 +159,8 @@ export default function App() {
   );
 
   const [activeTab, setActiveTab] = useState<AppTab>('home');
+  const [studioInitialPanel, setStudioInitialPanel] = useState<StudioPanel>('overview');
+  const [studioInitialVideoId, setStudioInitialVideoId] = useState<string | null>(null);
   const [openEditProfileFromSettings, setOpenEditProfileFromSettings] = useState(false);
   const [settings, setSettings] = useState<AppSettings>(() => {
     const loaded = loadJson<Partial<AppSettings>>(STORAGE_KEYS.settings, DEFAULT_APP_SETTINGS);
@@ -198,6 +206,13 @@ export default function App() {
   } | null>(null);
 
   const liveSocket = useLiveSocket(true);
+  const { networkProfile, reportStall } = useNetworkProfile({
+    videoQuality: settings.videoQuality,
+    dataSaver: settings.dataSaver,
+    lowBandwidthMode: settings.lowBandwidthMode,
+    preloadMode: settings.preloadMode,
+    countryCode: profile.countryCode,
+  });
 
   useEffect(() => {
     try {
@@ -293,6 +308,8 @@ export default function App() {
             bio: data.sessionUser!.bio ?? prev.bio,
             avatarUrl: data.sessionUser!.avatarUrl ?? prev.avatarUrl,
             countryCode: data.sessionUser!.countryCode,
+            email: data.sessionUser!.email ?? prev.email,
+            phone: data.sessionUser!.phone ?? prev.phone,
             is18Plus: data.sessionUser!.is18Plus,
             isProfessional:
               data.sessionUser!.role === 'owner'
@@ -307,6 +324,15 @@ export default function App() {
               data.sessionUser!.role === 'owner'
                 ? true
                 : Boolean(data.sessionUser!.isVerified),
+            identityVerified:
+              data.sessionUser!.identityVerified ?? prev.identityVerified,
+            identityDocType:
+              data.sessionUser!.identityDocType ?? prev.identityDocType,
+            identityVerifiedAt:
+              data.sessionUser!.identityVerifiedAt ?? prev.identityVerifiedAt,
+            monetizationNotifyEnabled:
+              data.sessionUser!.monetizationNotifyEnabled ??
+              prev.monetizationNotifyEnabled,
           }));
         } else {
           setIsAuthenticated(false);
@@ -439,10 +465,16 @@ export default function App() {
     bio?: string;
     avatarUrl?: string;
     countryCode: EligibleCountryCode;
+    email?: string;
+    phone?: string;
     is18Plus: boolean;
     isProfessional?: boolean;
     proCategory?: string;
     isVerified?: boolean;
+    identityVerified?: boolean;
+    identityDocType?: IdentityDocType;
+    identityVerifiedAt?: string;
+    monetizationNotifyEnabled?: boolean;
     token?: string;
   }) => {
     const country = getCountryByCode(data.countryCode);
@@ -460,12 +492,18 @@ export default function App() {
       bio: data.bio ?? prev.bio,
       avatarUrl: data.avatarUrl,
       countryCode: data.countryCode,
+      email: data.email,
+      phone: data.phone,
       is18Plus: data.is18Plus,
       isProfessional: data.role === 'owner' ? true : Boolean(data.isProfessional),
       proCategory:
         data.proCategory ||
         (data.role === 'owner' ? 'Propriétaire & Fondateur' : 'Créateur vidéo'),
       isVerified: data.role === 'owner' ? true : Boolean(data.isVerified),
+      identityVerified: Boolean(data.identityVerified),
+      identityDocType: data.identityDocType ?? prev.identityDocType,
+      identityVerifiedAt: data.identityVerifiedAt ?? prev.identityVerifiedAt,
+      monetizationNotifyEnabled: Boolean(data.monetizationNotifyEnabled),
       preferredPaymentMethodId: country.paymentMethods[0].id,
     }));
     setAccountModalOpen(false);
@@ -483,10 +521,30 @@ export default function App() {
     setProfile((prev) => ({
       ...prev,
       role: 'creator',
+      email: undefined,
+      phone: undefined,
       isProfessional: false,
       isVerified: false,
+      identityVerified: false,
     }));
     setAccountModalOpen(true);
+  };
+
+  const openStudioVideoAnalytics = (videoId: string) => {
+    setStudioInitialPanel('content');
+    setStudioInitialVideoId(videoId);
+    setActiveTab('studio');
+  };
+
+  const handleBlockHandle = (handle: string) => {
+    const clean = handle.trim();
+    if (!clean) return;
+    setSettings((prev) => {
+      if (prev.blockedHandles.some((h) => h.toLowerCase() === clean.toLowerCase())) {
+        return prev;
+      }
+      return { ...prev, blockedHandles: [...prev.blockedHandles, clean] };
+    });
   };
 
   const handleToggleLike = (videoId: string) => {
@@ -1225,6 +1283,10 @@ export default function App() {
           isProfessional: patch.isProfessional,
           proCategory: patch.proCategory,
           isVerified: patch.isVerified,
+          identityVerified: patch.identityVerified,
+          identityDocType: patch.identityDocType,
+          identityVerifiedAt: patch.identityVerifiedAt,
+          monetizationNotifyEnabled: patch.monetizationNotifyEnabled,
         }),
       }).catch(() => null);
 
@@ -1663,8 +1725,25 @@ export default function App() {
             onStartLiveClick={() => handleStartLive('LIVE en direct sur NEXORA !')}
             onRequireAuth={() => setAccountModalOpen(true)}
             onViewVideo={handleViewVideo}
+            onOpenVideoAnalytics={openStudioVideoAnalytics}
+            blockedHandles={settings.blockedHandles}
+            onBlockHandle={handleBlockHandle}
             autoPlayVideos={settings.autoPlayVideos}
             dataSaver={settings.dataSaver}
+            lowBandwidthMode={settings.lowBandwidthMode}
+            videoQuality={settings.videoQuality}
+            smartCacheEnabled={settings.smartCacheEnabled}
+            networkProfile={networkProfile}
+            onChangeVideoQuality={(q) =>
+              setSettings((prev) => ({ ...prev, videoQuality: q }))
+            }
+            onToggleDataSaver={(enabled) =>
+              setSettings((prev) => ({ ...prev, dataSaver: enabled }))
+            }
+            onToggleLowBandwidth={(enabled) =>
+              setSettings((prev) => ({ ...prev, lowBandwidthMode: enabled }))
+            }
+            onReportStall={reportStall}
           />
         )}
 
@@ -1679,7 +1758,13 @@ export default function App() {
             people={people}
             ownerLedger={ownerLedger}
             isAuthenticated={isAuthenticated}
-            onOpenStudio={() => setActiveTab('studio')}
+            onOpenStudio={() => {
+              setStudioInitialPanel('overview');
+              setStudioInitialVideoId(null);
+              setActiveTab('studio');
+            }}
+            onOpenVideoAnalytics={openStudioVideoAnalytics}
+            onOpenRewards={() => setActiveTab('monetization')}
             onOpenOwnerEarnings={() => setActiveTab('owner_earnings')}
             onOpenOwnerConnect={() => setActiveTab('owner_connect')}
             onOpenCreatorEarnings={() => setActiveTab('creator_earnings')}
@@ -1706,6 +1791,7 @@ export default function App() {
             onDeleteDraft={handleDeleteDraft}
             onUpdateProfile={handleUpdateProfile}
             onToggleFollowHandle={handleToggleFollowHandle}
+            onToggleFriendHandle={handleToggleFriendHandle}
             onStartChatWithPerson={handleStartChatWithPerson}
           />
         )}
@@ -1713,8 +1799,18 @@ export default function App() {
         {activeTab === 'studio' && (
           <StudioView
             profile={profile}
+            videos={videos}
+            people={people}
+            liveRooms={liveSocket.rooms}
+            creatorLedger={creatorLedger}
             ownerLedger={ownerLedger}
             isAuthenticated={isAuthenticated}
+            initialPanel={studioInitialPanel}
+            initialVideoId={studioInitialVideoId}
+            onConsumeInitialRoute={() => {
+              setStudioInitialVideoId(null);
+              setStudioInitialPanel('overview');
+            }}
             onRequireAuth={() => setAccountModalOpen(true)}
             onBack={() => setActiveTab('profile')}
             onOpenRewards={() => setActiveTab('monetization')}
@@ -1725,20 +1821,28 @@ export default function App() {
               setUserPayModal({ open: true, category })
             }
             onUpdateProfile={handleUpdateProfile}
+            onSelectVideo={(videoId) => {
+              setFocusedVideoId(videoId);
+              setHomeFeedTab('Pour toi');
+              setActiveTab('home');
+            }}
+            onToggleFollowHandle={handleToggleFollowHandle}
+            onToggleFriendHandle={handleToggleFriendHandle}
+            onStartChatWithPerson={handleStartChatWithPerson}
           />
         )}
 
         {activeTab === 'monetization' && (
           <MonetizationView
             profile={profile}
+            videos={videos}
+            creatorLedger={creatorLedger}
             creatorBalanceUsd={creatorLedger.balanceUsd}
             onBack={() => setActiveTab('studio')}
-            onToggleNotify={() =>
-              setProfile((prev) => ({
-                ...prev,
-                monetizationNotifyEnabled: !prev.monetizationNotifyEnabled,
-              }))
-            }
+            onToggleNotify={() => {
+              const nextNotify = !profile.monetizationNotifyEnabled;
+              void handleUpdateProfile({ monetizationNotifyEnabled: nextNotify });
+            }}
             onSimulateCriteriaReached={() =>
               setProfile((prev) => ({
                 ...prev,
@@ -1747,13 +1851,12 @@ export default function App() {
               }))
             }
             onVerifyIdentity={(docType, photoDataUrl) => {
-              setProfile((prev) => ({
-                ...prev,
+              void handleUpdateProfile({
                 identityVerified: true,
                 identityDocType: docType,
                 identityPhotoDataUrl: photoDataUrl,
                 identityVerifiedAt: "Aujourd'hui",
-              }));
+              });
               if (
                 creatorLedger.videoRewardsUsd === 0 &&
                 profile.monthlyViewsCount > 0 &&
@@ -1886,6 +1989,7 @@ export default function App() {
           <SettingsPrivacyView
             profile={profile}
             settings={settings}
+            networkProfile={networkProfile}
             isAuthenticated={isAuthenticated}
             onBack={() => setActiveTab('profile')}
             onUpdateSettings={(patch) =>

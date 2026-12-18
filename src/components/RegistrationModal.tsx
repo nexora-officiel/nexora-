@@ -1,14 +1,20 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Calendar,
+  ChevronDown,
   Eye,
   EyeOff,
+  Globe,
   Lock,
+  Mail,
+  Phone,
   ShieldCheck,
   User,
   UserPlus,
   X,
 } from 'lucide-react';
-import { EligibleCountryCode, UserRole } from '../types/nexora';
+import { EligibleCountryCode, IdentityDocType, UserRole } from '../types/nexora';
+import { ELIGIBLE_COUNTRIES, getCountryByCode } from '../data/countriesAndPayments';
 import { NexoraWordmark } from './NexoraLogo';
 import { PWAInstallButton } from './PWAInstallButton';
 import { apiFetch, setAuthToken } from '../utils/apiClient';
@@ -26,12 +32,65 @@ interface RegistrationModalProps {
     bio?: string;
     avatarUrl?: string;
     countryCode: EligibleCountryCode;
+    email?: string;
+    phone?: string;
     is18Plus: boolean;
     isProfessional?: boolean;
     proCategory?: string;
     isVerified?: boolean;
+    identityVerified?: boolean;
+    identityDocType?: IdentityDocType;
+    identityVerifiedAt?: string;
+    monetizationNotifyEnabled?: boolean;
     token?: string;
   }) => void;
+}
+
+const REGION_FILTERS = [
+  { id: 'ALL', label: 'Toutes régions' },
+  { id: 'Afrique de l’Ouest', label: 'Afrique de l’Ouest' },
+  { id: 'Afrique Centrale', label: 'Afrique Centrale' },
+  { id: 'Afrique du Nord', label: 'Afrique du Nord' },
+  { id: 'Europe', label: 'Europe' },
+  { id: 'AMERICAS', label: 'Amériques' },
+] as const;
+
+const MONTHS_FR = [
+  { value: '01', label: 'Janvier' },
+  { value: '02', label: 'Février' },
+  { value: '03', label: 'Mars' },
+  { value: '04', label: 'Avril' },
+  { value: '05', label: 'Mai' },
+  { value: '06', label: 'Juin' },
+  { value: '07', label: 'Juillet' },
+  { value: '08', label: 'Août' },
+  { value: '09', label: 'Septembre' },
+  { value: '10', label: 'Octobre' },
+  { value: '11', label: 'Novembre' },
+  { value: '12', label: 'Décembre' },
+];
+
+function computeAgeFromParts(yearStr: string, monthStr: string, dayStr: string): number {
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  const day = Number(dayStr);
+  if (!year || !month || !day) return 0;
+  const now = new Date();
+  let age = now.getFullYear() - year;
+  const mDiff = now.getMonth() + 1 - month;
+  if (mDiff < 0 || (mDiff === 0 && now.getDate() < day)) {
+    age -= 1;
+  }
+  return age;
+}
+
+function suggestHandleFromName(name: string): string {
+  const cleaned = name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9._]/g, '');
+  return cleaned.length >= 2 ? `@${cleaned.slice(0, 22)}` : '@moncompte';
 }
 
 export function RegistrationModal({
@@ -44,20 +103,61 @@ export function RegistrationModal({
 }: RegistrationModalProps) {
   const [loginMode, setLoginMode] = useState<'creator' | 'owner'>('creator');
   const [creatorAction, setCreatorAction] = useState<'register' | 'login'>('register');
+  const [authMethod, setAuthMethod] = useState<'phone' | 'email'>('phone');
+
+  const [selectedCountry, setSelectedCountry] = useState<EligibleCountryCode>(initialCountry);
+  const [regionFilter, setRegionFilter] = useState<string>('ALL');
+  const [countryPickerOpen, setCountryPickerOpen] = useState(false);
+
   const [displayName, setDisplayName] = useState(
     initialDisplayName === 'NEXORA' ? '' : initialDisplayName
   );
   const [handle, setHandle] = useState(
     initialHandle === '@comtenu1234' ? '' : initialHandle
   );
+  const [email, setEmail] = useState('');
+  const [phoneInput, setPhoneInput] = useState('');
+  const [loginIdentifier, setLoginIdentifier] = useState('');
+
+  const [birthDay, setBirthDay] = useState('15');
+  const [birthMonth, setBirthMonth] = useState('06');
+  const [birthYear, setBirthYear] = useState('2000');
+
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [ownerEmail, setOwnerEmail] = useState('');
   const [ownerClaimed, setOwnerClaimed] = useState<boolean | null>(null);
-  const [selectedCountry] = useState<EligibleCountryCode>(initialCountry);
-  const [is18Plus, setIs18Plus] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [verifying, setVerifying] = useState(false);
+
+  const activeCountry = useMemo(
+    () => getCountryByCode(selectedCountry),
+    [selectedCountry]
+  );
+
+  const filteredCountries = useMemo(() => {
+    if (regionFilter === 'ALL') return ELIGIBLE_COUNTRIES;
+    if (regionFilter === 'AMERICAS') {
+      return ELIGIBLE_COUNTRIES.filter(
+        (c) => c.region === 'Amérique du Nord' || c.region === 'Amérique du Sud'
+      );
+    }
+    return ELIGIBLE_COUNTRIES.filter((c) => c.region === regionFilter);
+  }, [regionFilter]);
+
+  const birthYears = useMemo(() => {
+    const currentYear = new Date().getFullYear();
+    const list: number[] = [];
+    for (let y = currentYear - 13; y >= 1945; y -= 1) {
+      list.push(y);
+    }
+    return list;
+  }, []);
+
+  const computedAge = useMemo(
+    () => computeAgeFromParts(birthYear, birthMonth, birthDay),
+    [birthYear, birthMonth, birthDay]
+  );
 
   useEffect(() => {
     let active = true;
@@ -73,6 +173,12 @@ export function RegistrationModal({
       active = false;
     };
   }, []);
+
+  const handleSelectCountry = (code: EligibleCountryCode) => {
+    setSelectedCountry(code);
+    setCountryPickerOpen(false);
+    setErrorMsg('');
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -142,12 +248,6 @@ export function RegistrationModal({
       return;
     }
 
-    const rawHandle = handle.trim();
-    const cleanHandle = rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`;
-    if (cleanHandle.length < 3) {
-      setErrorMsg('Veuillez saisir un identifiant valide (ex: @moncompte).');
-      return;
-    }
     if (password.length < 6) {
       setErrorMsg('Le mot de passe doit contenir au moins 6 caractères.');
       return;
@@ -158,8 +258,46 @@ export function RegistrationModal({
         setErrorMsg('Veuillez saisir votre nom affiché.');
         return;
       }
-      if (!is18Plus) {
-        setErrorMsg('Vous devez confirmer avoir au moins 18 ans.');
+      if (computedAge < 18) {
+        setErrorMsg('Vous devez avoir au moins 18 ans pour créer un compte NEXORA.');
+        return;
+      }
+      if (authMethod === 'email') {
+        const cleanEmail = email.trim().toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+          setErrorMsg('Veuillez saisir une adresse e-mail valide (ex: nom@exemple.com).');
+          return;
+        }
+      } else {
+        const digits = phoneInput.replace(/\D/g, '');
+        if (digits.length < 6) {
+          setErrorMsg(
+            `Veuillez saisir votre numéro de téléphone (${activeCountry.dialCode}).`
+          );
+          return;
+        }
+      }
+      const trimmedHandle = handle.trim();
+      if (trimmedHandle) {
+        const withAt = trimmedHandle.startsWith('@')
+          ? trimmedHandle
+          : `@${trimmedHandle}`;
+        if (withAt.length < 3) {
+          setErrorMsg('Identifiant trop court (minimum 2 caractères après @).');
+          return;
+        }
+      }
+    } else {
+      if (authMethod === 'phone') {
+        const digits = phoneInput.replace(/\D/g, '');
+        if (digits.length < 6) {
+          setErrorMsg(
+            `Entrez votre numéro de téléphone (${activeCountry.dialCode}).`
+          );
+          return;
+        }
+      } else if (!loginIdentifier.trim()) {
+        setErrorMsg('Entrez votre adresse e-mail ou votre @identifiant.');
         return;
       }
     }
@@ -168,17 +306,30 @@ export function RegistrationModal({
     try {
       const endpoint =
         creatorAction === 'register' ? '/api/auth/register' : '/api/auth/login';
+
+      const formattedPhone = phoneInput.trim().startsWith('+')
+        ? phoneInput.trim()
+        : `${activeCountry.dialCode}${phoneInput.replace(/\D/g, '')}`;
+
       const payload =
         creatorAction === 'register'
           ? {
+              authMethod,
               displayName: displayName.trim(),
-              handle: cleanHandle,
-              password,
+              handle: handle.trim() || undefined,
+              email: authMethod === 'email' ? email.trim().toLowerCase() : undefined,
+              phone: authMethod === 'phone' ? formattedPhone : undefined,
+              birthDate: `${birthYear}-${birthMonth}-${birthDay}`,
               countryCode: selectedCountry,
-              is18Plus,
+              is18Plus: computedAge >= 18,
+              password,
             }
           : {
-              handle: cleanHandle,
+              identifier:
+                authMethod === 'phone'
+                  ? formattedPhone
+                  : loginIdentifier.trim(),
+              countryCode: selectedCountry,
               password,
             };
 
@@ -197,10 +348,16 @@ export function RegistrationModal({
           bio?: string;
           avatarUrl?: string;
           countryCode: EligibleCountryCode;
+          email?: string;
+          phone?: string;
           is18Plus: boolean;
           isProfessional?: boolean;
           proCategory?: string;
           isVerified?: boolean;
+          identityVerified?: boolean;
+          identityDocType?: IdentityDocType;
+          identityVerifiedAt?: string;
+          monetizationNotifyEnabled?: boolean;
         };
       } | null;
 
@@ -209,7 +366,7 @@ export function RegistrationModal({
           data?.error ||
             (creatorAction === 'register'
               ? 'Impossible de créer ce compte.'
-              : 'Identifiant ou mot de passe incorrect.')
+              : 'E-mail, téléphone, identifiant ou mot de passe incorrect.')
         );
         return;
       }
@@ -222,10 +379,16 @@ export function RegistrationModal({
         bio: data.user.bio,
         avatarUrl: data.user.avatarUrl,
         countryCode: data.user.countryCode,
+        email: data.user.email,
+        phone: data.user.phone,
         is18Plus: data.user.is18Plus,
         isProfessional: Boolean(data.user.isProfessional),
         proCategory: data.user.proCategory,
         isVerified: Boolean(data.user.isVerified),
+        identityVerified: Boolean(data.user.identityVerified),
+        identityDocType: data.user.identityDocType,
+        identityVerifiedAt: data.user.identityVerifiedAt,
+        monetizationNotifyEnabled: Boolean(data.user.monetizationNotifyEnabled),
         token: data.token,
       });
     } catch {
@@ -236,9 +399,9 @@ export function RegistrationModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-      <div className="w-full max-w-2xl bg-white text-neutral-950 rounded-3xl overflow-hidden shadow-2xl border border-neutral-200 my-auto">
-        <div className="px-5 sm:px-6 py-4 sm:py-5 border-b border-neutral-100 flex items-center justify-between gap-2">
+    <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto">
+      <div className="w-full max-w-2xl bg-white text-neutral-950 rounded-3xl overflow-hidden shadow-2xl border border-neutral-200 my-auto max-h-[94vh] flex flex-col">
+        <div className="px-5 sm:px-6 py-3.5 sm:py-4 border-b border-neutral-100 flex items-center justify-between gap-2 shrink-0">
           <NexoraWordmark />
           <div className="flex items-center gap-2">
             <PWAInstallButton compact />
@@ -255,7 +418,10 @@ export function RegistrationModal({
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4 sm:space-y-5">
+        <form
+          onSubmit={handleSubmit}
+          className="p-4 sm:p-6 space-y-4 overflow-y-auto"
+        >
           {/* Sélecteur de type de compte : Créateur vs Propriétaire */}
           <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-neutral-100">
             <button
@@ -353,15 +519,18 @@ export function RegistrationModal({
             </div>
           ) : (
             <>
+              {/* En-tête Inscription / Connexion */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h1 className="text-xl sm:text-2xl font-display font-bold tracking-tight text-neutral-950">
                     {creatorAction === 'register'
-                      ? 'Créer un compte Créateur'
-                      : 'Connexion Créateur'}
+                      ? 'Inscription sur NEXORA'
+                      : 'Connexion à NEXORA'}
                   </h1>
                   <p className="text-xs sm:text-sm text-neutral-600 mt-0.5">
-                    Publiez des vidéos, lancez des LIVE et gérez vos publications en sécurité.
+                    {creatorAction === 'register'
+                      ? 'Choisissez votre région et créez votre compte avec téléphone ou e-mail.'
+                      : 'Connectez-vous avec votre téléphone, e-mail ou @identifiant.'}
                   </p>
                 </div>
                 <div className="inline-flex rounded-xl bg-neutral-100 p-1">
@@ -397,45 +566,316 @@ export function RegistrationModal({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {creatorAction === 'register' && (
-                  <div>
-                    <label
-                      htmlFor="reg-name"
-                      className="block text-xs font-semibold text-neutral-700 mb-1.5"
-                    >
-                      Nom affiché
-                    </label>
-                    <input
-                      id="reg-name"
-                      type="text"
-                      value={displayName}
-                      onChange={(e) => setDisplayName(e.target.value)}
-                      className="w-full h-11 px-3.5 rounded-xl border border-neutral-300 bg-neutral-50 text-base sm:text-sm font-medium focus:outline-none focus:border-black"
-                      placeholder="Ex: Moussa Foot"
+              {/* Sélecteur de Pays / Région façon TikTok */}
+              <div className="rounded-2xl border border-neutral-200 bg-neutral-50/80 p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-neutral-800 inline-flex items-center gap-1.5">
+                    <Globe className="w-3.5 h-3.5 text-[#FE2C55]" />
+                    Pays / Région du compte
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCountryPickerOpen((v) => !v)}
+                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white border border-neutral-300 hover:border-black text-xs font-bold text-neutral-950 transition-colors cursor-pointer"
+                  >
+                    <span className="text-base leading-none">{activeCountry.flag}</span>
+                    <span>{activeCountry.name}</span>
+                    <span className="text-neutral-500 font-semibold">
+                      ({activeCountry.dialCode})
+                    </span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 text-neutral-500 transition-transform ${
+                        countryPickerOpen ? 'rotate-180' : ''
+                      }`}
                     />
-                  </div>
+                  </button>
+                </div>
+
+                {!countryPickerOpen && (
+                  <p className="text-[11px] text-neutral-500 flex items-center justify-between">
+                    <span>
+                      Région : <strong className="text-neutral-800">{activeCountry.region}</strong> · Devise :{' '}
+                      <strong className="text-neutral-800">{activeCountry.currencySymbol}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setCountryPickerOpen(true)}
+                      className="text-[#FE2C55] font-bold hover:underline cursor-pointer"
+                    >
+                      Changer de région
+                    </button>
+                  </p>
                 )}
 
-                <div className={creatorAction === 'login' ? 'sm:col-span-2' : ''}>
-                  <label
-                    htmlFor="reg-handle"
-                    className="block text-xs font-semibold text-neutral-700 mb-1.5"
-                  >
-                    Identifiant créateur
-                  </label>
-                  <input
-                    id="reg-handle"
-                    type="text"
-                    autoComplete="username"
-                    value={handle}
-                    onChange={(e) => setHandle(e.target.value)}
-                    className="w-full h-11 px-3.5 rounded-xl border border-neutral-300 bg-neutral-50 text-base sm:text-sm font-medium focus:outline-none focus:border-black"
-                    placeholder="@moncompte"
-                  />
-                </div>
+                {countryPickerOpen && (
+                  <div className="space-y-2.5 pt-1 border-t border-neutral-200">
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                      {REGION_FILTERS.map((rf) => (
+                        <button
+                          key={rf.id}
+                          type="button"
+                          onClick={() => setRegionFilter(rf.id)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                            regionFilter === rf.id
+                              ? 'bg-black text-white'
+                              : 'bg-white border border-neutral-200 text-neutral-700 hover:border-neutral-400'
+                          }`}
+                        >
+                          {rf.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-44 overflow-y-auto pr-1">
+                      {filteredCountries.map((country) => {
+                        const isSelected = country.code === selectedCountry;
+                        return (
+                          <button
+                            key={country.code}
+                            type="button"
+                            onClick={() => handleSelectCountry(country.code)}
+                            className={`flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-xl border text-left transition-all cursor-pointer ${
+                              isSelected
+                                ? 'bg-black text-white border-black'
+                                : 'bg-white text-neutral-900 border-neutral-200 hover:border-neutral-400'
+                            }`}
+                          >
+                            <span className="flex items-center gap-1.5 min-w-0">
+                              <span className="text-base leading-none shrink-0">
+                                {country.flag}
+                              </span>
+                              <span className="text-xs font-semibold truncate">
+                                {country.name}
+                              </span>
+                            </span>
+                            <span
+                              className={`text-[11px] font-bold shrink-0 ${
+                                isSelected ? 'text-[#25F4EE]' : 'text-neutral-500'
+                              }`}
+                            >
+                              {country.dialCode}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
 
+              {/* Onglets TikTok : Téléphone vs E-mail */}
+              <div className="border-b border-neutral-200 grid grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMethod('phone');
+                    setErrorMsg('');
+                  }}
+                  className={`py-2.5 text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
+                    authMethod === 'phone'
+                      ? 'border-black text-black'
+                      : 'border-transparent text-neutral-500 hover:text-neutral-800'
+                  }`}
+                >
+                  <Phone className="w-3.5 h-3.5" />
+                  <span>Téléphone</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMethod('email');
+                    setErrorMsg('');
+                  }}
+                  className={`py-2.5 text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
+                    authMethod === 'email'
+                      ? 'border-black text-black'
+                      : 'border-transparent text-neutral-500 hover:text-neutral-800'
+                  }`}
+                >
+                  <Mail className="w-3.5 h-3.5" />
+                  <span>
+                    {creatorAction === 'register'
+                      ? 'E-mail'
+                      : 'E-mail / @Identifiant'}
+                  </span>
+                </button>
+              </div>
+
+              {/* Champ principal Téléphone ou E-mail */}
+              {authMethod === 'phone' ? (
+                <div>
+                  <label
+                    htmlFor="reg-phone"
+                    className="block text-xs font-semibold text-neutral-700 mb-1.5"
+                  >
+                    Numéro de téléphone ({activeCountry.name})
+                  </label>
+                  <div className="flex items-stretch gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setCountryPickerOpen((v) => !v)}
+                      title="Changer d’indicatif pays"
+                      className="h-11 px-3 rounded-xl border border-neutral-300 bg-neutral-100 hover:bg-neutral-200 flex items-center gap-1.5 text-xs font-bold text-neutral-900 shrink-0 cursor-pointer"
+                    >
+                      <span className="text-base leading-none">{activeCountry.flag}</span>
+                      <span>{activeCountry.dialCode}</span>
+                      <ChevronDown className="w-3 h-3 text-neutral-500" />
+                    </button>
+                    <input
+                      id="reg-phone"
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="tel-national"
+                      value={phoneInput}
+                      onChange={(e) => setPhoneInput(e.target.value)}
+                      placeholder="Ex: 07 00 00 00 00"
+                      className="w-full h-11 px-3.5 rounded-xl border border-neutral-300 bg-neutral-50 text-base sm:text-sm font-medium focus:outline-none focus:border-black focus:bg-white"
+                    />
+                  </div>
+                </div>
+              ) : creatorAction === 'register' ? (
+                <div>
+                  <label
+                    htmlFor="reg-email"
+                    className="block text-xs font-semibold text-neutral-700 mb-1.5"
+                  >
+                    Adresse e-mail
+                  </label>
+                  <input
+                    id="reg-email"
+                    type="email"
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="nom@exemple.com"
+                    className="w-full h-11 px-3.5 rounded-xl border border-neutral-300 bg-neutral-50 text-base sm:text-sm font-medium focus:outline-none focus:border-black focus:bg-white"
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label
+                    htmlFor="login-identifier"
+                    className="block text-xs font-semibold text-neutral-700 mb-1.5"
+                  >
+                    E-mail ou nom d’utilisateur (@identifiant)
+                  </label>
+                  <input
+                    id="login-identifier"
+                    type="text"
+                    autoComplete="username"
+                    value={loginIdentifier}
+                    onChange={(e) => setLoginIdentifier(e.target.value)}
+                    placeholder="nom@exemple.com ou @moncompte"
+                    className="w-full h-11 px-3.5 rounded-xl border border-neutral-300 bg-neutral-50 text-base sm:text-sm font-medium focus:outline-none focus:border-black focus:bg-white"
+                  />
+                </div>
+              )}
+
+              {/* Champs complémentaires en mode Inscription */}
+              {creatorAction === 'register' && (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor="reg-name"
+                        className="block text-xs font-semibold text-neutral-700 mb-1.5"
+                      >
+                        Nom affiché
+                      </label>
+                      <input
+                        id="reg-name"
+                        type="text"
+                        value={displayName}
+                        onChange={(e) => setDisplayName(e.target.value)}
+                        className="w-full h-11 px-3.5 rounded-xl border border-neutral-300 bg-neutral-50 text-base sm:text-sm font-medium focus:outline-none focus:border-black focus:bg-white"
+                        placeholder="Ex: Moussa Foot"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="reg-handle"
+                        className="block text-xs font-semibold text-neutral-700 mb-1.5"
+                      >
+                        Nom d’utilisateur @ <span className="text-neutral-400 font-normal">(optionnel)</span>
+                      </label>
+                      <input
+                        id="reg-handle"
+                        type="text"
+                        autoComplete="username"
+                        value={handle}
+                        onChange={(e) => setHandle(e.target.value)}
+                        className="w-full h-11 px-3.5 rounded-xl border border-neutral-300 bg-neutral-50 text-base sm:text-sm font-medium focus:outline-none focus:border-black focus:bg-white"
+                        placeholder={
+                          displayName.trim()
+                            ? suggestHandleFromName(displayName)
+                            : '@moncompte'
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  {/* Date de naissance façon TikTok */}
+                  <div>
+                    <span className="block text-xs font-semibold text-neutral-700 mb-1.5 inline-flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-neutral-600" />
+                      Quelle est ta date de naissance ?
+                    </span>
+                    <div className="grid grid-cols-3 gap-2">
+                      <select
+                        aria-label="Jour de naissance"
+                        value={birthDay}
+                        onChange={(e) => setBirthDay(e.target.value)}
+                        className="h-10 px-2.5 rounded-xl border border-neutral-300 bg-neutral-50 text-xs sm:text-sm font-medium focus:outline-none focus:border-black"
+                      >
+                        {Array.from({ length: 31 }, (_, idx) => {
+                          const val = String(idx + 1).padStart(2, '0');
+                          return (
+                            <option key={val} value={val}>
+                              {idx + 1}
+                            </option>
+                          );
+                        })}
+                      </select>
+
+                      <select
+                        aria-label="Mois de naissance"
+                        value={birthMonth}
+                        onChange={(e) => setBirthMonth(e.target.value)}
+                        className="h-10 px-2.5 rounded-xl border border-neutral-300 bg-neutral-50 text-xs sm:text-sm font-medium focus:outline-none focus:border-black"
+                      >
+                        {MONTHS_FR.map((m) => (
+                          <option key={m.value} value={m.value}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+
+                      <select
+                        aria-label="Année de naissance"
+                        value={birthYear}
+                        onChange={(e) => setBirthYear(e.target.value)}
+                        className="h-10 px-2.5 rounded-xl border border-neutral-300 bg-neutral-50 text-xs sm:text-sm font-medium focus:outline-none focus:border-black"
+                      >
+                        {birthYears.map((y) => (
+                          <option key={y} value={String(y)}>
+                            {y}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <p className="text-[11px] text-neutral-500 mt-1 flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-neutral-700 shrink-0" />
+                      <span>
+                        {computedAge >= 18
+                          ? `Âge vérifié (${computedAge} ans) · Ton anniversaire ne sera pas affiché publiquement.`
+                          : 'Vous devez avoir au moins 18 ans pour vous inscrire sur NEXORA.'}
+                      </span>
+                    </p>
+                  </div>
+                </>
+              )}
+
+              {/* Mot de passe */}
               <div>
                 <label
                   htmlFor="reg-password"
@@ -455,7 +895,7 @@ export function RegistrationModal({
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full h-11 pl-3.5 pr-11 rounded-xl border border-neutral-300 bg-neutral-50 text-base sm:text-sm font-medium focus:outline-none focus:border-black"
+                    className="w-full h-11 pl-3.5 pr-11 rounded-xl border border-neutral-300 bg-neutral-50 text-base sm:text-sm font-medium focus:outline-none focus:border-black focus:bg-white"
                   />
                   <button
                     type="button"
@@ -467,21 +907,6 @@ export function RegistrationModal({
                   </button>
                 </div>
               </div>
-
-              {creatorAction === 'register' && (
-                <label className="flex items-center gap-3 cursor-pointer select-none pt-1">
-                  <input
-                    type="checkbox"
-                    checked={is18Plus}
-                    onChange={(e) => setIs18Plus(e.target.checked)}
-                    className="w-4 h-4 accent-black rounded"
-                  />
-                  <span className="text-xs text-neutral-700 flex items-center gap-1.5">
-                    <ShieldCheck className="w-4 h-4 text-neutral-900 shrink-0" />
-                    Je confirme avoir au moins 18 ans.
-                  </span>
-                </label>
-              )}
             </>
           )}
 
@@ -494,7 +919,7 @@ export function RegistrationModal({
           <button
             type="submit"
             disabled={verifying}
-            className="w-full h-12 rounded-xl bg-black hover:bg-neutral-900 disabled:opacity-50 text-white font-semibold text-sm transition-colors cursor-pointer"
+            className="w-full h-12 rounded-xl bg-[#FE2C55] hover:bg-[#e52349] disabled:opacity-50 text-white font-bold text-sm transition-colors cursor-pointer"
           >
             {verifying
               ? 'Vérification...'
@@ -503,8 +928,8 @@ export function RegistrationModal({
                   ? 'Créer et activer le compte Propriétaire'
                   : 'Se connecter en tant que Propriétaire'
                 : creatorAction === 'register'
-                  ? 'Créer mon compte Créateur'
-                  : 'Se connecter en tant que Créateur'}
+                  ? 'Créer mon compte'
+                  : 'Se connecter'}
           </button>
         </form>
       </div>

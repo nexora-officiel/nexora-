@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
+  BarChart3,
   Bookmark,
   Briefcase,
   Camera,
@@ -26,6 +27,7 @@ import {
   ShoppingBag,
   Sparkles,
   Trash2,
+  UserCheck,
   UserMinus,
   Users,
   Wallet,
@@ -41,6 +43,7 @@ import {
   VideoPost,
 } from '../types/nexora';
 import { NexoraAvatarCrest, VerifiedBadge } from './NexoraLogo';
+import { buildAdaptiveMediaUrl } from '../utils/videoEngine';
 import { PWAInstallButton } from './PWAInstallButton';
 import { apiFetch } from '../utils/apiClient';
 import {
@@ -59,6 +62,8 @@ interface ProfileViewProps {
   ownerLedger?: OwnerLedgerState;
   isAuthenticated: boolean;
   onOpenStudio: () => void;
+  onOpenVideoAnalytics?: (videoId: string) => void;
+  onOpenRewards?: () => void;
   onOpenOwnerEarnings: () => void;
   onOpenOwnerConnect?: () => void;
   onOpenCreatorEarnings: () => void;
@@ -76,6 +81,7 @@ interface ProfileViewProps {
   onDeleteDraft: (draftId: string) => void;
   onUpdateProfile: (patch: Partial<UserProfile>) => Promise<void> | void;
   onToggleFollowHandle?: (handle: string, followed: boolean) => void;
+  onToggleFriendHandle?: (handle: string, isFriend: boolean) => void;
   onStartChatWithPerson?: (person: CreatorDirectoryItem) => void;
 }
 
@@ -90,6 +96,8 @@ export function ProfileView({
   ownerLedger,
   isAuthenticated,
   onOpenStudio,
+  onOpenVideoAnalytics,
+  onOpenRewards,
   onOpenOwnerEarnings,
   onOpenOwnerConnect,
   onOpenCreatorEarnings,
@@ -107,11 +115,12 @@ export function ProfileView({
   onDeleteDraft,
   onUpdateProfile,
   onToggleFollowHandle,
+  onToggleFriendHandle,
   onStartChatWithPerson,
 }: ProfileViewProps) {
   const [subTab, setSubTab] = useState<ProfileSubTab>('videos');
   const [socialModalTab, setSocialModalTab] = useState<
-    'following' | 'discover' | null
+    'following' | 'followers' | 'friends' | 'discover' | null
   >(null);
   const [socialSearch, setSocialSearch] = useState('');
   const [editOpen, setEditOpen] = useState(false);
@@ -160,6 +169,11 @@ export function ProfileView({
     profile.followingCount,
     people.filter((p) => p.isFollowing).length
   );
+  const followersCountDisplay = Math.max(
+    profile.followersCount,
+    people.filter((p) => p.isFollower).length
+  );
+  const friendsCountDisplay = people.filter((p) => p.isFriend).length;
 
   const myVideos = videos.filter(
     (v) =>
@@ -439,7 +453,7 @@ export function ProfileView({
           </p>
         )}
 
-        {/* Stats Row (3 columns: Suivis, Follower, J'aime) */}
+        {/* Stats Row (3 columns: Suivis, Abonnés, J'aime) */}
         <div className="mt-4 grid grid-cols-3 gap-8">
           <button
             type="button"
@@ -453,13 +467,13 @@ export function ProfileView({
           </button>
           <button
             type="button"
-            onClick={() => setSocialModalTab('discover')}
+            onClick={() => setSocialModalTab('followers')}
             className="flex flex-col items-center hover:opacity-75 cursor-pointer"
           >
             <span className="font-display font-bold text-lg text-neutral-950 font-mono-num">
-              {formatStat(profile.followersCount)}
+              {formatStat(followersCountDisplay)}
             </span>
-            <span className="text-xs text-neutral-500">Follower</span>
+            <span className="text-xs text-neutral-500">Abonnés</span>
           </button>
           <div className="flex flex-col items-center">
             <span className="font-display font-bold text-lg text-neutral-950 font-mono-num">
@@ -513,14 +527,26 @@ export function ProfileView({
               <span>Mes Gains - Propriétaire</span>
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={onOpenCreatorEarnings}
-              className="h-10 px-4 rounded-xl bg-black hover:bg-neutral-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Wallet className="w-3.5 h-3.5" />
-              <span>Mes Gains - Créateur</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={onOpenCreatorEarnings}
+                className="h-10 px-4 rounded-xl bg-black hover:bg-neutral-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Wallet className="w-3.5 h-3.5" />
+                <span>Mes Gains</span>
+              </button>
+              {onOpenRewards && (
+                <button
+                  type="button"
+                  onClick={onOpenRewards}
+                  className="h-10 px-4 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-950 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <BarChart3 className="w-3.5 h-3.5 text-[#FE2C55]" />
+                  <span>Récompenses</span>
+                </button>
+              )}
+            </>
           )}
         </div>
 
@@ -749,11 +775,21 @@ export function ProfileView({
                     onClick={() => onSelectVideo(vid.id)}
                     className="w-full h-full cursor-pointer block"
                   >
-                    {videoSrc ? (
+                    {vid.imageUrl ? (
+                      <img
+                        src={buildAdaptiveMediaUrl(vid.imageUrl, 'low') || vid.imageUrl}
+                        alt={vid.description}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : videoSrc ? (
                       <video
-                        src={videoSrc}
+                        src={buildAdaptiveMediaUrl(videoSrc, 'low') || videoSrc}
+                        poster={buildAdaptiveMediaUrl(videoSrc, 'low', { poster: true })}
                         muted
-                        preload="metadata"
+                        preload="none"
                         playsInline
                         className="w-full h-full object-cover"
                       />
@@ -794,9 +830,20 @@ export function ProfileView({
                     </div>
                   </button>
 
-                  {/* Manage (Edit / Delete) buttons on owner's videos */}
+                  {/* Manage (Analytics / Edit / Delete) buttons on owner's videos */}
                   {manageable && (
                     <div className="absolute top-1.5 right-1.5 z-10 flex items-center gap-1">
+                      {onOpenVideoAnalytics && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenVideoAnalytics(vid.id)}
+                          aria-label="Analyser cette vidéo"
+                          title="Données analytiques"
+                          className="w-7 h-7 rounded-full bg-black/75 hover:bg-black text-[#25F4EE] flex items-center justify-center cursor-pointer"
+                        >
+                          <BarChart3 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
@@ -1197,14 +1244,14 @@ export function ProfileView({
         </div>
       )}
 
-      {/* Abonnements & Découverte Modal */}
+      {/* Abonnements, Abonnés, Amis & Découverte Modal (TikTok style) */}
       {socialModalTab && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
           <div className="w-full max-w-md bg-white text-neutral-950 rounded-3xl p-5 space-y-4 shadow-2xl my-auto max-h-[85dvh] flex flex-col">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-lg flex items-center gap-2">
                 <Users className="w-5 h-5 text-[#FE2C55]" />
-                <span>Abonnements &amp; Créateurs</span>
+                <span>{profile.displayName}</span>
               </h3>
               <button
                 type="button"
@@ -1216,11 +1263,11 @@ export function ProfileView({
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-neutral-100">
+            <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-neutral-100">
               <button
                 type="button"
                 onClick={() => setSocialModalTab('following')}
-                className={`h-9 rounded-lg text-xs font-bold cursor-pointer ${
+                className={`h-9 rounded-lg text-[11px] font-bold cursor-pointer truncate px-1 ${
                   socialModalTab === 'following'
                     ? 'bg-white text-black shadow-xs'
                     : 'text-neutral-600'
@@ -1230,8 +1277,30 @@ export function ProfileView({
               </button>
               <button
                 type="button"
+                onClick={() => setSocialModalTab('followers')}
+                className={`h-9 rounded-lg text-[11px] font-bold cursor-pointer truncate px-1 ${
+                  socialModalTab === 'followers'
+                    ? 'bg-white text-black shadow-xs'
+                    : 'text-neutral-600'
+                }`}
+              >
+                Abonnés ({followersCountDisplay})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSocialModalTab('friends')}
+                className={`h-9 rounded-lg text-[11px] font-bold cursor-pointer truncate px-1 ${
+                  socialModalTab === 'friends'
+                    ? 'bg-white text-black shadow-xs'
+                    : 'text-neutral-600'
+                }`}
+              >
+                Amis ({friendsCountDisplay})
+              </button>
+              <button
+                type="button"
                 onClick={() => setSocialModalTab('discover')}
-                className={`h-9 rounded-lg text-xs font-bold cursor-pointer ${
+                className={`h-9 rounded-lg text-[11px] font-bold cursor-pointer truncate px-1 ${
                   socialModalTab === 'discover'
                     ? 'bg-white text-black shadow-xs'
                     : 'text-neutral-600'
@@ -1257,6 +1326,8 @@ export function ProfileView({
                 const q = socialSearch.trim().toLowerCase();
                 const list = people.filter((p) => {
                   if (socialModalTab === 'following' && !p.isFollowing) return false;
+                  if (socialModalTab === 'followers' && !p.isFollower) return false;
+                  if (socialModalTab === 'friends' && !p.isFriend) return false;
                   if (!q) return true;
                   return (
                     p.displayName.toLowerCase().includes(q) ||
@@ -1269,7 +1340,11 @@ export function ProfileView({
                       <p>
                         {socialModalTab === 'following'
                           ? 'Vous ne suivez encore personne.'
-                          : 'Aucun créateur trouvé.'}
+                          : socialModalTab === 'followers'
+                            ? 'Aucun abonné pour le moment.'
+                            : socialModalTab === 'friends'
+                              ? 'Ajoutez des créateurs en ami pour échanger ici.'
+                              : 'Aucun créateur trouvé.'}
                       </p>
                       {socialModalTab !== 'discover' && (
                         <button
@@ -1311,6 +1386,7 @@ export function ProfileView({
                         </div>
                         <div className="text-[11px] text-neutral-500 truncate">
                           {person.handle}
+                          {person.isFollower ? ' · Vous suit' : ''}
                         </div>
                       </div>
                     </div>
@@ -1330,13 +1406,31 @@ export function ProfileView({
                         {person.isFollowing ? (
                           <>
                             <UserMinus className="w-3 h-3" />
-                            <span>Se désabonner</span>
+                            <span>Suivi(e)</span>
                           </>
                         ) : (
-                          <span>Suivre</span>
+                          <span>
+                            {person.isFollower ? 'Suivre en retour' : 'Suivre'}
+                          </span>
                         )}
                       </button>
-                      {onStartChatWithPerson && person.isFollowing && (
+                      {onToggleFriendHandle && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onToggleFriendHandle(person.handle, !person.isFriend)
+                          }
+                          aria-label={person.isFriend ? 'Retirer des amis' : 'Ajouter en ami'}
+                          className={`h-8 px-2 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                            person.isFriend
+                              ? 'bg-[#20D5EC]/15 text-[#0e7490]'
+                              : 'bg-neutral-100 hover:bg-neutral-200 text-neutral-800'
+                          }`}
+                        >
+                          <UserCheck className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      {onStartChatWithPerson && (person.isFollowing || person.isFriend) && (
                         <button
                           type="button"
                           onClick={() => {

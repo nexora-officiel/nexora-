@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Ban,
+  BarChart3,
   Bookmark,
   Check,
   ChevronDown,
@@ -35,6 +37,7 @@ import {
   Users,
   Volume2,
   VolumeX,
+  Wifi,
   X,
 } from 'lucide-react';
 import DOMPurify from 'dompurify';
@@ -42,12 +45,20 @@ import {
   CreatorDirectoryItem,
   HomeFeedTab,
   LiveRoomSummary,
+  NetworkProfileState,
   StoryItem,
   UserRole,
   VideoPost,
+  VideoQualityMode,
 } from '../types/nexora';
 import { NexoraAvatarCrest, VerifiedBadge } from './NexoraLogo';
 import { PWAInstallButton } from './PWAInstallButton';
+import {
+  buildAdaptiveMediaUrl,
+  cacheFullMediaInBackground,
+  getCachedMediaObjectUrl,
+  preloadNextSlideMedia,
+} from '../utils/videoEngine';
 
 interface HomeFeedViewProps {
   videos: VideoPost[];
@@ -86,8 +97,19 @@ interface HomeFeedViewProps {
   onStartLiveClick: () => void;
   onRequireAuth: () => void;
   onViewVideo?: (videoId: string) => void;
+  onOpenVideoAnalytics?: (videoId: string) => void;
+  blockedHandles?: string[];
+  onBlockHandle?: (handle: string) => void;
   autoPlayVideos?: boolean;
   dataSaver?: boolean;
+  lowBandwidthMode?: boolean;
+  videoQuality?: VideoQualityMode;
+  smartCacheEnabled?: boolean;
+  networkProfile?: NetworkProfileState;
+  onChangeVideoQuality?: (q: VideoQualityMode) => void;
+  onToggleDataSaver?: (enabled: boolean) => void;
+  onToggleLowBandwidth?: (enabled: boolean) => void;
+  onReportStall?: () => void;
 }
 
 const TOP_TABS: HomeFeedTab[] = [
@@ -170,11 +192,25 @@ export function HomeFeedView({
   onStartLiveClick,
   onRequireAuth,
   onViewVideo,
+  onOpenVideoAnalytics,
+  blockedHandles = [],
+  onBlockHandle,
   autoPlayVideos = true,
   dataSaver = false,
+  lowBandwidthMode = false,
+  videoQuality = 'auto',
+  smartCacheEnabled = true,
+  networkProfile,
+  onChangeVideoQuality,
+  onToggleDataSaver,
+  onToggleLowBandwidth,
+  onReportStall,
 }: HomeFeedViewProps) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
+  const preloadAbortRef = useRef<AbortController | null>(null);
+  const stallTimerRef = useRef<number | null>(null);
+  const stallToastShownRef = useRef(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [friendsSubView, setFriendsSubView] = useState<'videos' | 'people'>('videos');
@@ -187,6 +223,8 @@ export function HomeFeedView({
   const [pausedIds, setPausedIds] = useState<Record<string, boolean>>({});
   const [mutedVideos, setMutedVideos] = useState(true);
   const [bufferingIds, setBufferingIds] = useState<Record<string, boolean>>({});
+  const [readyVideoIds, setReadyVideoIds] = useState<Record<string, boolean>>({});
+  const [cachedSrcById, setCachedSrcById] = useState<Record<string, string>>({});
   const [videoErrorIds, setVideoErrorIds] = useState<Record<string, boolean>>({});
   const [progressById, setProgressById] = useState<Record<string, number>>({});
   const [durationById, setDurationById] = useState<Record<string, number>>({});
@@ -199,6 +237,20 @@ export function HomeFeedView({
   const [reportModalVideo, setReportModalVideo] = useState<VideoPost | null>(null);
   const [shareToast, setShareToast] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [isDocumentVisible, setIsDocumentVisible] = useState(
+    typeof document !== 'undefined' ? document.visibilityState === 'visible' : true
+  );
+
+  const effectiveQuality =
+    networkProfile?.resolvedQuality ??
+    (dataSaver || lowBandwidthMode
+      ? 'low'
+      : videoQuality === 'auto'
+        ? 'medium'
+        : videoQuality);
+  const effectivePreloadDepth =
+    networkProfile?.preloadDepth ??
+    (dataSaver || lowBandwidthMode ? 'poster_only' : 'initial_chunk');
 
   // Press-and-hold (Appui long TikTok) gesture tracking
   const longPressTimerRef = useRef<number | null>(null);
@@ -226,8 +278,15 @@ export function HomeFeedView({
   } | null>(null);
   const [busyAction, setBusyAction] = useState(false);
 
+  const blockedSet = useMemo(
+    () => new Set(blockedHandles.map((h) => h.toLowerCase())),
+    [blockedHandles]
+  );
+
   const filteredVideos = useMemo(() => {
-    let list = videos.filter((v) => !hiddenVideoIds[v.id]);
+    let list = videos.filter(
+      (v) => !hiddenVideoIds[v.id] && !blockedSet.has(v.authorHandle.toLowerCase())
+    );
     if (mode === 'friends') {
       const friendHandles = new Set(
         people.filter((p) => p.isFriend || p.isFollowing).map((p) => p.handle.toLowerCase())
@@ -257,14 +316,28 @@ export function HomeFeedView({
       list = videos.filter(
         (v) =>
           !hiddenVideoIds[v.id] &&
+          !blockedSet.has(v.authorHandle.toLowerCase()) &&
           (v.description.toLowerCase().includes(q) ||
             v.authorName.toLowerCase().includes(q) ||
             v.authorHandle.toLowerCase().includes(q) ||
             v.musicTitle.toLowerCase().includes(q))
       );
     }
+
+    if (focusedVideoId && !list.some((v) => v.id === focusedVideoId)) {
+      const exact = videos.find(
+        (v) =>
+          v.id === focusedVideoId &&
+          !hiddenVideoIds[v.id] &&
+          !blockedSet.has(v.authorHandle.toLowerCase())
+      );
+      if (exact) {
+        list = [exact, ...list];
+      }
+    }
+
     return list;
-  }, [videos, hiddenVideoIds, people, mode, activeFeedTab, searchQuery]);
+  }, [videos, hiddenVideoIds, blockedSet, people, mode, activeFeedTab, searchQuery, focusedVideoId]);
 
   const filteredPeople = useMemo(() => {
     const q = peopleSearch.trim().toLowerCase();
@@ -304,15 +377,197 @@ export function HomeFeedView({
     return Array.from(map.values());
   }, [stories]);
 
+  // Pause all videos automatically if browser tab / app goes to background
+  useEffect(() => {
+    const handleVisibility = () => {
+      setIsDocumentVisible(document.visibilityState === 'visible');
+    };
+    const handleBlur = () => setIsDocumentVisible(false);
+    const handleFocus = () => setIsDocumentVisible(true);
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('blur', handleBlur);
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('blur', handleBlur);
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, []);
+
+  const hasBlockingSheet = Boolean(
+    commentDrawerVideoId ||
+      shareModalVideo ||
+      longPressVideo ||
+      editingVideo ||
+      reportModalVideo ||
+      confirmDeleteVideo
+  );
+  const canPlayActiveFeed = isDocumentVisible && !hasBlockingSheet;
+
+  // Enforce immediate stop of every off-screen or non-visible video element
+  useEffect(() => {
+    const activeId = currentVideo?.id;
+    for (const [id, el] of Object.entries(videoRefs.current)) {
+      if (!el) continue;
+      const shouldPlay =
+        id === activeId &&
+        canPlayActiveFeed &&
+        !pausedIds[id] &&
+        (autoPlayVideos || el.dataset.userPlayed === '1');
+      if (!shouldPlay) {
+        if (!el.paused) el.pause();
+      } else if (el.paused) {
+        el.play().catch(() => {});
+      }
+    }
+  }, [currentVideo?.id, canPlayActiveFeed, pausedIds, autoPlayVideos]);
+
+  // Real IntersectionObserver: tracks slide visibility accurately and stops videos leaving viewport
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const slideEl = entry.target as HTMLElement;
+          const vidId = slideEl.dataset.videoId;
+          const idxStr = slideEl.dataset.slideIndex;
+          const idx = idxStr ? Number(idxStr) : -1;
+
+          if (!entry.isIntersecting || entry.intersectionRatio < 0.5) {
+            if (vidId && videoRefs.current[vidId] && !videoRefs.current[vidId]!.paused) {
+              videoRefs.current[vidId]!.pause();
+            }
+          } else if (entry.intersectionRatio >= 0.65 && idx >= 0) {
+            setActiveIndex((prev) => (prev !== idx ? idx : prev));
+          }
+        }
+      },
+      {
+        root: container,
+        threshold: [0.2, 0.5, 0.65, 0.85],
+      }
+    );
+
+    const slides = container.querySelectorAll<HTMLElement>('article[data-video-id]');
+    slides.forEach((s) => observer.observe(s));
+
+    return () => observer.disconnect();
+  }, [filteredVideos, mode, friendsSubView]);
+
+  // Resolve cached Blob URL for active & next video (0 mobile bytes on repeat views)
+  useEffect(() => {
+    if (!smartCacheEnabled) return;
+    let cancelled = false;
+    const targets = [filteredVideos[activeIndex], filteredVideos[activeIndex + 1]].filter(
+      (v): v is VideoPost => Boolean(v && (v.videoUrl || v.videoDataUrl))
+    );
+
+    for (const v of targets) {
+      const raw = v.videoUrl || v.videoDataUrl;
+      const adapted = buildAdaptiveMediaUrl(raw, effectiveQuality);
+      if (!adapted || !adapted.startsWith('/api/media/')) continue;
+      void getCachedMediaObjectUrl(adapted).then((blobUrl) => {
+        if (cancelled || !blobUrl) return;
+        setCachedSrcById((prev) =>
+          prev[v.id] === blobUrl ? prev : { ...prev, [v.id]: blobUrl }
+        );
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [activeIndex, filteredVideos, effectiveQuality, smartCacheEnabled]);
+
+  // Smart Next-Video Preloading with instant AbortController cancellation on rapid swipe
+  useEffect(() => {
+    preloadAbortRef.current?.abort();
+    const controller = new AbortController();
+    preloadAbortRef.current = controller;
+
+    const current = filteredVideos[activeIndex];
+    const nextSlide = filteredVideos[activeIndex + 1];
+
+    // Delay background preloading by 280ms (or until current video starts) so current video gets full pipe first
+    const delayMs = networkProfile?.isSlowConnection ? 550 : 220;
+    const timer = window.setTimeout(() => {
+      if (controller.signal.aborted) return;
+
+      if (current?.videoUrl && smartCacheEnabled && effectivePreloadDepth === 'full_prefetch') {
+        const currentAdapted = buildAdaptiveMediaUrl(current.videoUrl, effectiveQuality);
+        if (currentAdapted) {
+          void cacheFullMediaInBackground(currentAdapted, {
+            smartCacheEnabled,
+            dataSaver,
+            signal: controller.signal,
+          });
+        }
+      }
+
+      if (nextSlide) {
+        void preloadNextSlideMedia({
+          videoUrl: nextSlide.videoUrl,
+          imageUrl: nextSlide.imageUrl,
+          quality: effectiveQuality,
+          depth: effectivePreloadDepth,
+          smartCacheEnabled,
+          dataSaver,
+          signal: controller.signal,
+        });
+      }
+    }, delayMs);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    activeIndex,
+    filteredVideos,
+    effectiveQuality,
+    effectivePreloadDepth,
+    smartCacheEnabled,
+    dataSaver,
+    networkProfile?.isSlowConnection,
+  ]);
+
   // Real view counting: wait ~1.2s of watching the active video before registering a view
   useEffect(() => {
-    if (!currentVideo || !onViewVideo) return;
+    if (!currentVideo || !onViewVideo || !canPlayActiveFeed) return;
     const vidId = currentVideo.id;
     const timer = window.setTimeout(() => {
       onViewVideo(vidId);
     }, 1200);
     return () => window.clearTimeout(timer);
-  }, [currentVideo?.id, onViewVideo]);
+  }, [currentVideo?.id, onViewVideo, canPlayActiveFeed]);
+
+  // Desktop ArrowUp / ArrowDown navigation for smooth vertical feed control
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (hasBlockingSheet) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        const el = scrollContainerRef.current;
+        if (el) {
+          const nextIdx = Math.min(filteredVideos.length - 1, activeIndex + 1);
+          el.scrollTo({ top: nextIdx * el.clientHeight, behavior: 'smooth' });
+        }
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        const el = scrollContainerRef.current;
+        if (el) {
+          const prevIdx = Math.max(0, activeIndex - 1);
+          el.scrollTo({ top: prevIdx * el.clientHeight, behavior: 'smooth' });
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [activeIndex, filteredVideos.length, hasBlockingSheet]);
 
   const canManageVideo = (video: VideoPost): boolean => {
     if (!isAuthenticated) return false;
@@ -788,6 +1043,57 @@ export function HomeFeedView({
               ))}
             </div>
           )}
+
+          {/* TikTok-Style Communauté Strip when on Communauté tab */}
+          {activeFeedTab === 'Communauté' && mode === 'home' && people.length > 0 && (
+            <div className="max-w-lg mx-auto mt-2 flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+              {people
+                .filter((p) => !blockedSet.has(p.handle.toLowerCase()))
+                .slice(0, 8)
+                .map((person) => (
+                  <div
+                    key={person.handle}
+                    className="h-9 pl-1.5 pr-2.5 rounded-xl bg-black/75 border border-white/15 text-xs text-white inline-flex items-center gap-2 shrink-0"
+                  >
+                    <div className="w-6 h-6 rounded-full overflow-hidden bg-neutral-800 flex items-center justify-center shrink-0">
+                      {person.avatarUrl ? (
+                        <img
+                          src={person.avatarUrl}
+                          alt={person.displayName}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <span className="text-[10px] font-bold">
+                          {person.displayName.slice(0, 2).toUpperCase()}
+                        </span>
+                      )}
+                    </div>
+                    <span className="font-semibold max-w-[88px] truncate">
+                      {person.displayName}
+                    </span>
+                    {onToggleFollowHandle && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onToggleFollowHandle(person.handle, !person.isFollowing)
+                        }
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer ${
+                          person.isFollowing
+                            ? 'bg-white/15 text-white'
+                            : 'bg-[#FE2C55] text-white'
+                        }`}
+                      >
+                        {person.isFollowing
+                          ? 'Suivi'
+                          : person.isFollower
+                            ? 'Retour'
+                            : 'Suivre'}
+                      </button>
+                    )}
+                  </div>
+                ))}
+            </div>
+          )}
         </header>
         )}
 
@@ -978,7 +1284,7 @@ export function HomeFeedView({
         <div
           ref={scrollContainerRef}
           onScroll={handleScroll}
-          className="w-full max-w-[460px] h-full overflow-y-scroll snap-y snap-mandatory no-scrollbar bg-black"
+          className="w-full max-w-[460px] h-full overflow-y-scroll snap-y snap-mandatory overscroll-y-contain no-scrollbar bg-black scroll-smooth will-change-scroll"
         >
           {filteredVideos.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center p-6 pt-28 text-center space-y-4 overflow-y-auto">
@@ -1063,8 +1369,21 @@ export function HomeFeedView({
             filteredVideos.map((video, idx) => {
               const isPaused = !!pausedIds[video.id];
               const isCurrentSlide = idx === activeIndex;
+              const isNextSlide = idx === activeIndex + 1;
               const shouldRenderMedia = Math.abs(idx - activeIndex) <= 1;
-              const videoSrc = video.videoUrl || video.videoDataUrl;
+              const rawVideoSrc = video.videoUrl || video.videoDataUrl;
+              const adaptedVideoSrc = buildAdaptiveMediaUrl(rawVideoSrc, effectiveQuality);
+              const videoSrc = cachedSrcById[video.id] || adaptedVideoSrc;
+              const posterSrc =
+                buildAdaptiveMediaUrl(video.imageUrl, effectiveQuality) ||
+                buildAdaptiveMediaUrl(video.videoUrl, effectiveQuality, { poster: true });
+              const isVideoReady = !!readyVideoIds[video.id];
+              const videoPreloadMode: 'auto' | 'metadata' | 'none' =
+                isCurrentSlide && !dataSaver && !lowBandwidthMode
+                  ? 'auto'
+                  : isCurrentSlide || (isNextSlide && effectivePreloadDepth !== 'none')
+                    ? 'metadata'
+                    : 'none';
               const isOwner = canManageVideo(video);
               const progressPct = progressById[video.id] ?? (isPaused ? 30 : 0);
               const activeSpeed = playbackSpeedById[video.id] ?? video.playbackSpeed ?? 1;
@@ -1078,6 +1397,8 @@ export function HomeFeedView({
               return (
                 <article
                   key={video.id}
+                  data-slide-index={idx}
+                  data-video-id={video.id}
                   className="relative w-full h-full snap-start snap-always overflow-hidden bg-neutral-950 select-none"
                 >
                   {/* Visual media surface (1 tap = pause/play, 3 taps = J'aime, appui long = menu TikTok télécharger) */}
@@ -1096,61 +1417,111 @@ export function HomeFeedView({
                     {!shouldRenderMedia ? (
                       <div className="w-full h-full bg-neutral-950" />
                     ) : videoSrc && !videoErrorIds[video.id] ? (
-                      <video
-                        src={videoSrc}
-                        ref={(el) => {
-                          videoRefs.current[video.id] = el;
-                          if (!el) return;
-                          if (el.playbackRate !== activeSpeed) {
-                            el.playbackRate = activeSpeed;
+                      <div className="relative w-full h-full bg-neutral-950">
+                        {/* Instant Poster Layer: eliminates black screen while buffering on slow CI connections */}
+                        {posterSrc && !isVideoReady && (
+                          <img
+                            src={posterSrc}
+                            alt={video.description}
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            style={{ filter: video.filterCss }}
+                            className="absolute inset-0 w-full h-full object-cover"
+                          />
+                        )}
+                        <video
+                          src={videoSrc}
+                          poster={posterSrc}
+                          ref={(el) => {
+                            videoRefs.current[video.id] = el;
+                            if (!el) return;
+                            if (el.playbackRate !== activeSpeed) {
+                              el.playbackRate = activeSpeed;
+                            }
+                            const wantPause =
+                              !canPlayActiveFeed ||
+                              isPaused ||
+                              (!autoPlayVideos && !el.dataset.userPlayed);
+                            if ((!isCurrentSlide || wantPause) && !el.paused) {
+                              el.pause();
+                            } else if (isCurrentSlide && !wantPause && el.paused) {
+                              el.play().catch(() => {});
+                            }
+                          }}
+                          onPlay={(e) => {
+                            e.currentTarget.dataset.userPlayed = '1';
+                          }}
+                          autoPlay={isCurrentSlide && autoPlayVideos && canPlayActiveFeed}
+                          loop
+                          muted={mutedVideos}
+                          playsInline
+                          preload={videoPreloadMode}
+                          style={{ filter: video.filterCss }}
+                          onLoadedMetadata={(e) => {
+                            const dur = e.currentTarget.duration;
+                            if (Number.isFinite(dur) && dur > 0) {
+                              setDurationById((prev) => ({ ...prev, [video.id]: dur }));
+                            }
+                          }}
+                          onLoadedData={() =>
+                            setReadyVideoIds((prev) =>
+                              prev[video.id] ? prev : { ...prev, [video.id]: true }
+                            )
                           }
-                          const wantPause = isPaused || (!autoPlayVideos && !el.dataset.userPlayed);
-                          if ((!isCurrentSlide || wantPause) && !el.paused) {
-                            el.pause();
-                          } else if (isCurrentSlide && !wantPause && el.paused) {
-                            el.play().catch(() => {});
+                          onWaiting={() => {
+                            setBufferingIds((prev) => ({ ...prev, [video.id]: true }));
+                            if (isCurrentSlide && !isPaused) {
+                              if (stallTimerRef.current !== null) {
+                                window.clearTimeout(stallTimerRef.current);
+                              }
+                              stallTimerRef.current = window.setTimeout(() => {
+                                onReportStall?.();
+                                if (!stallToastShownRef.current && videoQuality === 'auto') {
+                                  stallToastShownRef.current = true;
+                                  showToast('Connexion lente détectée · Qualité adaptée pour fluidité');
+                                }
+                              }, 4200);
+                            }
+                          }}
+                          onCanPlay={() => {
+                            if (stallTimerRef.current !== null) {
+                              window.clearTimeout(stallTimerRef.current);
+                              stallTimerRef.current = null;
+                            }
+                            setReadyVideoIds((prev) =>
+                              prev[video.id] ? prev : { ...prev, [video.id]: true }
+                            );
+                            setBufferingIds((prev) => ({ ...prev, [video.id]: false }));
+                          }}
+                          onPlaying={() => {
+                            if (stallTimerRef.current !== null) {
+                              window.clearTimeout(stallTimerRef.current);
+                              stallTimerRef.current = null;
+                            }
+                            setReadyVideoIds((prev) =>
+                              prev[video.id] ? prev : { ...prev, [video.id]: true }
+                            );
+                            setBufferingIds((prev) => ({ ...prev, [video.id]: false }));
+                          }}
+                          onTimeUpdate={(e) => {
+                            const el = e.currentTarget;
+                            if (el.duration > 0) {
+                              const pct = Math.min(100, (el.currentTime / el.duration) * 100);
+                              setProgressById((prev) => ({ ...prev, [video.id]: pct }));
+                              setCurrentTimeById((prev) => ({
+                                ...prev,
+                                [video.id]: el.currentTime,
+                              }));
+                            }
+                          }}
+                          onError={() =>
+                            setVideoErrorIds((prev) => ({ ...prev, [video.id]: true }))
                           }
-                        }}
-                        onPlay={(e) => {
-                          e.currentTarget.dataset.userPlayed = '1';
-                        }}
-                        autoPlay={isCurrentSlide && autoPlayVideos}
-                        loop
-                        muted={mutedVideos}
-                        playsInline
-                        preload={dataSaver ? 'none' : 'metadata'}
-                        style={{ filter: video.filterCss }}
-                        onLoadedMetadata={(e) => {
-                          const dur = e.currentTarget.duration;
-                          if (Number.isFinite(dur) && dur > 0) {
-                            setDurationById((prev) => ({ ...prev, [video.id]: dur }));
-                          }
-                        }}
-                        onWaiting={() =>
-                          setBufferingIds((prev) => ({ ...prev, [video.id]: true }))
-                        }
-                        onCanPlay={() =>
-                          setBufferingIds((prev) => ({ ...prev, [video.id]: false }))
-                        }
-                        onPlaying={() =>
-                          setBufferingIds((prev) => ({ ...prev, [video.id]: false }))
-                        }
-                        onTimeUpdate={(e) => {
-                          const el = e.currentTarget;
-                          if (el.duration > 0) {
-                            const pct = Math.min(100, (el.currentTime / el.duration) * 100);
-                            setProgressById((prev) => ({ ...prev, [video.id]: pct }));
-                            setCurrentTimeById((prev) => ({
-                              ...prev,
-                              [video.id]: el.currentTime,
-                            }));
-                          }
-                        }}
-                        onError={() =>
-                          setVideoErrorIds((prev) => ({ ...prev, [video.id]: true }))
-                        }
-                        className="w-full h-full object-cover"
-                      />
+                          className={`w-full h-full object-cover transition-opacity duration-150 ${
+                            isVideoReady || !posterSrc ? 'opacity-100' : 'opacity-0'
+                          }`}
+                        />
+                      </div>
                     ) : video.svgMarkup ? (
                       <div
                         className="w-full h-full flex items-center justify-center bg-neutral-950 p-4"
@@ -1162,14 +1533,14 @@ export function HomeFeedView({
                       />
                     ) : video.imageUrl ? (
                       <img
-                        src={video.imageUrl}
+                        src={buildAdaptiveMediaUrl(video.imageUrl, effectiveQuality) || video.imageUrl}
                         alt={video.description}
-                        loading="lazy"
+                        loading={isCurrentSlide || isNextSlide ? 'eager' : 'lazy'}
                         decoding="async"
                         referrerPolicy="no-referrer"
                         style={{ filter: video.filterCss }}
                         className={`w-full h-full object-cover transition-transform duration-700 ${
-                          isPaused ? 'scale-100' : 'scale-[1.03]'
+                          isPaused || !isCurrentSlide ? 'scale-100' : 'scale-[1.03]'
                         }`}
                       />
                     ) : (
@@ -1290,9 +1661,23 @@ export function HomeFeedView({
                     </div>
                   )}
 
-                  {/* Owner Manage Controls (Edit / Delete with confirmation) */}
+                  {/* Owner Manage Controls (Analytics / Edit / Delete with confirmation) */}
                   {!clearDisplayMode && isOwner && (
                     <div className="absolute top-20 left-3 z-20 flex items-center gap-1.5">
+                      {onOpenVideoAnalytics && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenVideoAnalytics(video.id);
+                          }}
+                          aria-label="Analyser cette vidéo"
+                          className="h-8 px-2.5 rounded-lg bg-black/75 hover:bg-black border border-[#25F4EE]/40 text-[#25F4EE] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <BarChart3 className="w-3.5 h-3.5" />
+                          <span>Analyser</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={(e) => {
@@ -1735,6 +2120,16 @@ export function HomeFeedView({
               </button>
               {canManageVideo(currentVideo) && (
                 <>
+                  {onOpenVideoAnalytics && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenVideoAnalytics(currentVideo.id)}
+                      className="px-3 py-1.5 rounded-lg bg-neutral-900 border border-[#25F4EE]/50 text-xs font-semibold text-[#25F4EE] inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <BarChart3 className="w-3.5 h-3.5" />
+                      <span>Analyser</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -2222,6 +2617,99 @@ export function HomeFeedView({
               </div>
             </div>
 
+            {/* Adaptive Quality & Data Saver Quick Control */}
+            {(onChangeVideoQuality || onToggleDataSaver || onToggleLowBandwidth) && (
+              <div className="p-3 rounded-2xl bg-neutral-900 border border-neutral-800 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-neutral-200 inline-flex items-center gap-1.5">
+                    <Wifi className="w-3.5 h-3.5 text-[#25F4EE]" />
+                    <span>Qualité &amp; Données mobiles</span>
+                  </span>
+                  <span className="text-[11px] font-semibold text-[#25F4EE]">
+                    {effectiveQuality === 'low'
+                      ? 'Éco 360p'
+                      : effectiveQuality === 'medium'
+                        ? '480p'
+                        : 'HD 720p'}
+                  </span>
+                </div>
+                {onChangeVideoQuality && (
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {(
+                      [
+                        { id: 'auto', label: 'Auto' },
+                        { id: 'high', label: 'HD' },
+                        { id: 'medium', label: '480p' },
+                        { id: 'low', label: 'Éco 360p' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          onChangeVideoQuality(opt.id);
+                          showToast(`Qualité : ${opt.label}`, 1600);
+                        }}
+                        className={`h-9 rounded-xl text-[11px] font-bold cursor-pointer transition-colors ${
+                          videoQuality === opt.id
+                            ? 'bg-[#25F4EE] text-black'
+                            : 'bg-neutral-950 text-neutral-300 hover:bg-neutral-800'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {(onToggleDataSaver || onToggleLowBandwidth) && (
+                  <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                    {onToggleDataSaver && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onToggleDataSaver(!dataSaver);
+                          showToast(
+                            !dataSaver
+                              ? 'Économiseur de données activé'
+                              : 'Économiseur de données désactivé',
+                            1800
+                          );
+                        }}
+                        className={`h-9 px-2.5 rounded-xl text-[11px] font-semibold cursor-pointer ${
+                          dataSaver
+                            ? 'bg-[#FE2C55] text-white'
+                            : 'bg-neutral-950 text-neutral-300 hover:bg-neutral-800'
+                        }`}
+                      >
+                        {dataSaver ? 'Éco données : ON' : 'Éco données : OFF'}
+                      </button>
+                    )}
+                    {onToggleLowBandwidth && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onToggleLowBandwidth(!lowBandwidthMode);
+                          showToast(
+                            !lowBandwidthMode
+                              ? 'Mode Côte d’Ivoire (bas débit) activé'
+                              : 'Mode bas débit désactivé',
+                            1800
+                          );
+                        }}
+                        className={`h-9 px-2.5 rounded-xl text-[11px] font-semibold cursor-pointer ${
+                          lowBandwidthMode
+                            ? 'bg-[#25F4EE] text-black'
+                            : 'bg-neutral-950 text-neutral-300 hover:bg-neutral-800'
+                        }`}
+                      >
+                        {lowBandwidthMode ? 'Bas débit CI : ON' : 'Bas débit CI : OFF'}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* TikTok Action Grid */}
             <div className="grid grid-cols-3 gap-2">
               <button
@@ -2270,20 +2758,31 @@ export function HomeFeedView({
                 </span>
               </button>
 
-              {currentUserRole !== 'owner' && onStartDuetOrCollab && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = longPressVideo;
-                    setLongPressVideo(null);
-                    onStartDuetOrCollab(target, 'duo');
-                  }}
-                  className="p-3 rounded-2xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 flex flex-col items-center gap-1.5 text-center cursor-pointer"
-                >
-                  <Columns2 className="w-5 h-5 text-[#25F4EE]" />
-                  <span className="text-[11px] font-semibold">Duo / Collage</span>
-                </button>
-              )}
+              {currentUserRole !== 'owner' &&
+                onStartDuetOrCollab &&
+                (longPressVideo.allowDuet !== false || longPressVideo.allowStitch !== false) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = longPressVideo;
+                      setLongPressVideo(null);
+                      onStartDuetOrCollab(
+                        target,
+                        target.allowDuet !== false ? 'duo' : 'collage'
+                      );
+                    }}
+                    className="p-3 rounded-2xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 flex flex-col items-center gap-1.5 text-center cursor-pointer"
+                  >
+                    <Columns2 className="w-5 h-5 text-[#25F4EE]" />
+                    <span className="text-[11px] font-semibold">
+                      {longPressVideo.allowDuet !== false && longPressVideo.allowStitch !== false
+                        ? 'Duo / Collage'
+                        : longPressVideo.allowDuet !== false
+                          ? 'Duo'
+                          : 'Collage'}
+                    </span>
+                  </button>
+                )}
 
               <button
                 type="button"
@@ -2325,6 +2824,24 @@ export function HomeFeedView({
                 <Flag className="w-5 h-5 text-[#FE2C55]" />
                 <span className="text-[11px] font-semibold">Signaler</span>
               </button>
+
+              {onBlockHandle &&
+                longPressVideo.authorHandle.toLowerCase() !==
+                  currentUserHandle.toLowerCase() && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const handle = longPressVideo.authorHandle;
+                      setLongPressVideo(null);
+                      onBlockHandle(handle);
+                      showToast(`${handle} bloqué · Gérable dans Paramètres`);
+                    }}
+                    className="p-3 rounded-2xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 flex flex-col items-center gap-1.5 text-center cursor-pointer"
+                  >
+                    <Ban className="w-5 h-5 text-neutral-300" />
+                    <span className="text-[11px] font-semibold">Bloquer</span>
+                  </button>
+                )}
             </div>
           </div>
         </div>
@@ -2446,7 +2963,9 @@ export function HomeFeedView({
                 <span className="text-[11px] font-semibold">Copier lien</span>
               </button>
 
-              {currentUserRole !== 'owner' && onStartDuetOrCollab ? (
+              {currentUserRole !== 'owner' &&
+              onStartDuetOrCollab &&
+              shareModalVideo.allowDuet !== false ? (
                 <button
                   type="button"
                   onClick={() => {
@@ -2480,19 +2999,25 @@ export function HomeFeedView({
             </div>
 
             {currentUserRole !== 'owner' && onStartDuetOrCollab && (
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = shareModalVideo;
-                    setShareModalVideo(null);
-                    onStartDuetOrCollab(target, 'collage');
-                  }}
-                  className="h-10 rounded-xl bg-neutral-900 border border-neutral-800 hover:border-neutral-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-[#25F4EE]" />
-                  <span>Collage vidéo</span>
-                </button>
+              <div
+                className={`grid gap-2 ${
+                  shareModalVideo.allowStitch !== false ? 'grid-cols-2' : 'grid-cols-1'
+                }`}
+              >
+                {shareModalVideo.allowStitch !== false && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = shareModalVideo;
+                      setShareModalVideo(null);
+                      onStartDuetOrCollab(target, 'collage');
+                    }}
+                    className="h-10 rounded-xl bg-neutral-900 border border-neutral-800 hover:border-neutral-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-[#25F4EE]" />
+                    <span>Collage vidéo</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {

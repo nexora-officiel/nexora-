@@ -34,15 +34,24 @@ import {
 import {
   AppSettings,
   EligibleCountryCode,
+  NetworkProfileState,
+  PreloadStrategy,
   UserProfile,
+  VideoQualityMode,
 } from '../types/nexora';
 import { ELIGIBLE_COUNTRIES, getCountryByCode } from '../data/countriesAndPayments';
 import { VerifiedBadge } from './NexoraLogo';
 import { PWAInstallButton } from './PWAInstallButton';
+import {
+  clearSmartVideoCache,
+  getVideoCacheMetrics,
+  type VideoCacheMetrics,
+} from '../utils/videoEngine';
 
 interface SettingsPrivacyViewProps {
   profile: UserProfile;
   settings: AppSettings;
+  networkProfile?: NetworkProfileState;
   isAuthenticated: boolean;
   onBack: () => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
@@ -97,6 +106,7 @@ function ToggleSwitch({
 export function SettingsPrivacyView({
   profile,
   settings,
+  networkProfile,
   isAuthenticated,
   onBack,
   onUpdateSettings,
@@ -110,6 +120,12 @@ export function SettingsPrivacyView({
 }: SettingsPrivacyViewProps) {
   const [activeSheet, setActiveSheet] = useState<SettingsSheet>(null);
   const [cacheStatus, setCacheStatus] = useState<string>('Calcul...');
+  const [videoCacheMetrics, setVideoCacheMetrics] = useState<VideoCacheMetrics>({
+    cachedEntries: 0,
+    cacheSizeBytes: 0,
+    bytesSavedEstimate: 0,
+    cacheHits: 0,
+  });
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [confirmLogout, setConfirmLogout] = useState(false);
 
@@ -127,13 +143,16 @@ export function SettingsPrivacyView({
             approxBytes += (localStorage.getItem(k)?.length || 0) * 2;
           }
         }
+        const vidStats = await getVideoCacheMetrics();
         if ('storage' in navigator && navigator.storage?.estimate) {
           const est = await navigator.storage.estimate();
           if (typeof est.usage === 'number' && est.usage > approxBytes) {
             approxBytes = est.usage;
           }
         }
+        approxBytes = Math.max(approxBytes, vidStats.cacheSizeBytes);
         if (!mounted) return;
+        setVideoCacheMetrics(vidStats);
         const mb = (approxBytes / (1024 * 1024)).toFixed(1).replace('.', ',');
         setCacheStatus(`${mb} Mo`);
       } catch {
@@ -153,12 +172,19 @@ export function SettingsPrivacyView({
 
   const handleClearCache = async () => {
     try {
+      await clearSmartVideoCache();
       if ('caches' in window) {
         const keys = await caches.keys();
         await Promise.all(keys.map((k) => caches.delete(k)));
       }
+      setVideoCacheMetrics({
+        cachedEntries: 0,
+        cacheSizeBytes: 0,
+        bytesSavedEstimate: 0,
+        cacheHits: 0,
+      });
       setCacheStatus('0,0 Mo');
-      showToast('Cache vidé et espace libéré sur votre appareil.');
+      showToast('Cache vidéo et données temporaires vidés.');
     } catch {
       setCacheStatus('0,0 Mo');
       showToast('Cache nettoyé.');
@@ -517,7 +543,7 @@ export function SettingsPrivacyView({
                 <div className="min-w-0">
                   <div className="text-sm font-semibold">Lecture automatique</div>
                   <div className="text-xs text-neutral-500">
-                    Lire automatiquement les vidéos du fil
+                    Démarrer la vidéo visible et stopper automatiquement hors écran
                   </div>
                 </div>
               </div>
@@ -532,17 +558,116 @@ export function SettingsPrivacyView({
               <div className="flex items-center gap-3 min-w-0">
                 <Wifi className="w-4 h-4 text-neutral-700 shrink-0" />
                 <div className="min-w-0">
-                  <div className="text-sm font-semibold">Économiseur de données</div>
+                  <div className="text-sm font-semibold">Qualité vidéo adaptative</div>
                   <div className="text-xs text-neutral-500">
-                    Réduit la consommation de données mobiles sur Android
+                    Actuelle :{' '}
+                    {networkProfile?.resolvedQuality === 'low'
+                      ? 'Éco 360p'
+                      : networkProfile?.resolvedQuality === 'medium'
+                        ? 'Standard 480p'
+                        : 'HD 720p'}
+                    {networkProfile?.effectiveType && networkProfile.effectiveType !== 'unknown'
+                      ? ` · Réseau ${networkProfile.effectiveType.toUpperCase()}`
+                      : ''}
+                    {networkProfile?.rttMs !== null && networkProfile?.rttMs !== undefined
+                      ? ` · ${networkProfile.rttMs} ms`
+                      : ''}
+                  </div>
+                </div>
+              </div>
+              <select
+                value={settings.videoQuality}
+                onChange={(e) => {
+                  onUpdateSettings({
+                    videoQuality: e.target.value as VideoQualityMode,
+                  });
+                  showToast('Qualité vidéo mise à jour.');
+                }}
+                aria-label="Qualité vidéo"
+                className="h-9 px-2.5 rounded-xl bg-neutral-100 border border-neutral-200 text-xs font-semibold text-neutral-900 cursor-pointer shrink-0"
+              >
+                <option value="auto">Automatique</option>
+                <option value="high">Haute (HD)</option>
+                <option value="medium">Standard (480p)</option>
+                <option value="low">Éco (360p)</option>
+              </select>
+            </div>
+
+            <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <Wifi className="w-4 h-4 text-neutral-700 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold">Économiseur de données mobiles</div>
+                  <div className="text-xs text-neutral-500">
+                    Réduit fortement la consommation Internet sur 3G/4G
                   </div>
                 </div>
               </div>
               <ToggleSwitch
                 checked={settings.dataSaver}
-                onChange={(v) => onUpdateSettings({ dataSaver: v })}
+                onChange={(v) => {
+                  onUpdateSettings({ dataSaver: v });
+                  showToast(
+                    v
+                      ? 'Économiseur de données activé.'
+                      : 'Économiseur de données désactivé.'
+                  );
+                }}
                 label="Économiseur de données"
               />
+            </div>
+
+            <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <Globe className="w-4 h-4 text-[#FE2C55] shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold">
+                    Mode Côte d&apos;Ivoire · Connexions lentes
+                  </div>
+                  <div className="text-xs text-neutral-500">
+                    Optimisé 2G/3G : démarrage instantané, flux léger 360p et zéro gaspillage
+                  </div>
+                </div>
+              </div>
+              <ToggleSwitch
+                checked={settings.lowBandwidthMode}
+                onChange={(v) => {
+                  onUpdateSettings({ lowBandwidthMode: v });
+                  showToast(
+                    v
+                      ? 'Mode connexions lentes Côte d’Ivoire activé.'
+                      : 'Mode connexions lentes désactivé.'
+                  );
+                }}
+                label="Mode Côte d'Ivoire connexions lentes"
+              />
+            </div>
+
+            <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <Sparkles className="w-4 h-4 text-neutral-700 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold">Préchargement vidéo suivante</div>
+                  <div className="text-xs text-neutral-500">
+                    Prépare la vidéo suivante sans ralentir la lecture en cours
+                  </div>
+                </div>
+              </div>
+              <select
+                value={settings.preloadMode}
+                onChange={(e) => {
+                  onUpdateSettings({
+                    preloadMode: e.target.value as PreloadStrategy,
+                  });
+                  showToast('Stratégie de préchargement mise à jour.');
+                }}
+                aria-label="Préchargement vidéo suivante"
+                className="h-9 px-2.5 rounded-xl bg-neutral-100 border border-neutral-200 text-xs font-semibold text-neutral-900 cursor-pointer shrink-0"
+              >
+                <option value="smart">Intelligent</option>
+                <option value="wifi_only">Wi-Fi uniquement</option>
+                <option value="off">Désactivé</option>
+              </select>
             </div>
 
             <button
@@ -587,6 +712,27 @@ export function SettingsPrivacyView({
             Cache et données mobiles
           </h2>
           <div className="bg-white rounded-2xl border border-neutral-200 divide-y divide-neutral-100 overflow-hidden">
+            <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <HardDrive className="w-4 h-4 text-neutral-700 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold">Mise en cache vidéo intelligente</div>
+                  <div className="text-xs text-neutral-500 tabular-nums">
+                    {videoCacheMetrics.cachedEntries} vidéo(s) en cache ·{' '}
+                    {(videoCacheMetrics.bytesSavedEstimate / (1024 * 1024))
+                      .toFixed(1)
+                      .replace('.', ',')}{' '}
+                    Mo économisés
+                  </div>
+                </div>
+              </div>
+              <ToggleSwitch
+                checked={settings.smartCacheEnabled}
+                onChange={(v) => onUpdateSettings({ smartCacheEnabled: v })}
+                label="Mise en cache vidéo intelligente"
+              />
+            </div>
+
             <button
               type="button"
               onClick={() => void handleClearCache()}
@@ -597,7 +743,7 @@ export function SettingsPrivacyView({
                 <div>
                   <div className="text-sm font-semibold">Libérer de l&apos;espace</div>
                   <div className="text-xs text-neutral-500">
-                    Vider le cache temporaire sans supprimer vos publications
+                    Vider le cache vidéo temporaire sans supprimer vos publications
                   </div>
                 </div>
               </div>
@@ -733,6 +879,18 @@ export function SettingsPrivacyView({
                 <span className="text-neutral-500">Identifiant</span>
                 <span className="font-bold">{profile.handle}</span>
               </div>
+              {profile.phone && (
+                <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200 flex items-center justify-between">
+                  <span className="text-neutral-500">Téléphone</span>
+                  <span className="font-bold">{profile.phone}</span>
+                </div>
+              )}
+              {profile.email && (
+                <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200 flex items-center justify-between gap-2">
+                  <span className="text-neutral-500 shrink-0">E-mail</span>
+                  <span className="font-bold truncate">{profile.email}</span>
+                </div>
+              )}
               <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200 flex items-center justify-between">
                 <span className="text-neutral-500">Statut</span>
                 <span className="font-bold">
