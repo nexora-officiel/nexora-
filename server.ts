@@ -272,9 +272,46 @@ function saveConversationsToDisk(conversations: StoredConversation[]): void {
   saveJsonToDisk(MESSAGES_FILE_PATH, conversations);
 }
 
+let lastUsersMtimeMs: number | null = (() => {
+  try {
+    return fs.existsSync(USERS_FILE_PATH) ? fs.statSync(USERS_FILE_PATH).mtimeMs : null;
+  } catch {
+    return null;
+  }
+})();
+
+function syncUsersFromDisk(): void {
+  try {
+    if (!fs.existsSync(USERS_FILE_PATH)) {
+      if (lastUsersMtimeMs !== null) {
+        cachedUsers = { creators: {}, ownerAccount: null };
+        lastUsersMtimeMs = null;
+      }
+      return;
+    }
+    const stat = fs.statSync(USERS_FILE_PATH);
+    if (stat.mtimeMs !== lastUsersMtimeMs) {
+      cachedUsers = loadJsonFromDisk(USERS_FILE_PATH, {
+        creators: {},
+        ownerAccount: null,
+      });
+      lastUsersMtimeMs = stat.mtimeMs;
+    }
+  } catch {
+    // Keep cached users if filesystem stat fails
+  }
+}
+
 function saveUsersToDisk(users: UsersStore): void {
   cachedUsers = users;
   saveJsonToDisk(USERS_FILE_PATH, users);
+  try {
+    if (fs.existsSync(USERS_FILE_PATH)) {
+      lastUsersMtimeMs = fs.statSync(USERS_FILE_PATH).mtimeMs;
+    }
+  } catch {
+    // Ignore stat errors on read-only disks
+  }
 }
 
 function saveInteractionsToDisk(interactions: InteractionsStore): void {
@@ -1509,6 +1546,7 @@ async function createServer() {
 
   // Auth status & session restoration
   app.get('/api/auth/status', (req, res) => {
+    syncUsersFromDisk();
     const rawUser = getAuthUser(req);
     const sessionUser = rawUser ? enrichSessionUser(rawUser) : null;
     const freshToken = sessionUser ? signSessionToken(sessionUser) : null;
@@ -1524,6 +1562,7 @@ async function createServer() {
 
   // Creator registration (always assigns least-privilege role: 'creator')
   app.post('/api/auth/register', (req, res) => {
+    syncUsersFromDisk();
     const rawDisplayName =
       typeof req.body?.displayName === 'string' && req.body.displayName.trim()
         ? req.body.displayName.trim().slice(0, 80)
@@ -1741,6 +1780,7 @@ async function createServer() {
 
   // Creator login (supports @handle, email, or phone number)
   app.post('/api/auth/login', (req, res) => {
+    syncUsersFromDisk();
     const rawIdentifier =
       typeof req.body?.identifier === 'string' && req.body.identifier.trim()
         ? req.body.identifier
@@ -2130,6 +2170,7 @@ async function createServer() {
 
   // Owner login & first-run claim flow (no hardcoded plaintext credentials)
   app.post('/api/auth/owner-login', (req, res) => {
+    syncUsersFromDisk();
     const email =
       typeof req.body?.email === 'string'
         ? req.body.email.trim().toLowerCase()
