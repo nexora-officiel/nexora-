@@ -59,6 +59,7 @@ import {
   getCachedMediaObjectUrl,
   preloadNextSlideMedia,
 } from '../utils/videoEngine';
+import { useBackHandler } from '../utils/backNavigation';
 
 interface HomeFeedViewProps {
   videos: VideoPost[];
@@ -279,6 +280,16 @@ export function HomeFeedView({
     commentId: string;
   } | null>(null);
   const [busyAction, setBusyAction] = useState(false);
+  const lastTimeUpdateRef = useRef<Record<string, { ts: number; pct: number }>>({});
+
+  useBackHandler(Boolean(commentDrawerVideoId), () => setCommentDrawerVideoId(null));
+  useBackHandler(Boolean(longPressVideo), () => setLongPressVideo(null));
+  useBackHandler(Boolean(shareModalVideo), () => setShareModalVideo(null));
+  useBackHandler(Boolean(reportModalVideo), () => setReportModalVideo(null));
+  useBackHandler(Boolean(editingVideo), () => setEditingVideo(null));
+  useBackHandler(Boolean(confirmDeleteVideo), () => setConfirmDeleteVideo(null));
+  useBackHandler(Boolean(confirmDeleteComment), () => setConfirmDeleteComment(null));
+  useBackHandler(searchOpen, () => setSearchOpen(false));
 
   const blockedSet = useMemo(
     () => new Set(blockedHandles.map((h) => h.toLowerCase())),
@@ -1609,10 +1620,21 @@ export function HomeFeedView({
                           onTimeUpdate={(e) => {
                             const el = e.currentTarget;
                             if (el.duration > 0) {
+                              const now = performance.now();
                               const pct = Math.min(100, (el.currentTime / el.duration) * 100);
-                              setProgressById((prev) => ({ ...prev, [video.id]: pct }));
-                              setCurrentTimeById((prev) => ({
-                                ...prev,
+                              const prev = lastTimeUpdateRef.current[video.id];
+                              if (
+                                prev &&
+                                now - prev.ts < 350 &&
+                                Math.abs(pct - prev.pct) < 1 &&
+                                pct < 99.5
+                              ) {
+                                return;
+                              }
+                              lastTimeUpdateRef.current[video.id] = { ts: now, pct };
+                              setProgressById((map) => ({ ...map, [video.id]: pct }));
+                              setCurrentTimeById((map) => ({
+                                ...map,
                                 [video.id]: el.currentTime,
                               }));
                             }
@@ -1662,7 +1684,7 @@ export function HomeFeedView({
                     {/* Optional Text Overlay & Stickers */}
                     {video.textOverlay && (videoSrc || video.imageUrl) && (
                       <div className="absolute top-1/4 left-6 right-6 z-10 flex justify-center pointer-events-none">
-                        <span className="px-4 py-2 rounded-2xl bg-black/60 backdrop-blur-xs border border-white/15 font-display font-extrabold text-lg text-white text-center shadow-lg">
+                        <span className="px-4 py-2 rounded-2xl bg-black/60 border border-white/15 font-display font-extrabold text-lg text-white text-center shadow-lg">
                           {video.textOverlay}
                         </span>
                       </div>
@@ -1707,7 +1729,7 @@ export function HomeFeedView({
                     {/* Play/Pause indicator */}
                     {isPaused && (
                       <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                        <div className="w-16 h-16 rounded-full bg-black/55 backdrop-blur-sm flex items-center justify-center">
+                        <div className="w-16 h-16 rounded-full bg-black/55 flex items-center justify-center">
                           <Play className="w-8 h-8 text-white fill-white ml-1" />
                         </div>
                       </div>
@@ -1722,7 +1744,7 @@ export function HomeFeedView({
                         e.stopPropagation();
                         setClearDisplayMode(false);
                       }}
-                      className="absolute bottom-6 right-4 z-30 px-3.5 py-2 rounded-full bg-black/75 border border-white/25 text-xs font-bold text-white inline-flex items-center gap-1.5 backdrop-blur-sm cursor-pointer"
+                      className="absolute bottom-6 right-4 z-30 px-3.5 py-2 rounded-full bg-black/75 border border-white/25 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <Eye className="w-3.5 h-3.5 text-[#25F4EE]" />
                       <span>Afficher l’interface</span>
@@ -2368,7 +2390,7 @@ export function HomeFeedView({
 
       {/* Mobile/Tablet Comments Bottom Sheet */}
       {commentVideo && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end justify-center xl:hidden">
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center xl:hidden">
           <div className="w-full max-w-lg bg-white text-neutral-950 rounded-t-3xl max-h-[75dvh] flex flex-col">
             <div className="px-5 py-3.5 border-b border-neutral-200 flex items-center justify-between">
               <span className="text-sm font-bold">
@@ -2486,7 +2508,7 @@ export function HomeFeedView({
 
       {/* Edit Video Modal */}
       {editingVideo && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-white text-neutral-950 rounded-3xl p-5 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-lg">
@@ -2558,7 +2580,7 @@ export function HomeFeedView({
 
       {/* Confirm Delete Video Modal */}
       {confirmDeleteVideo && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <div className="w-full max-w-sm bg-white text-neutral-950 rounded-3xl p-5 space-y-4 shadow-2xl">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-2xl bg-[#FE2C55]/10 text-[#FE2C55] flex items-center justify-center shrink-0">
@@ -2604,7 +2626,7 @@ export function HomeFeedView({
 
       {/* Confirm Delete Comment Modal */}
       {confirmDeleteComment && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <div className="w-full max-w-sm bg-white text-neutral-950 rounded-3xl p-5 space-y-4 shadow-2xl">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-2xl bg-[#FE2C55]/10 text-[#FE2C55] flex items-center justify-center shrink-0">
@@ -2649,7 +2671,7 @@ export function HomeFeedView({
       {longPressVideo && (
         <div
           onClick={() => setLongPressVideo(null)}
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-black/75 flex items-end justify-center p-0 sm:p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -2954,7 +2976,7 @@ export function HomeFeedView({
       {shareModalVideo && (
         <div
           onClick={() => setShareModalVideo(null)}
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-black/75 flex items-end justify-center p-0 sm:p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -3143,7 +3165,7 @@ export function HomeFeedView({
       {reportModalVideo && (
         <div
           onClick={() => setReportModalVideo(null)}
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}

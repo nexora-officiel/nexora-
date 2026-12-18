@@ -35,6 +35,7 @@ import { CreateMode, DraftPost, VideoPost } from '../types/nexora';
 import { PRESET_EDITABLE_SVGS, SOUND_LIBRARY } from '../data/initialFeed';
 import { SvgLayerEditor } from './SvgLayerEditor';
 import { apiFetch } from '../utils/apiClient';
+import { useBackHandler } from '../utils/backNavigation';
 
 interface CreateViewProps {
   drafts: DraftPost[];
@@ -235,6 +236,13 @@ export function CreateView({
   const [stickersTrayOpen, setStickersTrayOpen] = useState(false);
   const [publishSheetOpen, setPublishSheetOpen] = useState(false);
 
+  useBackHandler(publishSheetOpen, () => setPublishSheetOpen(false));
+  useBackHandler(soundPickerOpen, () => setSoundPickerOpen(false));
+  useBackHandler(draftsDrawerOpen, () => setDraftsDrawerOpen(false));
+  useBackHandler(filtersTrayOpen, () => setFiltersTrayOpen(false));
+  useBackHandler(effectsTrayOpen, () => setEffectsTrayOpen(false));
+  useBackHandler(stickersTrayOpen, () => setStickersTrayOpen(false));
+
   const [uploadedImage, setUploadedImage] = useState<string | undefined>(
     initialDraft?.imageUrl
   );
@@ -262,7 +270,6 @@ export function CreateView({
   const bottomModesRef = useRef<HTMLDivElement | null>(null);
 
   const [cameraError, setCameraError] = useState<boolean>(false);
-  const autoStartedRef = useRef(false);
 
   const activeFilter =
     VIDEO_FILTERS.find((f) => f.id === selectedFilterId) ?? VIDEO_FILTERS[0];
@@ -294,15 +301,12 @@ export function CreateView({
     };
   }, [localPreviewVideo]);
 
-  // Auto-start camera immediately on entry like TikTok
+  // Camera is started on-demand to keep CreateView instant and light on low-end phones.
+  // Release camera tracks when switching away from camera modes.
   useEffect(() => {
     const cameraModes: CreateMode[] = ['CAMÉRA', 'MONTAGE', 'STORY', 'PHOTO', 'LIVE'];
-    if (!cameraModes.includes(mode)) return;
-    if (autoStartedRef.current && cameraActive) return;
-    if (uploadedVideoUrl || localPreviewVideo) return;
-    if (!autoStartedRef.current || !cameraActive) {
-      autoStartedRef.current = true;
-      void startCameraStream(facingMode);
+    if (!cameraModes.includes(mode) && cameraActive) {
+      stopCamera();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode]);
@@ -382,15 +386,21 @@ export function CreateView({
         streamRef.current.getTracks().forEach((t) => t.stop());
       }
       let stream: MediaStream;
+      const lightVideoConstraints: MediaTrackConstraints = {
+        facingMode: nextFacing,
+        width: { ideal: 640 },
+        height: { ideal: 1136 },
+        frameRate: { ideal: 24, max: 30 },
+      };
       try {
         stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: nextFacing },
+          video: lightVideoConstraints,
           audio: true,
         });
       } catch {
         // Fallback to video-only if microphone permission is unavailable
         stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: nextFacing },
+          video: lightVideoConstraints,
           audio: false,
         });
       }
@@ -444,8 +454,8 @@ export function CreateView({
       let recorder: MediaRecorder;
       try {
         recorder = new MediaRecorder(streamRef.current, {
-          videoBitsPerSecond: 900_000,
-          audioBitsPerSecond: 64_000,
+          videoBitsPerSecond: 650_000,
+          audioBitsPerSecond: 48_000,
         });
       } catch {
         recorder = new MediaRecorder(streamRef.current);
@@ -829,17 +839,44 @@ export function CreateView({
                 className="w-full h-full object-cover"
               />
             ) : (
-              <div className="flex flex-col items-center justify-center text-center px-6 gap-3">
-                <Camera className="w-12 h-12 text-neutral-600" />
-                <p className="text-xs text-neutral-400 max-w-[230px]">
-                  Filmez avec la caméra ou appuyez sur Importer pour choisir une vraie vidéo ou photo depuis votre appareil.
-                </p>
+              <div className="flex flex-col items-center justify-center text-center px-6 gap-4">
+                <div className="w-16 h-16 rounded-full bg-white/10 border border-white/15 flex items-center justify-center">
+                  <Camera className="w-8 h-8 text-white" />
+                </div>
+                <div className="space-y-1">
+                  <p className="text-sm font-bold text-white">
+                    Prêt à créer ?
+                  </p>
+                  <p className="text-xs text-neutral-400 max-w-[240px]">
+                    Ouvrez la caméra à la demande ou importez directement une vidéo/photo légère depuis votre téléphone.
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row items-center gap-2.5 w-full max-w-[240px]">
+                  <button
+                    type="button"
+                    onClick={() => void startCameraStream(facingMode)}
+                    className="w-full h-10 px-4 rounded-xl bg-[#FE2C55] hover:bg-[#e52349] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>Activer la caméra</span>
+                  </button>
+                  <label className="w-full h-10 px-4 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer">
+                    <Upload className="w-3.5 h-3.5 text-[#25F4EE]" />
+                    <span>Importer</span>
+                    <input
+                      type="file"
+                      accept="video/*,image/*"
+                      className="sr-only"
+                      onChange={handleFileChange}
+                    />
+                  </label>
+                </div>
               </div>
             )}
 
             {/* Duet / Collage split-preview badge */}
             {duetSource && (
-              <div className="absolute top-3 left-3 right-16 z-20 p-2 rounded-2xl bg-black/75 border border-[#25F4EE]/45 flex items-center justify-between gap-2 backdrop-blur-xs">
+              <div className="absolute top-3 left-3 right-16 z-20 p-2 rounded-2xl bg-black/80 border border-[#25F4EE]/45 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <Columns2 className="w-4 h-4 text-[#25F4EE] shrink-0" />
                   <div className="min-w-0">
@@ -903,7 +940,7 @@ export function CreateView({
                     <button
                       type="button"
                       onClick={() => void capturePhotoFromCamera()}
-                      className="px-2.5 py-1 rounded-md bg-black/75 border border-white/25 text-[11px] font-bold text-white inline-flex items-center gap-1 cursor-pointer"
+                      className="px-2.5 py-1 rounded-md bg-black/80 border border-white/25 text-[11px] font-bold text-white inline-flex items-center gap-1 cursor-pointer"
                     >
                       <Camera className="w-3 h-3 text-[#25F4EE]" />
                       <span>Photo</span>
@@ -985,7 +1022,7 @@ export function CreateView({
                   onClick={() => void handleFlipCamera()}
                   className="flex flex-col items-center gap-0.5 text-white cursor-pointer"
                 >
-                  <span className="w-9 h-9 rounded-full bg-black/55 backdrop-blur-xs border border-white/15 flex items-center justify-center">
+                  <span className="w-9 h-9 rounded-full bg-black/75 border border-white/15 flex items-center justify-center">
                     <RefreshCw className="w-4 h-4" />
                   </span>
                   <span className="text-[9px] font-semibold drop-shadow">Retourner</span>
@@ -999,7 +1036,7 @@ export function CreateView({
                   }}
                   className="flex flex-col items-center gap-0.5 text-white cursor-pointer"
                 >
-                  <span className="w-9 h-9 rounded-full bg-black/55 backdrop-blur-xs border border-white/15 flex items-center justify-center text-[11px] font-bold font-mono-num">
+                  <span className="w-9 h-9 rounded-full bg-black/75 border border-white/15 flex items-center justify-center text-[11px] font-bold font-mono-num">
                     {playbackSpeed}x
                   </span>
                   <span className="text-[9px] font-semibold drop-shadow">Vitesse</span>
@@ -1015,10 +1052,10 @@ export function CreateView({
                   className="flex flex-col items-center gap-0.5 text-white cursor-pointer"
                 >
                   <span
-                    className={`w-9 h-9 rounded-full backdrop-blur-xs border flex items-center justify-center ${
+                    className={`w-9 h-9 rounded-full border flex items-center justify-center ${
                       selectedFilterId !== 'none'
                         ? 'bg-[#FE2C55] border-[#FE2C55]'
-                        : 'bg-black/55 border-white/15'
+                        : 'bg-black/75 border-white/15'
                     }`}
                   >
                     <SlidersHorizontal className="w-4 h-4" />
@@ -1036,10 +1073,10 @@ export function CreateView({
                   className="flex flex-col items-center gap-0.5 text-white cursor-pointer"
                 >
                   <span
-                    className={`w-9 h-9 rounded-full backdrop-blur-xs border flex items-center justify-center ${
+                    className={`w-9 h-9 rounded-full border flex items-center justify-center ${
                       selectedEffectId !== 'none'
                         ? 'bg-[#25F4EE] text-black border-[#25F4EE]'
-                        : 'bg-black/55 border-white/15'
+                        : 'bg-black/75 border-white/15'
                     }`}
                   >
                     <Sparkles className="w-4 h-4" />
@@ -1053,10 +1090,10 @@ export function CreateView({
                   className="flex flex-col items-center gap-0.5 text-white cursor-pointer"
                 >
                   <span
-                    className={`w-9 h-9 rounded-full backdrop-blur-xs border flex items-center justify-center ${
+                    className={`w-9 h-9 rounded-full border flex items-center justify-center ${
                       beautyEnabled
                         ? 'bg-[#FE2C55] border-[#FE2C55]'
-                        : 'bg-black/55 border-white/15'
+                        : 'bg-black/75 border-white/15'
                     }`}
                   >
                     <Wand2 className="w-4 h-4" />
@@ -1074,10 +1111,10 @@ export function CreateView({
                   className="flex flex-col items-center gap-0.5 text-white cursor-pointer"
                 >
                   <span
-                    className={`w-9 h-9 rounded-full backdrop-blur-xs border flex items-center justify-center ${
+                    className={`w-9 h-9 rounded-full border flex items-center justify-center ${
                       selectedStickers.length > 0
                         ? 'bg-amber-400 text-black border-amber-400'
-                        : 'bg-black/55 border-white/15'
+                        : 'bg-black/75 border-white/15'
                     }`}
                   >
                     <Smile className="w-4 h-4" />
@@ -1093,10 +1130,10 @@ export function CreateView({
                   className="flex flex-col items-center gap-0.5 text-white cursor-pointer"
                 >
                   <span
-                    className={`w-9 h-9 rounded-full backdrop-blur-xs border flex items-center justify-center ${
+                    className={`w-9 h-9 rounded-full border flex items-center justify-center ${
                       timerSec > 0
                         ? 'bg-[#25F4EE] text-black border-[#25F4EE]'
-                        : 'bg-black/55 border-white/15'
+                        : 'bg-black/75 border-white/15'
                     }`}
                   >
                     <Timer className="w-4 h-4" />
@@ -1112,10 +1149,10 @@ export function CreateView({
                   className="flex flex-col items-center gap-0.5 text-white cursor-pointer"
                 >
                   <span
-                    className={`w-9 h-9 rounded-full backdrop-blur-xs border flex items-center justify-center ${
+                    className={`w-9 h-9 rounded-full border flex items-center justify-center ${
                       gridEnabled
                         ? 'bg-white text-black border-white'
-                        : 'bg-black/55 border-white/15'
+                        : 'bg-black/75 border-white/15'
                     }`}
                   >
                     <Grid3X3 className="w-4 h-4" />
@@ -1132,7 +1169,7 @@ export function CreateView({
                   }
                   className="flex flex-col items-center gap-0.5 text-white cursor-pointer"
                 >
-                  <span className="w-9 h-9 rounded-full bg-black/55 backdrop-blur-xs border border-white/15 flex items-center justify-center">
+                  <span className="w-9 h-9 rounded-full bg-black/75 border border-white/15 flex items-center justify-center">
                     <Mic className="w-4 h-4 text-[#25F4EE]" />
                   </span>
                   <span className="text-[9px] font-semibold drop-shadow">
@@ -1150,10 +1187,10 @@ export function CreateView({
                   className="flex flex-col items-center gap-0.5 text-white cursor-pointer"
                 >
                   <span
-                    className={`w-9 h-9 rounded-full backdrop-blur-xs border flex items-center justify-center ${
+                    className={`w-9 h-9 rounded-full border flex items-center justify-center ${
                       mode === 'MONTAGE'
                         ? 'bg-[#FE2C55] border-[#FE2C55]'
-                        : 'bg-black/55 border-white/15'
+                        : 'bg-black/75 border-white/15'
                     }`}
                   >
                     <Gauge className="w-4 h-4" />
@@ -1165,7 +1202,7 @@ export function CreateView({
 
             {/* Quick Filters Pop-up Tray */}
             {filtersTrayOpen && (
-              <div className="absolute bottom-3 left-3 right-3 z-30 p-2.5 rounded-2xl bg-black/85 backdrop-blur-md border border-white/15 flex items-center gap-2 overflow-x-auto no-scrollbar">
+              <div className="absolute bottom-3 left-3 right-3 z-30 p-2.5 rounded-2xl bg-black/85 border border-white/15 flex items-center gap-2 overflow-x-auto no-scrollbar">
                 {VIDEO_FILTERS.map((flt) => {
                   const active = flt.id === selectedFilterId;
                   return (
@@ -1191,7 +1228,7 @@ export function CreateView({
 
             {/* Quick Effects Pop-up Tray */}
             {effectsTrayOpen && (
-              <div className="absolute bottom-3 left-3 right-3 z-30 p-2.5 rounded-2xl bg-black/85 backdrop-blur-md border border-white/15 flex items-center gap-2 overflow-x-auto no-scrollbar">
+              <div className="absolute bottom-3 left-3 right-3 z-30 p-2.5 rounded-2xl bg-black/85 border border-white/15 flex items-center gap-2 overflow-x-auto no-scrollbar">
                 {EFFECT_PRESETS.map((eff) => {
                   const active = eff.id === selectedEffectId;
                   return (
@@ -1217,7 +1254,7 @@ export function CreateView({
 
             {/* Quick Stickers Pop-up Tray */}
             {stickersTrayOpen && (
-              <div className="absolute bottom-3 left-3 right-3 z-30 p-2.5 rounded-2xl bg-black/85 backdrop-blur-md border border-white/15 flex items-center gap-2 overflow-x-auto no-scrollbar">
+              <div className="absolute bottom-3 left-3 right-3 z-30 p-2.5 rounded-2xl bg-black/85 border border-white/15 flex items-center gap-2 overflow-x-auto no-scrollbar">
                 {STICKER_OPTIONS.map((stk) => {
                   const active = selectedStickers.includes(stk);
                   return (
@@ -1434,7 +1471,7 @@ export function CreateView({
 
       {/* Publish Details Sheet (Suivant -> Brouillons / Publier complet TikTok) */}
       {publishSheetOpen && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto bg-neutral-950 border border-neutral-800 rounded-t-3xl sm:rounded-3xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-base text-white">
@@ -1470,7 +1507,7 @@ export function CreateView({
                 ) : (
                   <ImageIcon className="w-5 h-5 text-neutral-500" />
                 )}
-                <span className="absolute inset-x-0 bottom-0 py-0.5 bg-black/75 text-[9px] font-bold text-center text-white">
+                <span className="absolute inset-x-0 bottom-0 py-0.5 bg-black/80 text-[9px] font-bold text-center text-white">
                   {coverLabel}
                 </span>
               </div>
@@ -1706,7 +1743,7 @@ export function CreateView({
 
       {/* Sound Picker Modal */}
       {soundPickerOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-4">
           <div className="w-full max-w-md bg-neutral-950 border border-neutral-800 rounded-3xl p-5 space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-base">
@@ -1756,7 +1793,7 @@ export function CreateView({
 
       {/* Drafts Modal */}
       {draftsDrawerOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-4">
           <div className="w-full max-w-md bg-neutral-950 border border-neutral-800 rounded-3xl p-5 space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-base">

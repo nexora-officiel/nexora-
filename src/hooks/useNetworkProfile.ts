@@ -74,6 +74,7 @@ export function useNetworkProfile(options: {
 
   const measureLatency = useCallback(async () => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
     try {
       const start = performance.now();
       const res = await fetch('/api/health', {
@@ -118,7 +119,7 @@ export function useNetworkProfile(options: {
     void measureLatency();
     const timer = window.setInterval(() => {
       void measureLatency();
-    }, 45_000);
+    }, 120_000);
 
     return () => {
       window.removeEventListener('online', onOnline);
@@ -148,7 +149,10 @@ export function useNetworkProfile(options: {
 
     const stallDemoted = Date.now() < stallDemotionUntil;
 
-    let resolvedQuality: ResolvedVideoQuality = 'high';
+    const isUnknownNetwork =
+      connSnapshot.effectiveType === 'unknown' && connSnapshot.downlinkMbps === null;
+
+    let resolvedQuality: ResolvedVideoQuality = isUnknownNetwork ? 'medium' : 'high';
     if (dataSaver || lowBandwidthMode || connSnapshot.saveData) {
       resolvedQuality = 'low';
     } else if (videoQuality !== 'auto') {
@@ -188,10 +192,16 @@ export function useNetworkProfile(options: {
       preloadMode === 'wifi_only' &&
       (connSnapshot.connType === 'cellular' ||
         connSnapshot.effectiveType === '3g' ||
+        isUnknownNetwork ||
         (connSnapshot.downlinkMbps !== null && connSnapshot.downlinkMbps < 4))
     ) {
       preloadDepth = 'poster_only';
-    } else if (resolvedQuality === 'low' || resolvedQuality === 'medium' || isSlowNet) {
+    } else if (
+      resolvedQuality === 'low' ||
+      resolvedQuality === 'medium' ||
+      isSlowNet ||
+      isUnknownNetwork
+    ) {
       preloadDepth = 'initial_chunk';
     }
 

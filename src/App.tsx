@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   Home,
   MessageCircle,
@@ -41,28 +41,89 @@ import { getCountryByCode } from './data/countriesAndPayments';
 import { RegistrationModal } from './components/RegistrationModal';
 import { BottomNavBar } from './components/BottomNavBar';
 import { HomeFeedView } from './components/HomeFeedView';
-import { ProfileView } from './components/ProfileView';
-import { StudioPanel, StudioView } from './components/StudioView';
-import { MonetizationView } from './components/MonetizationView';
-import { CreateView } from './components/CreateView';
-import { MessagesView } from './components/MessagesView';
-import { PaymentsView } from './components/PaymentsView';
-import { OwnerEarningsView } from './components/OwnerEarningsView';
-import { OwnerConnectPaymentsView } from './components/OwnerConnectPaymentsView';
-import { CreatorEarningsView } from './components/CreatorEarningsView';
-import { CheckoutResult, UserPaymentModal } from './components/UserPaymentModal';
-import { LiveRoomModal } from './components/LiveRoomModal';
-import { StoryViewerModal } from './components/StoryViewerModal';
+import type { StudioPanel } from './components/StudioView';
+import type { CheckoutResult } from './components/UserPaymentModal';
 import { NexoraAvatarCrest, NexoraWordmark, VerifiedBadge } from './components/NexoraLogo';
 import {
   AndroidDirectInstallBanner,
   PWAInstallButton,
 } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { SettingsPrivacyView } from './components/SettingsPrivacyView';
 import { apiFetch, getAuthToken, setAuthToken } from './utils/apiClient';
 import { useLiveSocket } from './hooks/useLiveSocket';
 import { useNetworkProfile } from './hooks/useNetworkProfile';
+import {
+  consumeTopBackHandler,
+  ensureBackSentinel,
+  pushBackHistoryMarker,
+} from './utils/backNavigation';
+
+const ProfileView = lazy(() =>
+  import('./components/ProfileView').then((m) => ({ default: m.ProfileView }))
+);
+const StudioView = lazy(() =>
+  import('./components/StudioView').then((m) => ({ default: m.StudioView }))
+);
+const MonetizationView = lazy(() =>
+  import('./components/MonetizationView').then((m) => ({
+    default: m.MonetizationView,
+  }))
+);
+const CreateView = lazy(() =>
+  import('./components/CreateView').then((m) => ({ default: m.CreateView }))
+);
+const MessagesView = lazy(() =>
+  import('./components/MessagesView').then((m) => ({ default: m.MessagesView }))
+);
+const PaymentsView = lazy(() =>
+  import('./components/PaymentsView').then((m) => ({ default: m.PaymentsView }))
+);
+const OwnerEarningsView = lazy(() =>
+  import('./components/OwnerEarningsView').then((m) => ({
+    default: m.OwnerEarningsView,
+  }))
+);
+const OwnerConnectPaymentsView = lazy(() =>
+  import('./components/OwnerConnectPaymentsView').then((m) => ({
+    default: m.OwnerConnectPaymentsView,
+  }))
+);
+const CreatorEarningsView = lazy(() =>
+  import('./components/CreatorEarningsView').then((m) => ({
+    default: m.CreatorEarningsView,
+  }))
+);
+const UserPaymentModal = lazy(() =>
+  import('./components/UserPaymentModal').then((m) => ({
+    default: m.UserPaymentModal,
+  }))
+);
+const LiveRoomModal = lazy(() =>
+  import('./components/LiveRoomModal').then((m) => ({ default: m.LiveRoomModal }))
+);
+const StoryViewerModal = lazy(() =>
+  import('./components/StoryViewerModal').then((m) => ({
+    default: m.StoryViewerModal,
+  }))
+);
+const SettingsPrivacyView = lazy(() =>
+  import('./components/SettingsPrivacyView').then((m) => ({
+    default: m.SettingsPrivacyView,
+  }))
+);
+
+function LazyViewFallback({ dark = false }: { dark?: boolean }) {
+  return (
+    <div
+      className={`min-h-[60dvh] w-full flex flex-col items-center justify-center gap-2.5 ${
+        dark ? 'bg-black text-neutral-300' : 'bg-white text-neutral-600'
+      }`}
+    >
+      <span className="w-6 h-6 rounded-full border-2 border-[#FE2C55] border-t-transparent animate-spin" />
+      <span className="text-xs font-semibold">Chargement...</span>
+    </div>
+  );
+}
 
 const STORAGE_KEYS = {
   profile: 'nexora_profile_v4',
@@ -233,6 +294,18 @@ export default function App() {
   };
   const prevDepthRef = useRef(0);
   const handlingPopStateRef = useRef(false);
+  const lastBackPressRef = useRef(0);
+  const exitHintTimerRef = useRef<number | null>(null);
+  const [exitHintVisible, setExitHintVisible] = useState(false);
+
+  useEffect(() => {
+    ensureBackSentinel();
+    return () => {
+      if (exitHintTimerRef.current !== null) {
+        window.clearTimeout(exitHintTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const computeDepth = () => {
@@ -265,7 +338,7 @@ export default function App() {
     }
 
     if (nextDepth > prevDepthRef.current) {
-      window.history.pushState({ nexoraDepth: nextDepth }, '');
+      pushBackHistoryMarker(`depth-${nextDepth}`);
     }
     prevDepthRef.current = nextDepth;
   }, [
@@ -279,6 +352,11 @@ export default function App() {
 
   useEffect(() => {
     const onPopState = () => {
+      // 1. First close any open inner sheet/drawer/modal registered by child views
+      if (consumeTopBackHandler()) {
+        return;
+      }
+
       const s = backStateRef.current;
       handlingPopStateRef.current = true;
 
@@ -323,7 +401,21 @@ export default function App() {
         setActiveTab('home');
         return;
       }
+
+      // On Home with no modal open: double-back-to-exit guard so single Back never exits abruptly
       handlingPopStateRef.current = false;
+      const now = Date.now();
+      if (now - lastBackPressRef.current > 2200) {
+        lastBackPressRef.current = now;
+        setExitHintVisible(true);
+        if (exitHintTimerRef.current !== null) {
+          window.clearTimeout(exitHintTimerRef.current);
+        }
+        exitHintTimerRef.current = window.setTimeout(() => {
+          setExitHintVisible(false);
+        }, 2000);
+        pushBackHistoryMarker('home-guard');
+      }
     };
 
     window.addEventListener('popstate', onPopState);
@@ -1867,268 +1959,281 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'profile' && (
-          <ProfileView
-            profile={profile}
-            videos={videos}
-            drafts={drafts}
-            userStories={stories.filter(
-              (s) => s.authorHandle.toLowerCase() === profile.handle.toLowerCase()
-            )}
-            people={people}
-            ownerLedger={ownerLedger}
-            isAuthenticated={isAuthenticated}
-            onOpenStudio={() => {
-              setStudioInitialPanel('overview');
-              setStudioInitialVideoId(null);
-              setActiveTab('studio');
-            }}
-            onOpenVideoAnalytics={openStudioVideoAnalytics}
-            onOpenRewards={() => setActiveTab('monetization')}
-            onOpenOwnerEarnings={() => setActiveTab('owner_earnings')}
-            onOpenOwnerConnect={() => setActiveTab('owner_connect')}
-            onOpenCreatorEarnings={() => setActiveTab('creator_earnings')}
-            onOpenSettings={() => setActiveTab('settings')}
-            initialEditOpen={openEditProfileFromSettings}
-            onConsumeInitialEditOpen={() => setOpenEditProfileFromSettings(false)}
-            onSwitchAccount={() => setAccountModalOpen(true)}
-            onLogout={() => void handleLogout()}
-            onAddStoryClick={openAddStory}
-            onOpenStory={openStoryById}
-            onSelectVideo={(videoId) => {
-              setFocusedVideoId(videoId);
-              setHomeFeedTab('Pour toi');
-              setActiveTab('home');
-            }}
-            onEditVideo={handleEditVideo}
-            onDeleteVideo={handleDeleteVideo}
-            onLoadDraft={(draftId) => {
-              const found = drafts.find((d) => d.id === draftId) ?? null;
-              setActiveDraft(found);
-              setCreateInitialMode(found?.mode ?? 'CAMÉRA');
-              setActiveTab('create');
-            }}
-            onDeleteDraft={handleDeleteDraft}
-            onUpdateProfile={handleUpdateProfile}
-            onToggleFollowHandle={handleToggleFollowHandle}
-            onToggleFriendHandle={handleToggleFriendHandle}
-            onStartChatWithPerson={handleStartChatWithPerson}
-          />
-        )}
+        <Suspense fallback={<LazyViewFallback dark={isDarkScreen} />}>
+          {activeTab === 'profile' && (
+            <ProfileView
+              profile={profile}
+              videos={videos}
+              drafts={drafts}
+              userStories={stories.filter(
+                (s) => s.authorHandle.toLowerCase() === profile.handle.toLowerCase()
+              )}
+              people={people}
+              ownerLedger={ownerLedger}
+              isAuthenticated={isAuthenticated}
+              onOpenStudio={() => {
+                setStudioInitialPanel('overview');
+                setStudioInitialVideoId(null);
+                setActiveTab('studio');
+              }}
+              onOpenVideoAnalytics={openStudioVideoAnalytics}
+              onOpenRewards={() => setActiveTab('monetization')}
+              onOpenOwnerEarnings={() => setActiveTab('owner_earnings')}
+              onOpenOwnerConnect={() => setActiveTab('owner_connect')}
+              onOpenCreatorEarnings={() => setActiveTab('creator_earnings')}
+              onOpenSettings={() => setActiveTab('settings')}
+              initialEditOpen={openEditProfileFromSettings}
+              onConsumeInitialEditOpen={() => setOpenEditProfileFromSettings(false)}
+              onSwitchAccount={() => setAccountModalOpen(true)}
+              onLogout={() => void handleLogout()}
+              onAddStoryClick={openAddStory}
+              onOpenStory={openStoryById}
+              onSelectVideo={(videoId) => {
+                setFocusedVideoId(videoId);
+                setHomeFeedTab('Pour toi');
+                setActiveTab('home');
+              }}
+              onEditVideo={handleEditVideo}
+              onDeleteVideo={handleDeleteVideo}
+              onLoadDraft={(draftId) => {
+                const found = drafts.find((d) => d.id === draftId) ?? null;
+                setActiveDraft(found);
+                setCreateInitialMode(found?.mode ?? 'CAMÉRA');
+                setActiveTab('create');
+              }}
+              onDeleteDraft={handleDeleteDraft}
+              onUpdateProfile={handleUpdateProfile}
+              onToggleFollowHandle={handleToggleFollowHandle}
+              onToggleFriendHandle={handleToggleFriendHandle}
+              onStartChatWithPerson={handleStartChatWithPerson}
+            />
+          )}
 
-        {activeTab === 'studio' && (
-          <StudioView
-            profile={profile}
-            videos={videos}
-            people={people}
-            liveRooms={liveSocket.rooms}
-            creatorLedger={creatorLedger}
-            ownerLedger={ownerLedger}
-            isAuthenticated={isAuthenticated}
-            initialPanel={studioInitialPanel}
-            initialVideoId={studioInitialVideoId}
-            onConsumeInitialRoute={() => {
-              setStudioInitialVideoId(null);
-              setStudioInitialPanel('overview');
-            }}
-            onRequireAuth={() => setAccountModalOpen(true)}
-            onBack={() => setActiveTab('profile')}
-            onOpenRewards={() => setActiveTab('monetization')}
-            onOpenOwnerEarnings={() => setActiveTab('owner_earnings')}
-            onOpenOwnerConnect={() => setActiveTab('owner_connect')}
-            onOpenCreatorEarnings={() => setActiveTab('creator_earnings')}
-            onOpenUserPayModal={(category) =>
-              setUserPayModal({ open: true, category })
-            }
-            onUpdateProfile={handleUpdateProfile}
-            onSelectVideo={(videoId) => {
-              setFocusedVideoId(videoId);
-              setHomeFeedTab('Pour toi');
-              setActiveTab('home');
-            }}
-            onToggleFollowHandle={handleToggleFollowHandle}
-            onToggleFriendHandle={handleToggleFriendHandle}
-            onStartChatWithPerson={handleStartChatWithPerson}
-          />
-        )}
-
-        {activeTab === 'monetization' && (
-          <MonetizationView
-            profile={profile}
-            videos={videos}
-            creatorLedger={creatorLedger}
-            creatorBalanceUsd={creatorLedger.balanceUsd}
-            onBack={() => setActiveTab('studio')}
-            onToggleNotify={() => {
-              const nextNotify = !profile.monetizationNotifyEnabled;
-              void handleUpdateProfile({ monetizationNotifyEnabled: nextNotify });
-            }}
-            onVerifyIdentity={(docType, photoDataUrl) => {
-              void handleUpdateProfile({
-                identityVerified: true,
-                identityDocType: docType,
-                identityPhotoDataUrl: photoDataUrl,
-                identityVerifiedAt: "Aujourd'hui",
-              });
-              if (
-                creatorLedger.videoRewardsUsd === 0 &&
-                profile.monthlyViewsCount > 0 &&
-                isAuthenticated
-              ) {
-                const earnedUsd =
-                  Math.round((profile.monthlyViewsCount / 1000) * 0.85 * 100) /
-                  100;
-                if (earnedUsd > 0) {
-                  apiFetch('/api/creator/earn', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      amountUsd: earnedUsd,
-                      sourceType: 'video_reward',
-                      sourceLabel: `Récompense ${profile.monthlyViewsCount.toLocaleString('fr-FR')} vues`,
-                    }),
-                  })
-                    .then((res) => (res.ok ? res.json() : null))
-                    .then((updated: CreatorEarningsState | null) => {
-                      if (updated) {
-                        setCreatorLedger(updated);
-                      }
-                    })
-                    .catch(() => {});
-                }
+          {activeTab === 'studio' && (
+            <StudioView
+              profile={profile}
+              videos={videos}
+              people={people}
+              liveRooms={liveSocket.rooms}
+              creatorLedger={creatorLedger}
+              ownerLedger={ownerLedger}
+              isAuthenticated={isAuthenticated}
+              initialPanel={studioInitialPanel}
+              initialVideoId={studioInitialVideoId}
+              onConsumeInitialRoute={() => {
+                setStudioInitialVideoId(null);
+                setStudioInitialPanel('overview');
+              }}
+              onRequireAuth={() => setAccountModalOpen(true)}
+              onBack={() => setActiveTab('profile')}
+              onOpenRewards={() => setActiveTab('monetization')}
+              onOpenOwnerEarnings={() => setActiveTab('owner_earnings')}
+              onOpenOwnerConnect={() => setActiveTab('owner_connect')}
+              onOpenCreatorEarnings={() => setActiveTab('creator_earnings')}
+              onOpenUserPayModal={(category) =>
+                setUserPayModal({ open: true, category })
               }
-            }}
-            onOpenWithdraw={() => setActiveTab('creator_earnings')}
-          />
-        )}
+              onUpdateProfile={handleUpdateProfile}
+              onSelectVideo={(videoId) => {
+                setFocusedVideoId(videoId);
+                setHomeFeedTab('Pour toi');
+                setActiveTab('home');
+              }}
+              onToggleFollowHandle={handleToggleFollowHandle}
+              onToggleFriendHandle={handleToggleFriendHandle}
+              onStartChatWithPerson={handleStartChatWithPerson}
+            />
+          )}
 
-        {activeTab === 'create' && profile.role === 'owner' && (
-          <OwnerEarningsView
-            ledger={ownerLedger}
-            onBack={() => setActiveTab('profile')}
-            onOpenConnectPayments={() => setActiveTab('owner_connect')}
-            onOpenUserPayModal={(category = 'live_gifts') =>
-              setUserPayModal({ open: true, category })
-            }
-            onWithdraw={handleOwnerWithdraw}
-          />
-        )}
+          {activeTab === 'monetization' && (
+            <MonetizationView
+              profile={profile}
+              videos={videos}
+              creatorLedger={creatorLedger}
+              creatorBalanceUsd={creatorLedger.balanceUsd}
+              onBack={() => setActiveTab('studio')}
+              onToggleNotify={() => {
+                const nextNotify = !profile.monetizationNotifyEnabled;
+                void handleUpdateProfile({ monetizationNotifyEnabled: nextNotify });
+              }}
+              onVerifyIdentity={(docType, photoDataUrl) => {
+                void handleUpdateProfile({
+                  identityVerified: true,
+                  identityDocType: docType,
+                  identityPhotoDataUrl: photoDataUrl,
+                  identityVerifiedAt: "Aujourd'hui",
+                });
+                if (
+                  creatorLedger.videoRewardsUsd === 0 &&
+                  profile.monthlyViewsCount > 0 &&
+                  isAuthenticated
+                ) {
+                  const earnedUsd =
+                    Math.round((profile.monthlyViewsCount / 1000) * 0.85 * 100) /
+                    100;
+                  if (earnedUsd > 0) {
+                    apiFetch('/api/creator/earn', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        amountUsd: earnedUsd,
+                        sourceType: 'video_reward',
+                        sourceLabel: `Récompense ${profile.monthlyViewsCount.toLocaleString('fr-FR')} vues`,
+                      }),
+                    })
+                      .then((res) => (res.ok ? res.json() : null))
+                      .then((updated: CreatorEarningsState | null) => {
+                        if (updated) {
+                          setCreatorLedger(updated);
+                        }
+                      })
+                      .catch(() => {});
+                  }
+                }
+              }}
+              onOpenWithdraw={() => setActiveTab('creator_earnings')}
+            />
+          )}
 
-        {activeTab === 'create' && profile.role !== 'owner' && (
-          <CreateView
-            drafts={drafts}
-            initialDraft={activeDraft}
-            initialMode={createInitialMode}
-            duetSource={duetSource}
-            onClearDuetSource={() => setDuetSource(null)}
-            isAuthenticated={isAuthenticated}
-            onRequireAuth={() => setAccountModalOpen(true)}
-            onStartLive={handleStartLive}
-            onPublish={handlePublishPost}
-            onPublishStory={handlePublishStory}
-            onSaveDraft={handleSaveDraft}
-            onLoadDraft={(d) => setActiveDraft(d)}
-            onClose={() => {
-              setDuetSource(null);
-              setCreateInitialMode('CAMÉRA');
-              setActiveTab('home');
-            }}
-          />
-        )}
+          {activeTab === 'create' && profile.role === 'owner' && (
+            <OwnerEarningsView
+              ledger={ownerLedger}
+              onBack={() => setActiveTab('profile')}
+              onOpenConnectPayments={() => setActiveTab('owner_connect')}
+              onOpenUserPayModal={(category = 'live_gifts') =>
+                setUserPayModal({ open: true, category })
+              }
+              onWithdraw={handleOwnerWithdraw}
+            />
+          )}
 
-        {activeTab === 'messages' && (
-          <MessagesView
-            threads={threads}
-            unreadTotal={unreadMessagesCount}
-            stories={stories}
-            people={people}
-            currentUserHandle={profile.handle}
-            currentUserAvatar={profile.avatarUrl}
-            initialThreadId={initialThreadId}
-            onConsumeInitialThread={() => setInitialThreadId(null)}
-            onOpenStory={openStoryById}
-            onAddStoryClick={profile.role === 'owner' ? undefined : openAddStory}
-            onSendMessage={handleSendMessage}
-            onMarkThreadRead={handleMarkThreadRead}
-            onToggleFollowHandle={handleToggleFollowHandle}
-            onToggleFriendHandle={handleToggleFriendHandle}
-            onStartChatWithPerson={handleStartChatWithPerson}
-          />
-        )}
+          {activeTab === 'create' && profile.role !== 'owner' && (
+            <CreateView
+              drafts={drafts}
+              initialDraft={activeDraft}
+              initialMode={createInitialMode}
+              duetSource={duetSource}
+              onClearDuetSource={() => setDuetSource(null)}
+              isAuthenticated={isAuthenticated}
+              onRequireAuth={() => setAccountModalOpen(true)}
+              onStartLive={handleStartLive}
+              onPublish={handlePublishPost}
+              onPublishStory={handlePublishStory}
+              onSaveDraft={handleSaveDraft}
+              onLoadDraft={(d) => setActiveDraft(d)}
+              onClose={() => {
+                setDuetSource(null);
+                setCreateInitialMode('CAMÉRA');
+                setActiveTab('home');
+              }}
+            />
+          )}
 
-        {activeTab === 'payments' && (
-          <PaymentsView
-            profile={profile}
-            onBack={() => setActiveTab('monetization')}
-            onChangeCountry={handleChangeCountry}
-            onSavePaymentAccount={handleSavePaymentAccount}
-            onExecuteTransaction={handleExecuteTransaction}
-          />
-        )}
+          {activeTab === 'messages' && (
+            <MessagesView
+              threads={threads}
+              unreadTotal={unreadMessagesCount}
+              stories={stories}
+              people={people}
+              currentUserHandle={profile.handle}
+              currentUserAvatar={profile.avatarUrl}
+              initialThreadId={initialThreadId}
+              onConsumeInitialThread={() => setInitialThreadId(null)}
+              onOpenStory={openStoryById}
+              onAddStoryClick={profile.role === 'owner' ? undefined : openAddStory}
+              onSendMessage={handleSendMessage}
+              onMarkThreadRead={handleMarkThreadRead}
+              onToggleFollowHandle={handleToggleFollowHandle}
+              onToggleFriendHandle={handleToggleFriendHandle}
+              onStartChatWithPerson={handleStartChatWithPerson}
+            />
+          )}
 
-        {activeTab === 'owner_earnings' && profile.role === 'owner' && (
-          <OwnerEarningsView
-            ledger={ownerLedger}
-            onBack={() => setActiveTab('profile')}
-            onOpenConnectPayments={() => setActiveTab('owner_connect')}
-            onOpenUserPayModal={(category = 'live_gifts') =>
-              setUserPayModal({ open: true, category })
-            }
-            onWithdraw={handleOwnerWithdraw}
-          />
-        )}
+          {activeTab === 'payments' && (
+            <PaymentsView
+              profile={profile}
+              onBack={() => setActiveTab('monetization')}
+              onChangeCountry={handleChangeCountry}
+              onSavePaymentAccount={handleSavePaymentAccount}
+              onExecuteTransaction={handleExecuteTransaction}
+            />
+          )}
 
-        {activeTab === 'owner_connect' && profile.role === 'owner' && (
-          <OwnerConnectPaymentsView
-            config={ownerLedger.config}
-            onBack={() => setActiveTab('owner_earnings')}
-            onSave={handleSaveOwnerConfig}
-          />
-        )}
+          {activeTab === 'owner_earnings' && profile.role === 'owner' && (
+            <OwnerEarningsView
+              ledger={ownerLedger}
+              onBack={() => setActiveTab('profile')}
+              onOpenConnectPayments={() => setActiveTab('owner_connect')}
+              onOpenUserPayModal={(category = 'live_gifts') =>
+                setUserPayModal({ open: true, category })
+              }
+              onWithdraw={handleOwnerWithdraw}
+            />
+          )}
 
-        {(activeTab === 'creator_earnings' ||
-          ((activeTab === 'owner_earnings' || activeTab === 'owner_connect') &&
-            profile.role !== 'owner')) && (
-          <CreatorEarningsView
-            profile={profile}
-            creatorLedger={creatorLedger}
-            onBack={() => setActiveTab('profile')}
-            onOpenRewards={() => setActiveTab('monetization')}
-            onWithdrawCreator={handleCreatorWithdraw}
-          />
-        )}
+          {activeTab === 'owner_connect' && profile.role === 'owner' && (
+            <OwnerConnectPaymentsView
+              config={ownerLedger.config}
+              onBack={() => setActiveTab('owner_earnings')}
+              onSave={handleSaveOwnerConfig}
+            />
+          )}
 
-        {activeTab === 'settings' && (
-          <SettingsPrivacyView
-            profile={profile}
-            settings={settings}
-            networkProfile={networkProfile}
-            isAuthenticated={isAuthenticated}
-            onBack={() => setActiveTab('profile')}
-            onUpdateSettings={(patch) =>
-              setSettings((prev) => ({ ...prev, ...patch }))
-            }
-            onChangeCountry={handleChangeCountry}
-            onOpenEditProfile={() => {
-              setOpenEditProfileFromSettings(true);
-              setActiveTab('profile');
-            }}
-            onOpenStudio={() => setActiveTab('studio')}
-            onOpenEarnings={() =>
-              setActiveTab(
-                profile.role === 'owner' ? 'owner_earnings' : 'creator_earnings'
-              )
-            }
-            onOpenConnectPayments={
-              profile.role === 'owner'
-                ? () => setActiveTab('owner_connect')
-                : undefined
-            }
-            onSwitchAccount={() => setAccountModalOpen(true)}
-            onLogout={() => void handleLogout()}
-          />
-        )}
+          {(activeTab === 'creator_earnings' ||
+            ((activeTab === 'owner_earnings' || activeTab === 'owner_connect') &&
+              profile.role !== 'owner')) && (
+            <CreatorEarningsView
+              profile={profile}
+              creatorLedger={creatorLedger}
+              onBack={() => setActiveTab('profile')}
+              onOpenRewards={() => setActiveTab('monetization')}
+              onWithdrawCreator={handleCreatorWithdraw}
+            />
+          )}
+
+          {activeTab === 'settings' && (
+            <SettingsPrivacyView
+              profile={profile}
+              settings={settings}
+              networkProfile={networkProfile}
+              isAuthenticated={isAuthenticated}
+              onBack={() => setActiveTab('profile')}
+              onUpdateSettings={(patch) =>
+                setSettings((prev) => ({ ...prev, ...patch }))
+              }
+              onChangeCountry={handleChangeCountry}
+              onOpenEditProfile={() => {
+                setOpenEditProfileFromSettings(true);
+                setActiveTab('profile');
+              }}
+              onOpenStudio={() => setActiveTab('studio')}
+              onOpenEarnings={() =>
+                setActiveTab(
+                  profile.role === 'owner' ? 'owner_earnings' : 'creator_earnings'
+                )
+              }
+              onOpenConnectPayments={
+                profile.role === 'owner'
+                  ? () => setActiveTab('owner_connect')
+                  : undefined
+              }
+              onSwitchAccount={() => setAccountModalOpen(true)}
+              onLogout={() => void handleLogout()}
+            />
+          )}
+        </Suspense>
       </main>
+
+      {/* Android Double-Back-To-Exit Toast */}
+      {exitHintVisible && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[120] px-4 py-2 rounded-full bg-neutral-900/95 border border-white/15 text-white text-xs font-semibold shadow-xl pointer-events-none whitespace-nowrap"
+        >
+          Appuyez encore une fois pour quitter
+        </div>
+      )}
 
       {/* Android Direct 1-Tap Install Banner */}
       <AndroidDirectInstallBanner />
@@ -2158,48 +2263,56 @@ export default function App() {
 
       {/* Fullscreen 24h Story Viewer Modal */}
       {storyViewerIndex !== null && stories.length > 0 && (
-        <StoryViewerModal
-          stories={stories}
-          initialIndex={storyViewerIndex}
-          currentUserHandle={profile.handle}
-          currentUserRole={profile.role}
-          onDeleteStory={handleDeleteStory}
-          onAddStoryClick={openAddStory}
-          onClose={() => setStoryViewerIndex(null)}
-        />
+        <Suspense fallback={<LazyViewFallback dark />}>
+          <StoryViewerModal
+            stories={stories}
+            initialIndex={storyViewerIndex}
+            currentUserHandle={profile.handle}
+            currentUserRole={profile.role}
+            onDeleteStory={handleDeleteStory}
+            onAddStoryClick={openAddStory}
+            onClose={() => setStoryViewerIndex(null)}
+          />
+        </Suspense>
       )}
 
       {/* Real-time WebRTC + WebSocket LIVE Room Modal */}
       {activeLiveSession && (
-        <LiveRoomModal
-          mode={activeLiveSession.mode}
-          roomId={activeLiveSession.roomId}
-          roomSummary={activeLiveSession.roomSummary}
-          initialTitle={activeLiveSession.initialTitle}
-          currentUserHandle={profile.handle}
-          currentUserName={profile.displayName}
-          currentUserVerified={Boolean(profile.isVerified || profile.role === 'owner')}
-          isAuthenticated={isAuthenticated}
-          liveSocket={liveSocket}
-          onRequireAuth={() => setAccountModalOpen(true)}
-          onOpenGift={() =>
-            setUserPayModal({ open: true, category: 'live_gifts' })
-          }
-          onClose={() => setActiveLiveSession(null)}
-        />
+        <Suspense fallback={<LazyViewFallback dark />}>
+          <LiveRoomModal
+            mode={activeLiveSession.mode}
+            roomId={activeLiveSession.roomId}
+            roomSummary={activeLiveSession.roomSummary}
+            initialTitle={activeLiveSession.initialTitle}
+            currentUserHandle={profile.handle}
+            currentUserName={profile.displayName}
+            currentUserVerified={Boolean(profile.isVerified || profile.role === 'owner')}
+            isAuthenticated={isAuthenticated}
+            liveSocket={liveSocket}
+            onRequireAuth={() => setAccountModalOpen(true)}
+            onOpenGift={() =>
+              setUserPayModal({ open: true, category: 'live_gifts' })
+            }
+            onClose={() => setActiveLiveSession(null)}
+          />
+        </Suspense>
       )}
 
       {/* User Payment Checkout Modal */}
-      <UserPaymentModal
-        key={`${userPayModal.open}-${userPayModal.category}`}
-        isOpen={userPayModal.open}
-        defaultCountryCode={profile.countryCode}
-        defaultPayerName={profile.displayName}
-        defaultCategory={userPayModal.category}
-        ownerName="NEXORA"
-        onClose={() => setUserPayModal((prev) => ({ ...prev, open: false }))}
-        onPayToOwner={handlePayToOwner}
-      />
+      {userPayModal.open && (
+        <Suspense fallback={<LazyViewFallback dark />}>
+          <UserPaymentModal
+            key={`${userPayModal.open}-${userPayModal.category}`}
+            isOpen={userPayModal.open}
+            defaultCountryCode={profile.countryCode}
+            defaultPayerName={profile.displayName}
+            defaultCategory={userPayModal.category}
+            ownerName="NEXORA"
+            onClose={() => setUserPayModal((prev) => ({ ...prev, open: false }))}
+            onPayToOwner={handlePayToOwner}
+          />
+        </Suspense>
+      )}
 
       {/* First-Launch Registration / Account Switch Modal */}
       {(!profile.registered || accountModalOpen) && (

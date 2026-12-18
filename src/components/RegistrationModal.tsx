@@ -103,7 +103,7 @@ export function RegistrationModal({
 }: RegistrationModalProps) {
   const [loginMode, setLoginMode] = useState<'creator' | 'owner'>('creator');
   const [creatorAction, setCreatorAction] = useState<'register' | 'login'>('register');
-  const [authMethod, setAuthMethod] = useState<'phone' | 'email'>('phone');
+  const [authMethod, setAuthMethod] = useState<'phone' | 'email'>('email');
 
   const [selectedCountry, setSelectedCountry] = useState<EligibleCountryCode>(initialCountry);
   const [regionFilter, setRegionFilter] = useState<string>('ALL');
@@ -254,7 +254,7 @@ export function RegistrationModal({
 
           setAuthToken(authData.token);
           onComplete({
-            role: 'creator',
+            role: authData.user.role === 'owner' ? 'owner' : 'creator',
             displayName: authData.user.displayName,
             handle: authData.user.handle,
             bio: authData.user.bio,
@@ -309,7 +309,9 @@ export function RegistrationModal({
         'width=520,height=680,menubar=no,toolbar=no'
       );
       if (!popup) {
-        setErrorMsg('Autorisez les fenêtres pop-up pour continuer avec Google.');
+        setErrorMsg(
+          'Impossible d’ouvrir la fenêtre Google dans ce navigateur. Utilisez votre adresse e-mail ou votre téléphone ci-dessous.'
+        );
         setGoogleBusy(false);
         return;
       }
@@ -405,10 +407,6 @@ export function RegistrationModal({
     }
 
     if (creatorAction === 'register') {
-      if (!displayName.trim()) {
-        setErrorMsg('Veuillez saisir votre nom affiché.');
-        return;
-      }
       if (computedAge < 18) {
         setErrorMsg('Vous devez avoir au moins 18 ans pour créer un compte NEXORA.');
         return;
@@ -439,7 +437,7 @@ export function RegistrationModal({
         }
       }
     } else {
-      if (authMethod === 'phone') {
+      if (authMethod === 'phone' && !phoneInput.includes('@')) {
         const digits = phoneInput.replace(/\D/g, '');
         if (digits.length < 6) {
           setErrorMsg(
@@ -447,7 +445,7 @@ export function RegistrationModal({
           );
           return;
         }
-      } else if (!loginIdentifier.trim()) {
+      } else if (authMethod === 'email' && !loginIdentifier.trim()) {
         setErrorMsg('Entrez votre adresse e-mail ou votre @identifiant.');
         return;
       }
@@ -458,15 +456,28 @@ export function RegistrationModal({
       const endpoint =
         creatorAction === 'register' ? '/api/auth/register' : '/api/auth/login';
 
-      const formattedPhone = phoneInput.trim().startsWith('+')
-        ? phoneInput.trim()
-        : `${activeCountry.dialCode}${phoneInput.replace(/\D/g, '')}`;
+      const rawPhoneTrimmed = phoneInput.trim();
+      const rawPhoneDigits = rawPhoneTrimmed.replace(/\D/g, '');
+      const dialDigits = activeCountry.dialCode.replace(/\D/g, '');
+      const formattedPhone = rawPhoneTrimmed.startsWith('+')
+        ? `+${rawPhoneDigits}`
+        : rawPhoneDigits.startsWith('00') && rawPhoneDigits.length > 8
+          ? `+${rawPhoneDigits.slice(2)}`
+          : rawPhoneDigits.startsWith(dialDigits) && rawPhoneDigits.length > dialDigits.length + 5
+            ? `+${rawPhoneDigits}`
+            : `${activeCountry.dialCode}${rawPhoneDigits}`;
+
+      const fallbackDisplayName =
+        displayName.trim() ||
+        (authMethod === 'email'
+          ? email.trim().split('@')[0]
+          : `Membre ${rawPhoneDigits.slice(-4) || 'NEXORA'}`);
 
       const payload =
         creatorAction === 'register'
           ? {
               authMethod,
-              displayName: displayName.trim(),
+              displayName: fallbackDisplayName,
               handle: handle.trim() || undefined,
               email: authMethod === 'email' ? email.trim().toLowerCase() : undefined,
               phone: authMethod === 'phone' ? formattedPhone : undefined,
@@ -478,7 +489,9 @@ export function RegistrationModal({
           : {
               identifier:
                 authMethod === 'phone'
-                  ? formattedPhone
+                  ? rawPhoneTrimmed.includes('@')
+                    ? rawPhoneTrimmed
+                    : formattedPhone
                   : loginIdentifier.trim(),
               countryCode: selectedCountry,
               password,
@@ -524,7 +537,7 @@ export function RegistrationModal({
 
       setAuthToken(data.token);
       onComplete({
-        role: 'creator',
+        role: data.user.role === 'owner' ? 'owner' : 'creator',
         displayName: data.user.displayName,
         handle: data.user.handle,
         bio: data.user.bio,
@@ -550,9 +563,9 @@ export function RegistrationModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto">
-      <div className="w-full max-w-2xl bg-white text-neutral-950 rounded-3xl overflow-hidden shadow-2xl border border-neutral-200 my-auto max-h-[94vh] flex flex-col">
-        <div className="px-5 sm:px-6 py-3.5 sm:py-4 border-b border-neutral-100 flex items-center justify-between gap-2 shrink-0">
+    <div className="fixed inset-0 z-50 bg-black/95 flex items-center justify-center p-2 sm:p-4">
+      <div className="w-full max-w-2xl bg-white text-neutral-950 rounded-3xl overflow-hidden shadow-2xl border border-neutral-200 max-h-[94dvh] flex flex-col">
+        <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-neutral-100 flex items-center justify-between gap-2 shrink-0">
           <NexoraWordmark />
           <div className="flex items-center gap-2">
             <PWAInstallButton compact />
@@ -571,8 +584,10 @@ export function RegistrationModal({
 
         <form
           onSubmit={handleSubmit}
-          className="p-4 sm:p-6 space-y-4 overflow-y-auto"
+          noValidate
+          className="flex flex-col flex-1 min-h-0"
         >
+          <div className="p-4 sm:p-6 space-y-4 overflow-y-auto flex-1 min-h-0">
           {/* Sélecteur de type de compte : Créateur vs Propriétaire */}
           <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-neutral-100">
             <button
@@ -615,8 +630,8 @@ export function RegistrationModal({
                 </h1>
                 <p className="text-sm text-neutral-600 mt-1">
                   {ownerClaimed === false
-                    ? 'Première configuration : saisissez votre e-mail et choisissez un mot de passe sécurisé pour verrouiller l’espace Propriétaire.'
-                    : 'Entrez votre e-mail et votre mot de passe propriétaire pour accéder à la gestion de la plateforme.'}
+                    ? 'Accès strictement réservé à l’adresse e-mail du propriétaire autorisé. Saisissez-la et choisissez un mot de passe sécurisé pour activer votre espace.'
+                    : 'Accès strictement réservé à l’adresse e-mail du propriétaire autorisé. Entrez vos identifiants pour gérer la plateforme.'}
                 </p>
               </div>
 
@@ -972,7 +987,7 @@ export function RegistrationModal({
                         htmlFor="reg-name"
                         className="block text-xs font-semibold text-neutral-700 mb-1.5"
                       >
-                        Nom affiché
+                        Nom affiché <span className="text-neutral-400 font-normal">(optionnel)</span>
                       </label>
                       <input
                         id="reg-name"
@@ -1103,27 +1118,34 @@ export function RegistrationModal({
             </>
           )}
 
-          {errorMsg && (
-            <p className="text-xs font-semibold text-[#FE2C55] bg-[#FE2C55]/10 px-3 py-2 rounded-xl">
-              {errorMsg}
-            </p>
-          )}
+          </div>
 
-          <button
-            type="submit"
-            disabled={verifying}
-            className="w-full h-12 rounded-xl bg-[#FE2C55] hover:bg-[#e52349] disabled:opacity-50 text-white font-bold text-sm transition-colors cursor-pointer"
-          >
-            {verifying
-              ? 'Vérification...'
-              : loginMode === 'owner'
-                ? ownerClaimed === false
-                  ? 'Créer et activer le compte Propriétaire'
-                  : 'Se connecter en tant que Propriétaire'
-                : creatorAction === 'register'
-                  ? 'Créer mon compte'
-                  : 'Se connecter'}
-          </button>
+          <div className="shrink-0 border-t border-neutral-100 bg-white px-4 sm:px-6 py-3 space-y-2.5">
+            {errorMsg && (
+              <p
+                role="alert"
+                className="text-xs font-semibold text-[#FE2C55] bg-[#FE2C55]/10 px-3 py-2 rounded-xl"
+              >
+                {errorMsg}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={verifying}
+              className="w-full h-12 rounded-xl bg-[#FE2C55] hover:bg-[#e52349] disabled:opacity-50 text-white font-bold text-sm transition-colors cursor-pointer"
+            >
+              {verifying
+                ? 'Vérification...'
+                : loginMode === 'owner'
+                  ? ownerClaimed === false
+                    ? 'Créer et activer le compte Propriétaire'
+                    : 'Se connecter en tant que Propriétaire'
+                  : creatorAction === 'register'
+                    ? 'Créer mon compte'
+                    : 'Se connecter'}
+            </button>
+          </div>
         </form>
       </div>
     </div>

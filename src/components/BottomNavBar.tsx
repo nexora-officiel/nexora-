@@ -24,9 +24,9 @@ export function BottomNavBar({
       aria-label="Navigation principale"
       className={`fixed bottom-0 left-0 right-0 z-40 border-t pb-[env(safe-area-inset-bottom)] transition-colors ${
         isDarkTheme
-          ? 'bg-black/95 border-neutral-800 text-white'
-          : 'bg-white/95 border-neutral-200 text-neutral-900'
-      } backdrop-blur-md`}
+          ? 'bg-black border-neutral-800 text-white'
+          : 'bg-white border-neutral-200 text-neutral-900'
+      }`}
     >
       <div className="max-w-xl mx-auto h-16 px-2 grid grid-cols-5 items-center">
         <button

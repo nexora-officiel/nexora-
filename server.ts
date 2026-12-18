@@ -324,11 +324,18 @@ function signSessionToken(user: AuthSessionUser): string {
   return `${payload}.${sig}`;
 }
 
+const DEFAULT_OWNER_EMAIL = 'koney5307@gmail.com';
+
+function getAllowedOwnerEmail(): string {
+  return (process.env.OWNER_EMAIL?.trim() || DEFAULT_OWNER_EMAIL).toLowerCase();
+}
+
 function enrichSessionUser(user: AuthSessionUser): AuthSessionUser {
   if (user.role === 'owner') {
     const ownerAcct = cachedUsers.ownerAccount;
     return {
       ...user,
+      email: getAllowedOwnerEmail(),
       displayName: ownerAcct?.displayName || user.displayName,
       bio: ownerAcct?.bio,
       avatarUrl: ownerAcct?.avatarUrl,
@@ -1517,7 +1524,7 @@ async function createServer() {
 
   // Creator registration (always assigns least-privilege role: 'creator')
   app.post('/api/auth/register', (req, res) => {
-    const displayName =
+    const rawDisplayName =
       typeof req.body?.displayName === 'string' && req.body.displayName.trim()
         ? req.body.displayName.trim().slice(0, 80)
         : '';
@@ -1535,10 +1542,15 @@ async function createServer() {
     const phone = normalizePhone(req.body?.phone, countryCode);
     const birthCheck = isAtLeast18FromBirthDate(req.body?.birthDate);
     const is18Plus = birthCheck.valid ? birthCheck.isAdult : Boolean(req.body?.is18Plus);
+    const allowedOwnerEmail = getAllowedOwnerEmail();
 
-    if (!displayName) {
-      return res.status(400).json({ error: 'Veuillez saisir votre nom affiché.' });
+    if (email && safeEqualStrings(email, allowedOwnerEmail)) {
+      return res.status(409).json({
+        error:
+          'Cet e-mail est réservé au propriétaire NEXORA. Utilisez l’onglet « Propriétaire » pour vous connecter.',
+      });
     }
+
     if (authMethod === 'email' && !email) {
       return res.status(400).json({
         error: 'Veuillez saisir une adresse e-mail valide (ex: nom@exemple.com).',
@@ -1558,6 +1570,14 @@ async function createServer() {
       return res.status(400).json({
         error: 'Numéro de téléphone invalide (7 à 15 chiffres requis).',
       });
+    }
+
+    const displayName =
+      rawDisplayName ||
+      (email ? email.split('@')[0].slice(0, 40) : phone ? `Membre ${phone.slice(-4)}` : '');
+
+    if (!displayName) {
+      return res.status(400).json({ error: 'Veuillez saisir votre nom affiché.' });
     }
 
     let handle = '';
@@ -1854,6 +1874,41 @@ async function createServer() {
           );
       }
 
+      const allowedOwnerEmail = getAllowedOwnerEmail();
+      if (safeEqualStrings(email, allowedOwnerEmail)) {
+        const cleanAvatar = sanitizeMediaUrl(profileData?.picture);
+        const ownerDisplayName =
+          cachedUsers.ownerAccount?.displayName || cachedLedger.config.ownerName || 'NEXORA';
+        if (cachedUsers.ownerAccount) {
+          cachedUsers.ownerAccount = {
+            ...cachedUsers.ownerAccount,
+            email: allowedOwnerEmail,
+            avatarUrl: cachedUsers.ownerAccount.avatarUrl || cleanAvatar,
+            isProfessional: true,
+            isVerified: true,
+          };
+          saveUsersToDisk(cachedUsers);
+        }
+        const ownerSession = enrichSessionUser({
+          role: 'owner',
+          email: allowedOwnerEmail,
+          displayName: ownerDisplayName,
+          handle: '@nexora',
+          avatarUrl: cachedUsers.ownerAccount?.avatarUrl || cleanAvatar,
+          countryCode: cachedLedger.config.ownerCountryCode || storedState.countryCode || 'CI',
+          is18Plus: true,
+        });
+        const ownerToken = signSessionToken(ownerSession);
+        setSessionCookie(req, res, ownerToken);
+        const ownerExchangeCode = crypto.randomBytes(24).toString('hex');
+        oauthExchangeCodes.set(ownerExchangeCode, {
+          token: ownerToken,
+          user: ownerSession,
+          expiresAt: Date.now() + 60_000,
+        });
+        return res.send(renderOAuthCallbackHtml(true, undefined, ownerExchangeCode));
+      }
+
       let account = Object.values(cachedUsers.creators).find(
         (acct) =>
           acct.googleSub === googleSub ||
@@ -1959,12 +2014,13 @@ async function createServer() {
       return res.status(400).json({ error: 'Veuillez saisir un e-mail valide.' });
     }
 
-    const envOwnerEmail = process.env.OWNER_EMAIL?.trim().toLowerCase();
+    const allowedOwnerEmail = getAllowedOwnerEmail();
     const envOwnerPasscode = process.env.OWNER_PASSCODE?.trim();
 
-    if (envOwnerEmail && !safeEqualStrings(email, envOwnerEmail)) {
+    if (!safeEqualStrings(email, allowedOwnerEmail)) {
       return res.status(403).json({
-        error: 'Accès refusé : cet espace est réservé au propriétaire.',
+        error:
+          'Accès refusé : seul l’e-mail du propriétaire autorisé peut accéder à cet espace.',
       });
     }
 
@@ -1975,8 +2031,11 @@ async function createServer() {
           error: 'Mot de passe propriétaire incorrect.',
         });
       }
-    } else if (!cachedUsers.ownerAccount) {
-      // Mode 2: First-run owner claim (atomically hashes and stores first chosen passcode)
+    } else if (
+      !cachedUsers.ownerAccount ||
+      !safeEqualStrings(cachedUsers.ownerAccount.email.toLowerCase(), allowedOwnerEmail)
+    ) {
+      // Mode 2: First-run claim (or re-bind) strictly locked to allowedOwnerEmail
       if (password.length < 6) {
         return res.status(400).json({
           error:
@@ -1985,7 +2044,7 @@ async function createServer() {
       }
       const { salt, hash } = hashPassword(password);
       cachedUsers.ownerAccount = {
-        email,
+        email: allowedOwnerEmail,
         displayName: cachedLedger.config.ownerName || 'NEXORA',
         countryCode: cachedLedger.config.ownerCountryCode || 'CI',
         isProfessional: true,
@@ -1999,7 +2058,6 @@ async function createServer() {
     } else {
       // Mode 3: Already claimed -> verify email + scrypt password
       if (
-        !safeEqualStrings(email, cachedUsers.ownerAccount.email) ||
         !verifyPassword(
           password,
           cachedUsers.ownerAccount.passwordSalt,
@@ -2007,13 +2065,14 @@ async function createServer() {
         )
       ) {
         return res.status(403).json({
-          error: 'E-mail ou mot de passe propriétaire incorrect.',
+          error: 'Mot de passe propriétaire incorrect.',
         });
       }
     }
 
     const sessionUser = enrichSessionUser({
       role: 'owner',
+      email: allowedOwnerEmail,
       displayName: cachedLedger.config.ownerName || 'NEXORA',
       handle: '@nexora',
       countryCode: cachedLedger.config.ownerCountryCode || 'CI',

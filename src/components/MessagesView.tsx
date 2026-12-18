@@ -17,6 +17,7 @@ import {
   StoryItem,
 } from '../types/nexora';
 import { NexoraAvatarCrest, VerifiedBadge } from './NexoraLogo';
+import { useBackHandler } from '../utils/backNavigation';
 
 interface MessagesViewProps {
   threads: MessageThread[];
@@ -59,6 +60,8 @@ export function MessagesView({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
   const [draftMsg, setDraftMsg] = useState('');
+
+  useBackHandler(Boolean(selectedThreadId), () => setSelectedThreadId(null));
 
   useEffect(() => {
     if (initialThreadId && threads.some((t) => t.id === initialThreadId)) {

@@ -43,6 +43,7 @@ import {
   VideoPost,
 } from '../types/nexora';
 import { NexoraAvatarCrest, VerifiedBadge } from './NexoraLogo';
+import { useBackHandler } from '../utils/backNavigation';
 import { buildAdaptiveMediaUrl } from '../utils/videoEngine';
 import { PWAInstallButton } from './PWAInstallButton';
 import { apiFetch } from '../utils/apiClient';
@@ -162,6 +163,12 @@ export function ProfileView({
   const [confirmDeleteDraft, setConfirmDeleteDraft] = useState<DraftPost | null>(null);
   const [busyAction, setBusyAction] = useState(false);
 
+  useBackHandler(editOpen, () => setEditOpen(false));
+  useBackHandler(Boolean(socialModalTab), () => setSocialModalTab(null));
+  useBackHandler(Boolean(editingVideo), () => setEditingVideo(null));
+  useBackHandler(Boolean(confirmDeleteVideo), () => setConfirmDeleteVideo(null));
+  useBackHandler(Boolean(confirmDeleteDraft), () => setConfirmDeleteDraft(null));
+
   const isOwnerAccount = profile.role === 'owner';
   const isProAccount = isOwnerAccount || Boolean(profile.isProfessional);
   const isVerifiedAccount = isOwnerAccount || Boolean(profile.isVerified);
@@ -273,7 +280,7 @@ export function ProfileView({
   return (
     <div className="min-h-[calc(100dvh-64px)] bg-white text-neutral-950 pb-28">
       {/* Top Header */}
-      <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-neutral-100 pt-[env(safe-area-inset-top)]">
+      <header className="sticky top-0 z-20 bg-white border-b border-neutral-100 pt-[env(safe-area-inset-top)]">
         <div className="max-w-4xl mx-auto h-14 px-3 sm:px-4 flex items-center justify-between gap-2">
           {isOwnerAccount ? (
             <div className="w-10 shrink-0" aria-hidden="true" />
@@ -877,7 +884,7 @@ export function ProfileView({
 
       {/* Edit Profile Modal (Photo, Nom, Bio, Compte Professionnel & Certification) */}
       {editOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 overflow-y-auto">
           <div className="w-full max-w-md bg-white rounded-3xl p-6 space-y-4 shadow-xl my-auto max-h-[90dvh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-lg">
@@ -1088,7 +1095,7 @@ export function ProfileView({
 
       {/* Edit Publication Modal */}
       {editingVideo && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-white rounded-3xl p-5 space-y-4 shadow-xl">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-lg">
@@ -1160,7 +1167,7 @@ export function ProfileView({
 
       {/* Confirm Delete Video Modal */}
       {confirmDeleteVideo && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4">
           <div className="w-full max-w-sm bg-white rounded-3xl p-5 space-y-4 shadow-2xl">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-2xl bg-[#FE2C55]/10 text-[#FE2C55] flex items-center justify-center shrink-0">
@@ -1206,7 +1213,7 @@ export function ProfileView({
 
       {/* Confirm Delete Draft Modal */}
       {confirmDeleteDraft && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4">
           <div className="w-full max-w-sm bg-white rounded-3xl p-5 space-y-4 shadow-2xl">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-2xl bg-[#FE2C55]/10 text-[#FE2C55] flex items-center justify-center shrink-0">
@@ -1246,7 +1253,7 @@ export function ProfileView({
 
       {/* Abonnements, Abonnés, Amis & Découverte Modal (TikTok style) */}
       {socialModalTab && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 overflow-y-auto">
           <div className="w-full max-w-md bg-white text-neutral-950 rounded-3xl p-5 space-y-4 shadow-2xl my-auto max-h-[85dvh] flex flex-col">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-lg flex items-center gap-2">
