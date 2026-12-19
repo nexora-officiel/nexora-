@@ -49,7 +49,12 @@ import {
   PWAInstallButton,
 } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { apiFetch, getAuthToken, setAuthToken } from './utils/apiClient';
+import {
+  apiFetch,
+  getAuthToken,
+  readJsonResponse,
+  setAuthToken,
+} from './utils/apiClient';
 import { useLiveSocket } from './hooks/useLiveSocket';
 import { useNetworkProfile } from './hooks/useNetworkProfile';
 import {
@@ -997,14 +1002,14 @@ export default function App() {
         return;
       }
       if (res.ok) {
-        const data = (await res.json()) as {
+        const { data } = await readJsonResponse<{
           threadId?: string;
           threads?: MessageThread[];
-        };
-        if (Array.isArray(data.threads)) {
+        }>(res);
+        if (data && Array.isArray(data.threads)) {
           setThreads(data.threads);
         }
-        if (data.threadId) {
+        if (data?.threadId) {
           setInitialThreadId(data.threadId);
         }
         setActiveTab('messages');
@@ -1030,8 +1035,10 @@ export default function App() {
         return;
       }
       if (res.ok) {
-        const updated = (await res.json()) as VideoPost;
-        setVideos((prev) => prev.map((v) => (v.id === videoId ? updated : v)));
+        const { data: updated } = await readJsonResponse<VideoPost>(res);
+        if (updated?.id) {
+          setVideos((prev) => prev.map((v) => (v.id === videoId ? updated : v)));
+        }
       }
     } catch {
       // Ignore transient network errors
@@ -1049,8 +1056,10 @@ export default function App() {
         { method: 'DELETE' }
       );
       if (res.ok) {
-        const updated = (await res.json()) as VideoPost;
-        setVideos((prev) => prev.map((v) => (v.id === videoId ? updated : v)));
+        const { data: updated } = await readJsonResponse<VideoPost>(res);
+        if (updated?.id) {
+          setVideos((prev) => prev.map((v) => (v.id === videoId ? updated : v)));
+        }
       }
     } catch {
       // Ignore
@@ -1076,8 +1085,10 @@ export default function App() {
       return;
     }
     if (res.ok) {
-      const updated = (await res.json()) as VideoPost;
-      setVideos((prev) => prev.map((v) => (v.id === videoId ? updated : v)));
+      const { data: updated } = await readJsonResponse<VideoPost>(res);
+      if (updated?.id) {
+        setVideos((prev) => prev.map((v) => (v.id === videoId ? updated : v)));
+      }
     }
   };
 
@@ -1257,6 +1268,9 @@ export default function App() {
     coverLabel?: string;
     effectLabel?: string;
     duetFromHandle?: string;
+    locationLabel?: string;
+    externalLink?: string;
+    isSponsored?: boolean;
     durationSec: number;
   }): Promise<{ ok: boolean; error?: string }> => {
     if (!isAuthenticated) {
@@ -1284,6 +1298,9 @@ export default function App() {
         coverLabel: payload.coverLabel,
         effectLabel: payload.effectLabel,
         duetFromHandle: payload.duetFromHandle,
+        locationLabel: payload.locationLabel,
+        externalLink: payload.externalLink,
+        isSponsored: payload.isSponsored,
         durationSec: payload.durationSec,
         categories:
           payload.mode === 'LIVE'
@@ -1299,12 +1316,22 @@ export default function App() {
       setAccountModalOpen(true);
       return { ok: false, error: 'Session expirée : reconnectez-vous.' };
     }
+    const parsed = await readJsonResponse<VideoPost & { error?: string }>(res);
+    if (parsed.isProxyRedirect) {
+      return {
+        ok: false,
+        error:
+          'Publication bloquée par une redirection navigateur (cookie de prévisualisation). Rechargez dans AI Studio ou déployez sur Render.',
+      };
+    }
     if (!res.ok) {
-      const errBody = (await res.json().catch(() => null)) as { error?: string } | null;
-      return { ok: false, error: errBody?.error || 'Publication impossible.' };
+      return { ok: false, error: parsed.data?.error || 'Publication impossible.' };
     }
 
-    const saved = (await res.json()) as VideoPost;
+    const saved = parsed.data;
+    if (!saved?.id) {
+      return { ok: false, error: 'Réponse serveur invalide après publication.' };
+    }
     setVideos((prev) => [saved, ...prev]);
     setActiveDraft(null);
     setDuetSource(null);
@@ -1338,12 +1365,22 @@ export default function App() {
       setAccountModalOpen(true);
       return { ok: false, error: 'Session expirée : reconnectez-vous.' };
     }
+    const parsed = await readJsonResponse<StoryItem & { error?: string }>(res);
+    if (parsed.isProxyRedirect) {
+      return {
+        ok: false,
+        error:
+          'Publication bloquée par une redirection navigateur (cookie de prévisualisation). Rechargez dans AI Studio ou déployez sur Render.',
+      };
+    }
     if (!res.ok) {
-      const errBody = (await res.json().catch(() => null)) as { error?: string } | null;
-      return { ok: false, error: errBody?.error || 'Publication de story impossible.' };
+      return { ok: false, error: parsed.data?.error || 'Publication de story impossible.' };
     }
 
-    const saved = (await res.json()) as StoryItem;
+    const saved = parsed.data;
+    if (!saved?.id) {
+      return { ok: false, error: 'Réponse serveur invalide après publication.' };
+    }
     setStories((prev) => [saved, ...prev]);
     setCreateInitialMode('CAMÉRA');
     setActiveTab('friends');
@@ -1599,9 +1636,11 @@ export default function App() {
         body: JSON.stringify(nextConfig),
       });
       if (res.ok) {
-        const updated = (await res.json()) as OwnerLedgerState;
-        setOwnerLedger(updated);
-        return;
+        const { data: updated } = await readJsonResponse<OwnerLedgerState>(res);
+        if (updated) {
+          setOwnerLedger(updated);
+          return;
+        }
       }
     } catch {
       // Fallback
@@ -1629,13 +1668,16 @@ export default function App() {
     }).catch(() => null);
 
     if (res && res.ok) {
-      const data = (await res.json()) as {
+      const { data, isProxyRedirect } = await readJsonResponse<{
         ok?: boolean;
         mode?: 'live' | 'demo';
         provider?: string;
         checkoutUrl?: string;
         ledger?: OwnerLedgerState;
-      };
+      }>(res);
+      if (isProxyRedirect || !data) {
+        throw new Error('Réponse paiement bloquée par le navigateur.');
+      }
       if (data.mode === 'live' && data.checkoutUrl) {
         return {
           mode: 'live',
@@ -1650,9 +1692,9 @@ export default function App() {
     }
 
     if (res && !res.ok) {
-      const errJson = (await res.json().catch(() => null)) as {
+      const { data: errJson } = await readJsonResponse<{
         error?: string;
-      } | null;
+      }>(res);
       throw new Error(errJson?.error || 'Erreur lors du paiement.');
     }
 
@@ -1677,14 +1719,16 @@ export default function App() {
     });
 
     if (res.ok) {
-      const updated = (await res.json()) as OwnerLedgerState;
-      setOwnerLedger(updated);
-      return;
+      const { data: updated } = await readJsonResponse<OwnerLedgerState>(res);
+      if (updated) {
+        setOwnerLedger(updated);
+        return;
+      }
     }
 
-    const errJson = (await res.json().catch(() => null)) as {
+    const { data: errJson } = await readJsonResponse<{
       error?: string;
-    } | null;
+    }>(res);
     throw new Error(errJson?.error || 'Erreur lors du retrait.');
   };
 
@@ -1708,14 +1752,16 @@ export default function App() {
     });
 
     if (res.ok) {
-      const updated = (await res.json()) as CreatorEarningsState;
-      setCreatorLedger(updated);
-      return;
+      const { data: updated } = await readJsonResponse<CreatorEarningsState>(res);
+      if (updated) {
+        setCreatorLedger(updated);
+        return;
+      }
     }
 
-    const errJson = (await res.json().catch(() => null)) as {
+    const { data: errJson } = await readJsonResponse<{
       error?: string;
-    } | null;
+    }>(res);
     throw new Error(errJson?.error || 'Erreur lors du retrait.');
   };
 

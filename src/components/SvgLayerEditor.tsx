@@ -12,7 +12,7 @@ import {
   Type,
 } from 'lucide-react';
 import { PRESET_EDITABLE_SVGS } from '../data/initialFeed';
-import { apiFetch } from '../utils/apiClient';
+import { apiFetch, readJsonResponse } from '../utils/apiClient';
 
 interface SvgLayerItem {
   index: number;
@@ -194,14 +194,23 @@ export function SvgLayerEditor({ value, onChange }: SvgLayerEditorProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt: aiPrompt.trim() }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || 'Impossible de générer les calques IA.');
-      } else if (data.svg) {
+      const { data, isProxyRedirect } = await readJsonResponse<{
+        svg?: string;
+        error?: string;
+      }>(res);
+      if (isProxyRedirect) {
+        setErrorMsg(
+          'Requête bloquée par une redirection navigateur. Rechargez la page dans AI Studio ou déployez sur Render.'
+        );
+      } else if (!res.ok) {
+        setErrorMsg(data?.error || 'Impossible de générer les calques IA.');
+      } else if (data?.svg) {
         const cleanSvg = DOMPurify.sanitize(data.svg, {
           USE_PROFILES: { svg: true },
         });
         onChange(cleanSvg);
+      } else {
+        setErrorMsg('Réponse serveur invalide lors de la génération.');
       }
     } catch {
       setErrorMsg('Erreur réseau lors de la génération des calques.');

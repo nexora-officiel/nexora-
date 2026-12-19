@@ -885,9 +885,23 @@ function sanitizeMediaUrl(raw?: string): string | undefined {
     return trimmed.slice(0, 500);
   }
   if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) {
-    return trimmed.slice(0, 5_000_000);
+    return trimmed.length <= 5_000_000 ? trimmed : undefined;
   }
   return undefined;
+}
+
+function sanitizeExternalLink(raw?: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  try {
+    const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return undefined;
+    return parsed.toString().slice(0, 400);
+  } catch {
+    return undefined;
+  }
 }
 
 function detectMimeExtension(buf: Buffer, contentType: string): { ext: string; mime: string; kind: 'video' | 'image' } | null {
@@ -1430,7 +1444,12 @@ async function createServer() {
     const originalJson = res.json.bind(res);
     res.json = ((body: unknown) => {
       if (res.headersSent) return originalJson(body);
-      const raw = JSON.stringify(body);
+      let raw: string | undefined;
+      try {
+        raw = JSON.stringify(body);
+      } catch {
+        return originalJson(body);
+      }
       if (!raw || raw.length < 1024) {
         return originalJson(body);
       }
@@ -1459,10 +1478,16 @@ async function createServer() {
         'video/webm',
         'video/quicktime',
         'video/x-m4v',
+        'video/3gpp',
+        'video/x-matroska',
         'image/jpeg',
+        'image/jpg',
+        'image/pjpeg',
         'image/png',
+        'image/x-png',
         'image/webp',
         'image/gif',
+        'application/octet-stream',
       ],
       limit: '50mb',
     }),
@@ -1590,7 +1615,12 @@ async function createServer() {
       gif: 'image/gif',
     };
     const contentType = mimeMap[serveExt] || 'application/octet-stream';
-    const stat = fs.statSync(servePath);
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(servePath);
+    } catch {
+      return res.status(404).json({ error: 'Média introuvable.' });
+    }
     const total = stat.size;
     const etag = `W/"${total}-${Math.floor(stat.mtimeMs)}-${variantTag}"`;
 
@@ -1638,12 +1668,22 @@ async function createServer() {
       res.status(206);
       res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
       res.setHeader('Content-Length', String(end - start + 1));
-      fs.createReadStream(servePath, { start, end }).pipe(res);
+      const stream = fs.createReadStream(servePath, { start, end });
+      stream.on('error', () => {
+        if (!res.headersSent) res.status(500).end();
+        else res.end();
+      });
+      stream.pipe(res);
       return;
     }
 
     res.setHeader('Content-Length', String(total));
-    fs.createReadStream(servePath).pipe(res);
+    const fullStream = fs.createReadStream(servePath);
+    fullStream.on('error', () => {
+      if (!res.headersSent) res.status(500).end();
+      else res.end();
+    });
+    fullStream.pipe(res);
   });
 
   app.use(express.json({ limit: '15mb' }));
@@ -2811,7 +2851,10 @@ async function createServer() {
     }
     const authUser = enrichSessionUser(rawAuthUser);
 
-    const body = req.body ?? {};
+    const body =
+      req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? req.body
+        : {};
     const videoUrl = sanitizeMediaUrl(body.videoUrl);
     const imageUrl = sanitizeMediaUrl(body.imageUrl);
     const svgMarkup = sanitizeSvgMarkup(body.svgMarkup);
@@ -2902,6 +2945,12 @@ async function createServer() {
         typeof body.duetFromHandle === 'string' && body.duetFromHandle.trim()
           ? body.duetFromHandle.trim().slice(0, 40)
           : undefined,
+      locationLabel:
+        typeof body.locationLabel === 'string' && body.locationLabel.trim()
+          ? body.locationLabel.trim().slice(0, 80)
+          : undefined,
+      externalLink: sanitizeExternalLink(body.externalLink),
+      isSponsored: Boolean(body.isSponsored),
       comments: [],
       countryCode: authUser.countryCode,
     };
@@ -3502,7 +3551,10 @@ async function createServer() {
       });
     }
     const authUser = enrichSessionUser(rawAuthUser);
-    const body = req.body ?? {};
+    const body =
+      req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? req.body
+        : {};
     const videoUrl = sanitizeMediaUrl(body.videoUrl);
     const imageUrl = sanitizeMediaUrl(body.imageUrl);
     const textOverlay =
@@ -4596,6 +4648,39 @@ async function createServer() {
     }
   });
 
+  // Structured JSON error handler for body-parser (413/400) & unexpected API errors
+  app.use(
+    (
+      err: { status?: number; statusCode?: number; type?: string; message?: string },
+      req: express.Request,
+      res: express.Response,
+      next: express.NextFunction
+    ) => {
+      if (res.headersSent) {
+        return next(err);
+      }
+      if (err?.type === 'entity.too.large' || err?.status === 413 || err?.statusCode === 413) {
+        return res.status(413).json({
+          error: req.path.startsWith('/api/media/')
+            ? 'Fichier trop volumineux (maximum 50 Mo).'
+            : 'Contenu trop volumineux.',
+        });
+      }
+      if (err?.type === 'entity.parse.failed' || (err?.status === 400 && req.path.startsWith('/api/'))) {
+        return res.status(400).json({
+          error: 'Données de la requête invalides.',
+        });
+      }
+      if (req.path.startsWith('/api/')) {
+        console.error('NEXORA API error:', err?.message || err);
+        return res.status(500).json({
+          error: 'Erreur interne du serveur. Veuillez réessayer.',
+        });
+      }
+      return next(err);
+    }
+  );
+
   const isProduction =
     process.env.NODE_ENV === 'production' ||
     process.env.RENDER === 'true' ||
@@ -4603,10 +4688,14 @@ async function createServer() {
 
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
+    const disableViteHmr =
+      process.env.DISABLE_HMR === 'true' ||
+      Boolean(process.env.APP_URL && process.env.APP_URL.includes('.run.app')) ||
+      Boolean(process.env.K_SERVICE);
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+        hmr: disableViteHmr ? false : { server: httpServer, path: '/__vite_hmr' },
       },
       appType: 'spa',
     });

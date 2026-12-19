@@ -117,6 +117,9 @@ export interface VideoPost {
   coverLabel?: string;
   effectLabel?: string;
   duetFromHandle?: string;
+  locationLabel?: string;
+  externalLink?: string;
+  isSponsored?: boolean;
   comments: VideoComment[];
   countryCode: EligibleCountryCode;
 }
@@ -201,6 +204,7 @@ export interface DraftPost {
   description: string;
   musicTitle: string;
   imageUrl?: string;
+  videoUrl?: string;
   svgMarkup?: string;
   textOverlay?: string;
   filterCss?: string;

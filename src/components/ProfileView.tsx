@@ -262,13 +262,21 @@ export function ProfileView({
 
   const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     setUploadingAvatar(true);
     try {
       if (isAuthenticated) {
+        const rawType = (file.type || '').split(';')[0].trim().toLowerCase();
+        const normalizedType =
+          rawType === 'image/jpg' || rawType === 'image/pjpeg'
+            ? 'image/jpeg'
+            : rawType === 'image/x-png'
+              ? 'image/png'
+              : rawType || 'image/jpeg';
         const res = await apiFetch('/api/media/upload', {
           method: 'POST',
-          headers: { 'Content-Type': file.type || 'image/jpeg' },
+          headers: { 'Content-Type': normalizedType },
           body: file,
         });
         const data = (await res.json().catch(() => null)) as { url?: string } | null;

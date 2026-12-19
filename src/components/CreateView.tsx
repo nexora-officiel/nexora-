@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowUpCircle,
   AtSign,
   Camera,
@@ -9,6 +10,7 @@ import {
   ChevronRight,
   Clapperboard,
   Columns2,
+  Copy,
   Crop,
   Download,
   FileArchive,
@@ -48,7 +50,7 @@ import { CreateMode, DraftPost, VideoPost } from '../types/nexora';
 import { SOUND_LIBRARY } from '../data/initialFeed';
 import { SvgLayerEditor } from './SvgLayerEditor';
 import { NexoraAvatarCrest } from './NexoraLogo';
-import { apiFetch } from '../utils/apiClient';
+import { apiFetch, inferMediaMimeType, readJsonResponse } from '../utils/apiClient';
 import { useBackHandler } from '../utils/backNavigation';
 
 interface CreateViewProps {
@@ -80,6 +82,9 @@ interface CreateViewProps {
     coverLabel?: string;
     effectLabel?: string;
     duetFromHandle?: string;
+    locationLabel?: string;
+    externalLink?: string;
+    isSponsored?: boolean;
     durationSec: number;
   }) => Promise<{ ok: boolean; error?: string }>;
   onPublishStory: (payload: {
@@ -273,7 +278,7 @@ export function CreateView({
     initialDraft?.imageUrl
   );
   const [uploadedVideoUrl, setUploadedVideoUrl] = useState<string | undefined>(
-    undefined
+    initialDraft?.videoUrl
   );
   const [localPreviewVideo, setLocalPreviewVideo] = useState<string | undefined>(
     undefined
@@ -284,6 +289,8 @@ export function CreateView({
     initialDraft?.svgMarkup ?? ''
   );
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [statusTone, setStatusTone] = useState<'info' | 'error' | 'success'>('info');
+  const statusTimerRef = useRef<number | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSec, setRecordingSec] = useState(0);
@@ -294,6 +301,25 @@ export function CreateView({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const bottomModesRef = useRef<HTMLDivElement | null>(null);
+
+  const showStatus = (
+    msg: string | null,
+    tone: 'info' | 'error' | 'success' = 'info',
+    autoClearMs = 0
+  ) => {
+    if (statusTimerRef.current !== null) {
+      window.clearTimeout(statusTimerRef.current);
+      statusTimerRef.current = null;
+    }
+    setStatusTone(tone);
+    setStatusMsg(msg);
+    if (msg && autoClearMs > 0) {
+      statusTimerRef.current = window.setTimeout(() => {
+        setStatusMsg(null);
+        statusTimerRef.current = null;
+      }, autoClearMs);
+    }
+  };
 
   const [cameraError, setCameraError] = useState<boolean>(false);
 
@@ -318,6 +344,9 @@ export function CreateView({
 
   useEffect(() => {
     return () => {
+      if (statusTimerRef.current !== null) {
+        window.clearTimeout(statusTimerRef.current);
+      }
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
       }
@@ -353,50 +382,73 @@ export function CreateView({
 
   const uploadBinaryMedia = async (blob: Blob, contentType: string) => {
     if (!isAuthenticated) {
-      setStatusMsg('Connectez-vous à votre compte pour importer une vidéo ou photo.');
+      showStatus(
+        'Connectez-vous à votre compte pour importer une vidéo ou photo.',
+        'error'
+      );
       onRequireAuth();
       return;
     }
 
+    if (blob.size === 0) {
+      showStatus('Fichier vide. Veuillez réessayer.', 'error');
+      return;
+    }
+
     setUploadingMedia(true);
-    setStatusMsg('Envoi du média vers le serveur...');
+    showStatus('Envoi du média vers le serveur...', 'info');
     try {
-      const normalizedType = contentType.split(';')[0].trim() || 'video/mp4';
+      const normalizedType = contentType.split(';')[0].trim().toLowerCase() || 'application/octet-stream';
       const res = await apiFetch('/api/media/upload', {
         method: 'POST',
         headers: { 'Content-Type': normalizedType },
         body: blob,
       });
-      const data = (await res.json().catch(() => null)) as {
+      const { data, isProxyRedirect } = await readJsonResponse<{
         ok?: boolean;
         url?: string;
         mediaType?: 'video' | 'image';
         error?: string;
-      } | null;
+      }>(res);
+
+      if (isProxyRedirect) {
+        showStatus(
+          'Envoi bloqué par une redirection navigateur (cookie de prévisualisation). Rechargez dans AI Studio ou déployez sur Render.',
+          'error'
+        );
+        return;
+      }
 
       if (res.status === 401) {
-        setStatusMsg('Session requise : connectez-vous pour publier.');
+        showStatus('Session expirée : connectez-vous pour publier.', 'error');
         onRequireAuth();
         return;
       }
 
+      if (res.status === 413) {
+        showStatus('Fichier trop volumineux (maximum 50 Mo).', 'error');
+        return;
+      }
+
       if (!res.ok || !data?.url) {
-        setStatusMsg(data?.error || 'Échec de l’envoi du fichier.');
+        showStatus(
+          data?.error || 'Échec de l’envoi du fichier. Vérifiez le format (MP4, WebM, MOV, JPG, PNG).',
+          'error'
+        );
         return;
       }
 
       if (data.mediaType === 'video') {
         setUploadedVideoUrl(data.url);
         setUploadedImage(undefined);
-        setStatusMsg('Vidéo importée ! Ajustez le montage puis publiez.');
+        showStatus('Vidéo importée ! Ajustez le montage puis publiez.', 'success', 2600);
       } else {
         setUploadedImage(data.url);
         setUploadedVideoUrl(undefined);
-        setStatusMsg('Photo prête à être publiée !');
+        showStatus('Photo prête à être publiée !', 'success', 2600);
       }
-      setTimeout(() => setStatusMsg(null), 2600);
     } catch {
-      setStatusMsg('Erreur réseau pendant l’envoi du fichier.');
+      showStatus('Erreur réseau pendant l’envoi du fichier.', 'error');
     } finally {
       setUploadingMedia(false);
     }
@@ -489,18 +541,31 @@ export function CreateView({
         if (ev.data.size > 0) chunksRef.current.push(ev.data);
       };
       recorder.onstop = () => {
-        const blob = new Blob(chunksRef.current, { type: 'video/webm' });
+        const rawMime = (recorder.mimeType || 'video/webm').split(';')[0].trim().toLowerCase();
+        const blobMime =
+          rawMime === 'video/mp4' || rawMime === 'video/webm' || rawMime === 'video/quicktime'
+            ? rawMime
+            : 'video/webm';
+        const blob = new Blob(chunksRef.current, { type: blobMime });
+        if (blob.size === 0) {
+          showStatus('Enregistrement vide. Maintenez ou filmez au moins 1 seconde.', 'error');
+          stopCamera();
+          return;
+        }
+        if (localPreviewVideo && localPreviewVideo.startsWith('blob:')) {
+          URL.revokeObjectURL(localPreviewVideo);
+        }
         const previewUrl = URL.createObjectURL(blob);
         setLocalPreviewVideo(previewUrl);
         stopCamera();
-        void uploadBinaryMedia(blob, 'video/webm');
+        void uploadBinaryMedia(blob, blobMime);
       };
       recorderRef.current = recorder;
       recorder.start(1000);
       setIsRecording(true);
       setRecordingSec(0);
     } catch {
-      setStatusMsg('Enregistrement non supporté sur ce navigateur.');
+      showStatus('Enregistrement non supporté sur ce navigateur.', 'error');
       stopCamera();
     }
   };
@@ -514,7 +579,10 @@ export function CreateView({
       if (cameraActive) {
         await capturePhotoFromCamera();
       } else {
-        setPublishSheetOpen(true);
+        const ok = await startCameraStream();
+        if (!ok) {
+          showStatus('Autorisez la caméra ou utilisez Importer pour choisir une photo.', 'error');
+        }
       }
       return;
     }
@@ -565,31 +633,40 @@ export function CreateView({
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    if (file.size === 0) {
+      showStatus('Ce fichier est vide. Choisissez une autre vidéo ou photo.', 'error');
+      return;
+    }
     if (file.size > 48 * 1024 * 1024) {
-      setStatusMsg('Fichier trop volumineux (maximum 48 Mo).');
+      showStatus('Fichier trop volumineux (maximum 48 Mo).', 'error');
       return;
     }
     stopCamera();
-    if (file.type.startsWith('video/')) {
+    const detectedMime = inferMediaMimeType(file);
+    if (localPreviewVideo && localPreviewVideo.startsWith('blob:')) {
+      URL.revokeObjectURL(localPreviewVideo);
+      setLocalPreviewVideo(undefined);
+    }
+    if (detectedMime.startsWith('video/')) {
       const previewUrl = URL.createObjectURL(file);
       setLocalPreviewVideo(previewUrl);
     }
-    void uploadBinaryMedia(file, file.type || 'video/mp4');
+    void uploadBinaryMedia(file, detectedMime);
   };
 
   const handleSelectTemplate = (tpl: (typeof VIDEO_TEMPLATES)[number]) => {
     setSelectedTemplateId(tpl.id);
     setSelectedSound(tpl.musicTitle);
     setDurationSec(tpl.durationSec);
-    setStatusMsg(`Style « ${tpl.label} » sélectionné · Importez votre vidéo ou photo.`);
-    setTimeout(() => setStatusMsg(null), 2200);
+    showStatus(`Style « ${tpl.label} » sélectionné · Importez votre vidéo ou photo.`, 'info', 2200);
   };
 
   const handlePublishClick = async () => {
     if (uploadingMedia || publishing) return;
     if (!isAuthenticated) {
-      setStatusMsg('Veuillez vous connecter avant de publier.');
+      showStatus('Veuillez vous connecter avant de publier.', 'error');
       onRequireAuth();
       return;
     }
@@ -602,10 +679,11 @@ export function CreateView({
 
     if (mode === 'STORY') {
       if (!uploadedVideoUrl && !uploadedImage && !textOverlay.trim() && !description.trim()) {
-        setStatusMsg('Filmez, importez une image/vidéo ou saisissez un texte pour votre Story.');
+        showStatus('Filmez, importez une image/vidéo ou saisissez un texte pour votre Story.', 'error');
         return;
       }
       setPublishing(true);
+      showStatus(null);
       try {
         const mediaType: 'image' | 'video' | 'text' = uploadedVideoUrl
           ? 'video'
@@ -617,10 +695,10 @@ export function CreateView({
           imageUrl: mediaType === 'image' ? uploadedImage : undefined,
           videoUrl: mediaType === 'video' ? uploadedVideoUrl : undefined,
           textOverlay: textOverlay.trim() || description.trim() || undefined,
-          filterCss: activeFilter.css || undefined,
+          filterCss: activeFilterCss,
         });
         if (!result.ok) {
-          setStatusMsg(result.error || 'Publication de story impossible.');
+          showStatus(result.error || 'Publication de story impossible.', 'error');
         } else {
           setPublishSheetOpen(false);
         }
@@ -635,18 +713,37 @@ export function CreateView({
       !uploadedVideoUrl &&
       !uploadedImage
     ) {
-      setStatusMsg('Filmez une vidéo, prenez une photo ou importez un fichier depuis votre appareil.');
+      showStatus(
+        localPreviewVideo
+          ? 'L’envoi de votre vidéo n’a pas abouti. Réimportez le fichier avant de publier.'
+          : 'Filmez une vidéo, prenez une photo ou importez un fichier depuis votre appareil.',
+        'error'
+      );
       return;
     }
 
     if (mode === 'TEXTE' && !textOverlay.trim()) {
-      setStatusMsg('Écrivez votre texte avant de publier.');
+      showStatus('Écrivez votre texte avant de publier.', 'error');
       return;
     }
 
     if (mode === 'CRÉER' && !svgMarkup.trim()) {
-      setStatusMsg('Créez ou générez un visuel avant de publier.');
+      showStatus('Créez ou générez un visuel avant de publier.', 'error');
       return;
+    }
+
+    const cleanLink = externalLink.trim();
+    if (cleanLink) {
+      try {
+        const parsed = new URL(/^https?:\/\//i.test(cleanLink) ? cleanLink : `https://${cleanLink}`);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+          showStatus('Le lien externe doit commencer par https:// ou http://.', 'error');
+          return;
+        }
+      } catch {
+        showStatus('Lien externe invalide. Exemple : https://exemple.com', 'error');
+        return;
+      }
     }
 
     const finalDescription =
@@ -667,6 +764,7 @@ export function CreateView({
     }
 
     setPublishing(true);
+    showStatus(null);
     try {
       const result = await onPublish({
         mode,
@@ -691,10 +789,13 @@ export function CreateView({
         coverLabel,
         effectLabel: activeEffect.id !== 'none' ? activeEffect.label : undefined,
         duetFromHandle: duetSource?.video.authorHandle,
+        locationLabel: locationLabel.trim() || undefined,
+        externalLink: cleanLink || undefined,
+        isSponsored: disclosureOn,
         durationSec,
       });
       if (!result.ok) {
-        setStatusMsg(result.error || 'Publication impossible. Vérifiez votre connexion.');
+        showStatus(result.error || 'Publication impossible. Vérifiez votre connexion.', 'error');
       } else {
         onClearDuetSource?.();
         setPublishSheetOpen(false);
@@ -707,15 +808,16 @@ export function CreateView({
   const handleQuickPublishStory = async () => {
     if (uploadingMedia || publishing) return;
     if (!isAuthenticated) {
-      setStatusMsg('Connectez-vous pour publier votre Story.');
+      showStatus('Connectez-vous pour publier votre Story.', 'error');
       onRequireAuth();
       return;
     }
     if (!uploadedVideoUrl && !uploadedImage && !textOverlay.trim()) {
-      setStatusMsg('Ajoutez une photo, une vidéo ou un texte pour votre Story.');
+      showStatus('Ajoutez une photo, une vidéo ou un texte pour votre Story.', 'error');
       return;
     }
     setPublishing(true);
+    showStatus(null);
     try {
       const mediaType: 'image' | 'video' | 'text' = uploadedVideoUrl
         ? 'video'
@@ -730,10 +832,9 @@ export function CreateView({
         filterCss: activeFilterCss,
       });
       if (!result.ok) {
-        setStatusMsg(result.error || 'Publication de story impossible.');
+        showStatus(result.error || 'Publication de story impossible.', 'error');
       } else {
-        setStatusMsg('Story publiée pour 24h !');
-        setTimeout(() => setStatusMsg(null), 2000);
+        showStatus('Story publiée pour 24h !', 'success', 2000);
       }
     } finally {
       setPublishing(false);
@@ -752,7 +853,7 @@ export function CreateView({
 
   const handleLaunchRealLive = () => {
     if (!isAuthenticated) {
-      setStatusMsg('Connectez-vous pour démarrer un LIVE en direct.');
+      showStatus('Connectez-vous pour démarrer un LIVE en direct.', 'error');
       onRequireAuth();
       return;
     }
@@ -769,6 +870,7 @@ export function CreateView({
       description: description.trim() || 'Brouillon NEXORA',
       musicTitle: selectedSound,
       imageUrl: mode === 'TEXTE' || mode === 'CRÉER' ? undefined : uploadedImage,
+      videoUrl: mode === 'TEXTE' || mode === 'CRÉER' ? undefined : uploadedVideoUrl,
       svgMarkup: mode === 'CRÉER' ? svgMarkup : undefined,
       textOverlay: mode === 'TEXTE' || mode === 'MONTAGE' ? textOverlay : undefined,
       filterCss: activeFilterCss,
@@ -779,8 +881,7 @@ export function CreateView({
       allowStitch,
       durationSec,
     });
-    setStatusMsg('Brouillon sauvegardé !');
-    setTimeout(() => setStatusMsg(null), 2200);
+    showStatus('Brouillon sauvegardé !', 'success', 2200);
     setPublishSheetOpen(false);
   };
 
@@ -823,12 +924,23 @@ export function CreateView({
 
   return (
     <div className="relative h-[calc(100dvh-64px)] bg-black text-white flex flex-col overflow-hidden select-none">
-      {/* Status Toast */}
-      {statusMsg && (
-        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-50 px-4 max-w-sm w-full pointer-events-none">
-          <div className="py-2 px-4 rounded-xl bg-neutral-900/95 border border-[#25F4EE]/50 text-xs font-semibold text-center text-white flex items-center justify-center gap-2 shadow-lg">
+      {/* Status Toast (hidden when Publish Sheet shows its own inline banner) */}
+      {statusMsg && !publishSheetOpen && (
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-[60] px-4 max-w-sm w-full pointer-events-none">
+          <div
+            className={`py-2 px-4 rounded-xl bg-neutral-900/95 border text-xs font-semibold text-center text-white flex items-center justify-center gap-2 shadow-lg ${
+              statusTone === 'error'
+                ? 'border-[#FE2C55]/80'
+                : statusTone === 'success'
+                  ? 'border-emerald-400/70'
+                  : 'border-[#25F4EE]/50'
+            }`}
+          >
             {uploadingMedia && (
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#25F4EE]" />
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#25F4EE] shrink-0" />
+            )}
+            {statusTone === 'error' && !uploadingMedia && (
+              <AlertCircle className="w-3.5 h-3.5 text-[#FE2C55] shrink-0" />
             )}
             <span>{statusMsg}</span>
           </div>
@@ -2258,21 +2370,69 @@ export function CreateView({
                   </div>
 
                   {/* Row 6: Partager sur */}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setPublishPanel((p) => (p === 'share' ? 'none' : 'share'))
-                    }
-                    className="w-full py-4 flex items-center justify-between gap-3 text-left cursor-pointer"
-                  >
-                    <span className="flex items-center gap-3.5">
-                      <Share2 className="w-5 h-5 text-neutral-950 shrink-0" />
-                      <span className="text-[15.5px] font-semibold text-neutral-950">
-                        Partager sur
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPublishPanel((p) => (p === 'share' ? 'none' : 'share'))
+                      }
+                      className="w-full py-4 flex items-center justify-between gap-3 text-left cursor-pointer"
+                    >
+                      <span className="flex items-center gap-3.5">
+                        <Share2 className="w-5 h-5 text-neutral-950 shrink-0" />
+                        <span className="text-[15.5px] font-semibold text-neutral-950">
+                          Partager sur
+                        </span>
                       </span>
-                    </span>
-                    <ChevronRight className="w-4.5 h-4.5 text-neutral-400 shrink-0" />
-                  </button>
+                      <ChevronRight className="w-4.5 h-4.5 text-neutral-400 shrink-0" />
+                    </button>
+                    {publishPanel === 'share' && (
+                      <div className="mb-3 p-3 rounded-2xl bg-[#F5F5F5] space-y-2">
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(window.location.origin);
+                                showStatus('Lien NEXORA copié !', 'success', 2000);
+                              } catch {
+                                showStatus('Copie impossible sur ce navigateur.', 'error');
+                              }
+                            }}
+                            className="h-10 rounded-xl bg-white border border-neutral-200 text-xs font-semibold text-neutral-900 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Copier le lien</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (navigator.share) {
+                                try {
+                                  await navigator.share({
+                                    title: 'NEXORA',
+                                    text: description.trim() || 'Découvre ma publication sur NEXORA !',
+                                    url: window.location.origin,
+                                  });
+                                } catch {
+                                  // User cancelled share sheet
+                                }
+                              } else {
+                                showStatus('Partage système indisponible sur cet appareil.', 'info', 2200);
+                              }
+                            }}
+                            className="h-10 rounded-xl bg-black text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Share2 className="w-3.5 h-3.5" />
+                            <span>Partager</span>
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-neutral-500">
+                          Une fois publiée, ta création apparaîtra dans le fil NEXORA pour tous les utilisateurs autorisés.
+                        </p>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -2280,6 +2440,26 @@ export function CreateView({
 
           {/* Sticky Bottom Dual Pills: Brouillons | Publier */}
           <div className="shrink-0 bg-white border-t border-neutral-100 px-5 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+            {statusMsg && (
+              <div
+                className={`max-w-lg mx-auto mb-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 ${
+                  statusTone === 'error'
+                    ? 'bg-rose-50 text-[#d91e43] border border-rose-200'
+                    : statusTone === 'success'
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                      : 'bg-neutral-100 text-neutral-800 border border-neutral-200'
+                }`}
+              >
+                {uploadingMedia ? (
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                ) : statusTone === 'error' ? (
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                ) : (
+                  <Check className="w-4 h-4 shrink-0" />
+                )}
+                <span className="flex-1">{statusMsg}</span>
+              </div>
+            )}
             <div className={`max-w-lg mx-auto grid ${mode === 'STORY' ? 'grid-cols-1' : 'grid-cols-2'} gap-3`}>
               {mode !== 'STORY' && (
                 <button
@@ -2401,6 +2581,7 @@ export function CreateView({
                       setSelectedSound(d.musicTitle);
                       setDurationSec(d.durationSec);
                       if (d.imageUrl) setUploadedImage(d.imageUrl);
+                      if (d.videoUrl) setUploadedVideoUrl(d.videoUrl);
                       if (d.svgMarkup) setSvgMarkup(d.svgMarkup);
                       if (d.textOverlay) setTextOverlay(d.textOverlay);
                       if (d.stickers) setSelectedStickers(d.stickers);
