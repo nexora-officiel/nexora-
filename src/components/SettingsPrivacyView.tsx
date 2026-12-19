@@ -889,7 +889,7 @@ export function SettingsPrivacyView({
               )}
               {profile.email && (
                 <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200 flex items-center justify-between gap-2">
-                  <span className="text-neutral-500 shrink-0">E-mail</span>
+                  <span className="text-neutral-500 shrink-0">Gmail</span>
                   <span className="font-bold truncate">{profile.email}</span>
                 </div>
               )}

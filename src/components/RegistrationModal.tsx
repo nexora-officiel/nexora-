@@ -481,12 +481,12 @@ export function RegistrationModal({
           if (data.redirectUri) setGoogleRedirectUri(data.redirectUri);
           setInfoMsg(
             data.error ||
-              'Ajoutez GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET dans Settings > Secrets du serveur pour activer Google. En attendant, utilisez e-mail ou téléphone.'
+              'Ajoutez GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET dans Settings > Secrets du serveur pour activer Google. En attendant, utilisez Gmail ou téléphone.'
           );
         } else {
           setErrorMsg(
             data?.error ||
-              'Connexion Google indisponible pour le moment. Utilisez votre adresse e-mail ou votre téléphone.'
+              'Connexion Google indisponible pour le moment. Utilisez votre adresse Gmail ou votre téléphone.'
           );
         }
         setGoogleBusy(false);
@@ -509,7 +509,7 @@ export function RegistrationModal({
           return;
         }
         setErrorMsg(
-          'Fenêtre Google bloquée par votre navigateur. Autorisez les pop-ups ou utilisez votre e-mail / téléphone.'
+          'Fenêtre Google bloquée par votre navigateur. Autorisez les pop-ups ou utilisez votre Gmail / téléphone.'
         );
         setGoogleBusy(false);
         return;
@@ -570,7 +570,7 @@ export function RegistrationModal({
     if (screen === 'owner') {
       const cleanEmail = ownerEmail.trim().toLowerCase();
       if (!cleanEmail || !cleanEmail.includes('@')) {
-        setErrorMsg('Veuillez saisir votre adresse e-mail propriétaire.');
+        setErrorMsg('Veuillez saisir votre adresse Gmail propriétaire.');
         return;
       }
       if (password.length < 6) {
@@ -601,7 +601,7 @@ export function RegistrationModal({
         if (!res.ok || !data?.token) {
           setErrorMsg(
             data?.error ||
-              'Accès refusé : seul l’e-mail du propriétaire autorisé peut accéder à cet espace.'
+              'Accès refusé : seul le Gmail du propriétaire autorisé peut accéder à cet espace.'
           );
           return;
         }
@@ -641,7 +641,7 @@ export function RegistrationModal({
       if (regMethod === 'email') {
         const cleanEmail = email.trim().toLowerCase();
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
-          setErrorMsg('Veuillez saisir une adresse e-mail valide (ex: nom@exemple.com).');
+          setErrorMsg('Veuillez saisir une adresse Gmail valide (ex: nom@gmail.com).');
           return;
         }
       } else {
@@ -659,7 +659,7 @@ export function RegistrationModal({
       }
     } else if (screen === 'email_login') {
       if (!loginIdentifier.trim()) {
-        setErrorMsg('Entrez votre adresse e-mail ou votre @identifiant.');
+        setErrorMsg('Entrez votre adresse Gmail ou votre @identifiant.');
         return;
       }
     }
@@ -911,7 +911,7 @@ export function RegistrationModal({
               >
                 <Mail className="w-5 h-5 text-neutral-900 absolute left-5 shrink-0" />
                 <span className="truncate px-7">
-                  Continuer avec l&apos;e-mail / le nom d&apos;utilisateur
+                  Continuer avec Gmail / le nom d&apos;utilisateur
                 </span>
                 {lastAuthMethod === 'email' && (
                   <span className="absolute -top-2.5 right-3 px-2.5 py-0.5 rounded-full bg-[#20D5EC] text-white text-[10px] font-bold shadow-xs">
@@ -1172,8 +1172,8 @@ export function RegistrationModal({
                     </h1>
                     <p className="text-sm text-neutral-600 mt-1">
                       {ownerClaimed === false
-                        ? 'Accès strictement réservé à l’adresse e-mail du propriétaire autorisé. Choisissez un mot de passe pour activer cet espace.'
-                        : 'Accès strictement réservé à l’adresse e-mail du propriétaire autorisé.'}
+                        ? 'Accès strictement réservé à l’adresse Gmail du propriétaire autorisé. Choisissez un mot de passe pour activer cet espace.'
+                        : 'Accès strictement réservé à l’adresse Gmail du propriétaire autorisé.'}
                     </p>
                   </div>
                   <div>
@@ -1181,7 +1181,7 @@ export function RegistrationModal({
                       htmlFor="owner-email"
                       className="block text-xs font-semibold text-neutral-700 mb-1.5"
                     >
-                      E-mail du propriétaire
+                      Gmail du propriétaire
                     </label>
                     <input
                       id="owner-email"
@@ -1189,7 +1189,7 @@ export function RegistrationModal({
                       autoComplete="email"
                       value={ownerEmail}
                       onChange={(e) => setOwnerEmail(e.target.value)}
-                      placeholder="nom@exemple.com"
+                      placeholder="nom@gmail.com"
                       className="w-full h-12 px-4 rounded-2xl bg-neutral-100 text-[15px] text-neutral-950 focus:outline-none focus:ring-2 focus:ring-black"
                     />
                   </div>
@@ -1291,7 +1291,7 @@ export function RegistrationModal({
                       Connexion
                     </h1>
                     <p className="text-sm text-neutral-600 mt-1">
-                      Utilisez votre adresse e-mail ou votre @nom d&apos;utilisateur.
+                      Utilisez votre adresse Gmail ou votre @nom d&apos;utilisateur.
                     </p>
                   </div>
                   <input
@@ -1299,7 +1299,7 @@ export function RegistrationModal({
                     autoComplete="username"
                     value={loginIdentifier}
                     onChange={(e) => setLoginIdentifier(e.target.value)}
-                    placeholder="E-mail ou @identifiant"
+                    placeholder="Gmail ou @identifiant"
                     className="w-full h-12 px-4 rounded-2xl bg-neutral-100 text-[15px] focus:outline-none focus:ring-2 focus:ring-black"
                   />
                   <div className="relative">
@@ -1341,7 +1341,7 @@ export function RegistrationModal({
                 <div className="space-y-4">
                   <div>
                     <h1 className="text-2xl font-display font-bold tracking-tight text-neutral-950">
-                      E-mail ou téléphone
+                      Gmail ou téléphone
                     </h1>
                     <p className="text-sm text-neutral-500 mt-1">
                       Ajoute ton identifiant et un mot de passe pour finaliser ton compte.
@@ -1363,7 +1363,7 @@ export function RegistrationModal({
                       }`}
                     >
                       <Mail className="w-4 h-4" />
-                      <span>E-mail</span>
+                      <span>Gmail</span>
                     </button>
                     <button
                       type="button"
@@ -1388,7 +1388,7 @@ export function RegistrationModal({
                       autoComplete="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="Adresse e-mail (ex: nom@exemple.com)"
+                      placeholder="Adresse Gmail (ex: nom@gmail.com)"
                       className="w-full h-13 px-5 rounded-full bg-[#F1F1F2] text-[15px] focus:outline-none focus:ring-2 focus:ring-black/15"
                     />
                   ) : (
@@ -1508,9 +1508,9 @@ export function RegistrationModal({
             </div>
             <ul className="space-y-2 text-xs text-neutral-600 leading-relaxed">
               <li>• Choisissez votre pays (ex : <strong>CI +225</strong>) pour vous inscrire ou vous connecter par téléphone.</li>
-              <li>• Utilisez <strong>Continuer avec l&apos;e-mail / le nom d&apos;utilisateur</strong> ou <strong>Google</strong> pour un accès rapide.</li>
+              <li>• Utilisez <strong>Continuer avec Gmail / le nom d&apos;utilisateur</strong> ou <strong>Google</strong> pour un accès rapide.</li>
               <li>• Appuyez sur <strong>Créer un compte</strong> pour ouvrir un nouveau compte créateur NEXORA.</li>
-              <li>• L&apos;<strong>Espace Propriétaire</strong> est réservé uniquement à l&apos;e-mail du propriétaire autorisé.</li>
+              <li>• L&apos;<strong>Espace Propriétaire</strong> est réservé uniquement au Gmail du propriétaire autorisé.</li>
             </ul>
             <button
               type="button"

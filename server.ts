@@ -1070,12 +1070,16 @@ function getAppUrl(req: express.Request): string {
   const rawProto = (req.header('x-forwarded-proto') || req.protocol || 'http').split(',')[0].trim();
   const proto = rawProto === 'https' || rawProto === 'http' ? rawProto : 'https';
   const rawHost = (req.header('x-forwarded-host') || req.header('host') || '').split(',')[0].trim();
+  const isLocalHost = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(rawHost);
 
-  if (rawHost && isTrustedRequestHost(rawHost, envUrl)) {
+  if (rawHost && !isLocalHost && isTrustedRequestHost(rawHost, envUrl)) {
     return `${proto}://${rawHost}`;
   }
   if (envUrl && envUrl !== 'MY_APP_URL' && /^https?:\/\//i.test(envUrl)) {
     return envUrl;
+  }
+  if (rawHost && isTrustedRequestHost(rawHost, envUrl)) {
+    return `${proto}://${rawHost}`;
   }
   return `${proto}://${rawHost || `localhost:${PORT}`}`;
 }
@@ -1725,7 +1729,7 @@ async function createServer() {
 
     if (authMethod === 'email' && !email) {
       return res.status(400).json({
-        error: 'Veuillez saisir une adresse e-mail valide (ex: nom@exemple.com).',
+        error: 'Veuillez saisir une adresse Gmail valide (ex: nom@gmail.com).',
       });
     }
     if (authMethod === 'phone' && !phone) {
@@ -1735,7 +1739,7 @@ async function createServer() {
     }
     if (req.body?.email && !email) {
       return res.status(400).json({
-        error: 'Adresse e-mail invalide.',
+        error: 'Adresse Gmail invalide (ex: nom@gmail.com).',
       });
     }
     if (req.body?.phone && !phone) {
@@ -1802,7 +1806,7 @@ async function createServer() {
     ) {
       return res.status(409).json({
         error:
-          'Cette adresse e-mail est déjà utilisée. Connectez-vous avec votre mot de passe.',
+          'Cette adresse Gmail est déjà utilisée. Connectez-vous avec votre mot de passe.',
       });
     }
     if (
@@ -1951,7 +1955,7 @@ async function createServer() {
       !verifyPassword(password, existing.passwordSalt, existing.passwordHash)
     ) {
       return res.status(401).json({
-        error: 'E-mail, téléphone, identifiant ou mot de passe incorrect.',
+        error: 'Gmail, téléphone, identifiant ou mot de passe incorrect.',
       });
     }
 
