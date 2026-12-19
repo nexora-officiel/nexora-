@@ -1,41 +1,21 @@
 import React from 'react';
 
+export const NEXORA_LOGO_URL =
+  '/assets/aistudio/file_000000007c2481f48df8e536afc7f08b_9d5634d2.png';
+
 export function NexoraAvatarCrest({ size = 84 }: { size?: number }) {
   return (
     <div
       style={{ width: size, height: size }}
-      className="rounded-full bg-black border-2 border-neutral-800 flex items-center justify-center overflow-hidden shrink-0 shadow-sm"
-      aria-label="Avatar NEXORA"
+      className="rounded-full bg-black border border-neutral-800 flex items-center justify-center overflow-hidden shrink-0 shadow-sm"
+      aria-label="Logo NEXORA"
     >
-      <svg
-        viewBox="0 0 100 100"
-        className="w-full h-full"
-        role="img"
-        aria-label="Emblème NEXORA"
-      >
-        <rect width="100" height="100" fill="#0A0A0D" />
-        <circle
-          cx="50"
-          cy="50"
-          r="42"
-          fill="none"
-          stroke="#FE2C55"
-          strokeWidth="3"
-        />
-        <circle
-          cx="50"
-          cy="50"
-          r="35"
-          fill="none"
-          stroke="#25F4EE"
-          strokeWidth="1.5"
-          strokeDasharray="6 4"
-        />
-        <path
-          d="M32 68V32h9l18 23V32h9v36h-9L41 45v23h-9z"
-          fill="#FFFFFF"
-        />
-      </svg>
+      <img
+        src={NEXORA_LOGO_URL}
+        alt="NEXORA"
+        draggable={false}
+        className="w-full h-full object-cover"
+      />
     </div>
   );
 }
@@ -43,11 +23,17 @@ export function NexoraAvatarCrest({ size = 84 }: { size?: number }) {
 export function NexoraWordmark({ dark = false }: { dark?: boolean }) {
   return (
     <span
-      className={`font-display font-extrabold tracking-tight text-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+      className={`font-display font-extrabold tracking-tight text-xl inline-flex items-center gap-2 whitespace-nowrap shrink-0 ${
         dark ? 'text-white' : 'text-black'
       }`}
     >
-      <span className="inline-block w-2.5 h-2.5 rounded-full bg-[#FE2C55]" />
+      <img
+        src={NEXORA_LOGO_URL}
+        alt=""
+        aria-hidden="true"
+        draggable={false}
+        className="w-7 h-7 rounded-lg object-cover bg-black shrink-0"
+      />
       <span>NEXORA</span>
     </span>
   );
