@@ -370,8 +370,16 @@ function signSessionToken(user: AuthSessionUser): string {
 
 const DEFAULT_OWNER_EMAIL = 'koney5307@gmail.com';
 
+function sanitizeEmailInput(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .replace(/[\u200B-\u200D\uFEFF\u00A0]/g, '')
+    .trim()
+    .toLowerCase();
+}
+
 function getAllowedOwnerEmail(): string {
-  return (process.env.OWNER_EMAIL?.trim() || DEFAULT_OWNER_EMAIL).toLowerCase();
+  return sanitizeEmailInput(process.env.OWNER_EMAIL) || DEFAULT_OWNER_EMAIL;
 }
 
 function verifyOwnerCredential(password: string, allowedOwnerEmail: string): boolean {
@@ -2454,10 +2462,7 @@ async function createServer() {
   // Owner login & first-run claim flow (no hardcoded plaintext credentials)
   app.post('/api/auth/owner-login', (req, res) => {
     syncUsersFromDisk();
-    const email =
-      typeof req.body?.email === 'string'
-        ? req.body.email.trim().toLowerCase()
-        : '';
+    const email = sanitizeEmailInput(req.body?.email);
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
     if (!email || !email.includes('@')) {
@@ -2468,13 +2473,14 @@ async function createServer() {
     const envOwnerPasscode = process.env.OWNER_PASSCODE?.trim();
     const hasClaimedOwner = Boolean(
       cachedUsers.ownerAccount &&
-        safeEqualStrings(cachedUsers.ownerAccount.email.trim().toLowerCase(), allowedOwnerEmail)
+        safeEqualStrings(sanitizeEmailInput(cachedUsers.ownerAccount.email), allowedOwnerEmail)
     );
 
     if (!safeEqualStrings(email, allowedOwnerEmail)) {
       return res.status(403).json({
+        ownerEmailMismatch: true,
         error:
-          'Accès refusé : seul le Gmail du propriétaire autorisé peut accéder à cet espace.',
+          'Ce Gmail n’est pas autorisé pour l’espace Propriétaire. Utilisez la connexion normale (Gmail, Téléphone ou Google) pour votre compte créateur.',
       });
     }
 

@@ -568,7 +568,10 @@ export function RegistrationModal({
     setInfoMsg('');
 
     if (screen === 'owner') {
-      const cleanEmail = ownerEmail.trim().toLowerCase();
+      const cleanEmail = ownerEmail
+        .replace(/[\u200B-\u200D\uFEFF\u00A0]/g, '')
+        .trim()
+        .toLowerCase();
       if (!cleanEmail || !cleanEmail.includes('@')) {
         setErrorMsg('Veuillez saisir votre adresse Gmail propriétaire.');
         return;
@@ -590,6 +593,7 @@ export function RegistrationModal({
         });
         const data = (await res.json().catch(() => null)) as {
           error?: string;
+          ownerEmailMismatch?: boolean;
           token?: string;
           ownerName?: string;
           countryCode?: EligibleCountryCode;
@@ -605,7 +609,9 @@ export function RegistrationModal({
         if (!res.ok || !data?.token) {
           setErrorMsg(
             data?.error ||
-              'Accès refusé : seul le Gmail du propriétaire autorisé peut accéder à cet espace.'
+              (res.status >= 500
+                ? 'Serveur temporairement indisponible. Réessayez dans quelques secondes.'
+                : 'Connexion propriétaire impossible. Vérifiez votre Gmail et mot de passe, ou connectez-vous avec Google.')
           );
           return;
         }
@@ -1256,6 +1262,21 @@ export function RegistrationModal({
                         ? 'Connexion Google...'
                         : 'Mot de passe oublié ? Continuer avec Google'}
                     </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setErrorMsg('');
+                      setInfoMsg('');
+                      if (ownerEmail.trim()) {
+                        setLoginIdentifier(ownerEmail.trim());
+                      }
+                      setPassword('');
+                      setScreen('email_login');
+                    }}
+                    className="w-full text-center text-xs font-semibold text-neutral-600 hover:text-black cursor-pointer"
+                  >
+                    Ce n&apos;est pas le compte propriétaire ? Se connecter en tant que créateur
                   </button>
                 </div>
               )}
