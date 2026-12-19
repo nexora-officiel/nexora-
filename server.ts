@@ -30,14 +30,20 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
-const LEDGER_FILE_PATH = path.resolve(__dirname, '.nexora-owner-ledger.json');
-const CREATOR_LEDGERS_PATH = path.resolve(__dirname, '.nexora-creator-ledgers.json');
-const FEED_FILE_PATH = path.resolve(__dirname, '.nexora-feed.json');
-const STORIES_FILE_PATH = path.resolve(__dirname, '.nexora-stories.json');
-const INTERACTIONS_FILE_PATH = path.resolve(__dirname, '.nexora-interactions.json');
-const MESSAGES_FILE_PATH = path.resolve(__dirname, '.nexora-messages.json');
-const USERS_FILE_PATH = path.resolve(__dirname, '.nexora-users.json');
-const UPLOADS_DIR = path.resolve(__dirname, '.nexora-uploads');
+const DATA_DIR = process.env.DATA_DIR?.trim()
+  ? path.resolve(process.env.DATA_DIR.trim())
+  : __dirname;
+if (!fs.existsSync(DATA_DIR)) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+const LEDGER_FILE_PATH = path.resolve(DATA_DIR, '.nexora-owner-ledger.json');
+const CREATOR_LEDGERS_PATH = path.resolve(DATA_DIR, '.nexora-creator-ledgers.json');
+const FEED_FILE_PATH = path.resolve(DATA_DIR, '.nexora-feed.json');
+const STORIES_FILE_PATH = path.resolve(DATA_DIR, '.nexora-stories.json');
+const INTERACTIONS_FILE_PATH = path.resolve(DATA_DIR, '.nexora-interactions.json');
+const MESSAGES_FILE_PATH = path.resolve(DATA_DIR, '.nexora-messages.json');
+const USERS_FILE_PATH = path.resolve(DATA_DIR, '.nexora-users.json');
+const UPLOADS_DIR = path.resolve(DATA_DIR, '.nexora-uploads');
 
 if (!fs.existsSync(UPLOADS_DIR)) {
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -368,6 +374,29 @@ function getAllowedOwnerEmail(): string {
   return (process.env.OWNER_EMAIL?.trim() || DEFAULT_OWNER_EMAIL).toLowerCase();
 }
 
+function verifyOwnerCredential(password: string, allowedOwnerEmail: string): boolean {
+  if (!password) return false;
+  const trimmedPwd = password.trim();
+  const envOwnerPasscode = process.env.OWNER_PASSCODE?.trim();
+  if (envOwnerPasscode) {
+    if (safeEqualStrings(password, envOwnerPasscode)) return true;
+    if (trimmedPwd && safeEqualStrings(trimmedPwd, envOwnerPasscode)) return true;
+  }
+  const ownerAcct = cachedUsers.ownerAccount;
+  if (
+    ownerAcct &&
+    safeEqualStrings(ownerAcct.email.trim().toLowerCase(), allowedOwnerEmail) &&
+    ownerAcct.passwordSalt &&
+    ownerAcct.passwordHash
+  ) {
+    if (verifyPassword(password, ownerAcct.passwordSalt, ownerAcct.passwordHash)) return true;
+    if (trimmedPwd && trimmedPwd !== password) {
+      if (verifyPassword(trimmedPwd, ownerAcct.passwordSalt, ownerAcct.passwordHash)) return true;
+    }
+  }
+  return false;
+}
+
 function enrichSessionUser(user: AuthSessionUser): AuthSessionUser {
   if (user.role === 'owner') {
     const ownerAcct = cachedUsers.ownerAccount;
@@ -456,12 +485,17 @@ function isSameOriginOrCustomHeader(req: express.Request): boolean {
   if (req.header('x-requested-with') === 'NEXORA') return true;
   const origin = req.header('origin');
   if (!origin) return false;
-  const envAppUrl = process.env['APP_URL']?.trim().replace(/\/+$/, '');
-  if (envAppUrl && envAppUrl !== 'MY_APP_URL') {
-    try {
-      if (origin === new URL(envAppUrl).origin) return true;
-    } catch {
-      // Ignore malformed APP_URL
+  const envUrls = [
+    process.env['APP_URL']?.trim().replace(/\/+$/, ''),
+    process.env['RENDER_EXTERNAL_URL']?.trim().replace(/\/+$/, ''),
+  ];
+  for (const envUrl of envUrls) {
+    if (envUrl && envUrl !== 'MY_APP_URL') {
+      try {
+        if (origin === new URL(envUrl).origin) return true;
+      } catch {
+        // Ignore malformed URL
+      }
     }
   }
   const host = req.header('x-forwarded-host') || req.header('host');
@@ -1052,44 +1086,53 @@ function projectThreadsForUser(selfHandle: string): MessageThread[] {
     });
 }
 
-function isTrustedRequestHost(host: string, envUrl?: string): boolean {
+function isTrustedRequestHost(host: string, envUrls: string[]): boolean {
   const cleanHost = host.trim().toLowerCase();
   if (!cleanHost) return false;
   if (/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(cleanHost)) return true;
-  if (envUrl && envUrl !== 'MY_APP_URL' && /^https?:\/\//i.test(envUrl)) {
-    try {
-      const envHost = new URL(envUrl).host.toLowerCase();
-      if (cleanHost === envHost) return true;
-      const envBase = envHost.replace(/^ais-(dev|pre)-/, '');
-      if (
-        envBase !== envHost &&
-        envBase.endsWith('.run.app') &&
-        (cleanHost === `ais-dev-${envBase}` || cleanHost === `ais-pre-${envBase}`)
-      ) {
-        return true;
+  for (const envUrl of envUrls) {
+    if (envUrl && envUrl !== 'MY_APP_URL' && /^https?:\/\//i.test(envUrl)) {
+      try {
+        const envHost = new URL(envUrl).host.toLowerCase();
+        if (cleanHost === envHost) return true;
+        const envBase = envHost.replace(/^ais-(dev|pre)-/, '');
+        if (
+          envBase !== envHost &&
+          envBase.endsWith('.run.app') &&
+          (cleanHost === `ais-dev-${envBase}` || cleanHost === `ais-pre-${envBase}`)
+        ) {
+          return true;
+        }
+      } catch {
+        // Ignore malformed URL
       }
-      return false;
-    } catch {
-      // Ignore malformed APP_URL
     }
   }
-  return /^ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/.test(cleanHost);
+  return (
+    /^ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/.test(cleanHost) ||
+    /^[a-z0-9-]+\.onrender\.com$/.test(cleanHost)
+  );
 }
 
 function getAppUrl(req: express.Request): string {
-  const envUrl = process.env['APP_URL']?.trim().replace(/\/+$/, '');
+  const candidateEnvUrls = [
+    process.env['APP_URL']?.trim().replace(/\/+$/, '') || '',
+    process.env['RENDER_EXTERNAL_URL']?.trim().replace(/\/+$/, '') || '',
+  ].filter(Boolean);
   const rawProto = (req.header('x-forwarded-proto') || req.protocol || 'http').split(',')[0].trim();
   const proto = rawProto === 'https' || rawProto === 'http' ? rawProto : 'https';
   const rawHost = (req.header('x-forwarded-host') || req.header('host') || '').split(',')[0].trim();
   const isLocalHost = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(rawHost);
 
-  if (rawHost && !isLocalHost && isTrustedRequestHost(rawHost, envUrl)) {
+  if (rawHost && !isLocalHost && isTrustedRequestHost(rawHost, candidateEnvUrls)) {
     return `${proto}://${rawHost}`;
   }
-  if (envUrl && envUrl !== 'MY_APP_URL' && /^https?:\/\//i.test(envUrl)) {
-    return envUrl;
+  for (const envUrl of candidateEnvUrls) {
+    if (envUrl !== 'MY_APP_URL' && /^https?:\/\//i.test(envUrl)) {
+      return envUrl;
+    }
   }
-  if (rawHost && isTrustedRequestHost(rawHost, envUrl)) {
+  if (rawHost && isTrustedRequestHost(rawHost, candidateEnvUrls)) {
     return `${proto}://${rawHost}`;
   }
   return `${proto}://${rawHost || `localhost:${PORT}`}`;
@@ -1890,28 +1933,23 @@ async function createServer() {
     const allowedOwnerEmail = getAllowedOwnerEmail();
     if (normalizedLoginEmail && safeEqualStrings(normalizedLoginEmail, allowedOwnerEmail)) {
       const envOwnerPasscode = process.env.OWNER_PASSCODE?.trim();
-      let authorized = false;
-      if (envOwnerPasscode) {
-        authorized = Boolean(password && safeEqualStrings(password, envOwnerPasscode));
-      } else if (
+      const hasClaimedOwner = Boolean(
         cachedUsers.ownerAccount &&
-        safeEqualStrings(cachedUsers.ownerAccount.email.toLowerCase(), allowedOwnerEmail)
-      ) {
-        authorized = verifyPassword(
-          password,
-          cachedUsers.ownerAccount.passwordSalt,
-          cachedUsers.ownerAccount.passwordHash
-        );
+          safeEqualStrings(cachedUsers.ownerAccount.email.trim().toLowerCase(), allowedOwnerEmail)
+      );
+      let authorized = false;
+      if (hasClaimedOwner || envOwnerPasscode) {
+        authorized = verifyOwnerCredential(password, allowedOwnerEmail);
       } else {
         // First-run owner claim strictly bound to allowedOwnerEmail
-        if (password.length < 6) {
+        if (password.trim().length < 6) {
           return res.status(400).json({
             ownerReserved: true,
             error:
               'Première configuration propriétaire : choisissez un mot de passe d’au moins 6 caractères.',
           });
         }
-        const { salt, hash } = hashPassword(password);
+        const { salt, hash } = hashPassword(password.trim());
         cachedUsers.ownerAccount = {
           email: allowedOwnerEmail,
           displayName: cachedLedger.config.ownerName || 'NEXORA',
@@ -2423,38 +2461,39 @@ async function createServer() {
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
     if (!email || !email.includes('@')) {
-      return res.status(400).json({ error: 'Veuillez saisir un e-mail valide.' });
+      return res.status(400).json({ error: 'Veuillez saisir un Gmail valide.' });
     }
 
     const allowedOwnerEmail = getAllowedOwnerEmail();
     const envOwnerPasscode = process.env.OWNER_PASSCODE?.trim();
+    const hasClaimedOwner = Boolean(
+      cachedUsers.ownerAccount &&
+        safeEqualStrings(cachedUsers.ownerAccount.email.trim().toLowerCase(), allowedOwnerEmail)
+    );
 
     if (!safeEqualStrings(email, allowedOwnerEmail)) {
       return res.status(403).json({
         error:
-          'Accès refusé : seul l’e-mail du propriétaire autorisé peut accéder à cet espace.',
+          'Accès refusé : seul le Gmail du propriétaire autorisé peut accéder à cet espace.',
       });
     }
 
-    // Mode 1: Env passcode configured -> overrides any claimed hash
-    if (envOwnerPasscode) {
-      if (!password || !safeEqualStrings(password, envOwnerPasscode)) {
+    if (hasClaimedOwner || envOwnerPasscode) {
+      if (!verifyOwnerCredential(password, allowedOwnerEmail)) {
         return res.status(403).json({
-          error: 'Mot de passe propriétaire incorrect.',
+          error:
+            'Mot de passe propriétaire incorrect. Vérifiez les majuscules/espaces ou connectez-vous avec Google.',
         });
       }
-    } else if (
-      !cachedUsers.ownerAccount ||
-      !safeEqualStrings(cachedUsers.ownerAccount.email.toLowerCase(), allowedOwnerEmail)
-    ) {
-      // Mode 2: First-run claim (or re-bind) strictly locked to allowedOwnerEmail
-      if (password.length < 6) {
+    } else {
+      // First-run claim strictly locked to allowedOwnerEmail
+      if (password.trim().length < 6) {
         return res.status(400).json({
           error:
             'Première configuration propriétaire : choisissez un mot de passe d’au moins 6 caractères.',
         });
       }
-      const { salt, hash } = hashPassword(password);
+      const { salt, hash } = hashPassword(password.trim());
       cachedUsers.ownerAccount = {
         email: allowedOwnerEmail,
         displayName: cachedLedger.config.ownerName || 'NEXORA',
@@ -2467,19 +2506,6 @@ async function createServer() {
         claimedAt: Date.now(),
       };
       saveUsersToDisk(cachedUsers);
-    } else {
-      // Mode 3: Already claimed -> verify email + scrypt password
-      if (
-        !verifyPassword(
-          password,
-          cachedUsers.ownerAccount.passwordSalt,
-          cachedUsers.ownerAccount.passwordHash
-        )
-      ) {
-        return res.status(403).json({
-          error: 'Mot de passe propriétaire incorrect.',
-        });
-      }
     }
 
     const sessionUser = enrichSessionUser({
@@ -2499,6 +2525,41 @@ async function createServer() {
       ownerName: sessionUser.displayName,
       countryCode: sessionUser.countryCode,
     });
+  });
+
+  // Allow the already-authenticated owner to set/update their owner password safely
+  app.post('/api/auth/owner-password', (req, res) => {
+    syncUsersFromDisk();
+    const authUser = getAuthUser(req);
+    if (!authUser || authUser.role !== 'owner') {
+      return res.status(403).json({
+        error: 'Action réservée uniquement au compte Propriétaire connecté.',
+      });
+    }
+    const rawNewPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword.trim() : '';
+    if (rawNewPassword.length < 6) {
+      return res.status(400).json({
+        error: 'Le nouveau mot de passe doit contenir au moins 6 caractères.',
+      });
+    }
+    const allowedOwnerEmail = getAllowedOwnerEmail();
+    const { salt, hash } = hashPassword(rawNewPassword);
+    cachedUsers.ownerAccount = {
+      email: allowedOwnerEmail,
+      displayName: cachedUsers.ownerAccount?.displayName || cachedLedger.config.ownerName || 'NEXORA',
+      countryCode: cachedUsers.ownerAccount?.countryCode || cachedLedger.config.ownerCountryCode || 'CI',
+      bio: cachedUsers.ownerAccount?.bio,
+      avatarUrl: cachedUsers.ownerAccount?.avatarUrl,
+      birthDate: cachedUsers.ownerAccount?.birthDate,
+      isProfessional: true,
+      proCategory: cachedUsers.ownerAccount?.proCategory || 'Propriétaire & Fondateur',
+      isVerified: true,
+      passwordSalt: salt,
+      passwordHash: hash,
+      claimedAt: Date.now(),
+    };
+    saveUsersToDisk(cachedUsers);
+    return res.json({ ok: true });
   });
 
   app.post('/api/auth/logout', (req, res) => {
@@ -4564,7 +4625,7 @@ async function createServer() {
         },
       })
     );
-    app.get('/{*splat}', (_req, res) => {
+    app.get('*', (_req, res) => {
       const indexHtml = path.join(distPath, 'index.html');
       if (fs.existsSync(indexHtml)) {
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');

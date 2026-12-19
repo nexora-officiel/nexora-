@@ -573,8 +573,12 @@ export function RegistrationModal({
         setErrorMsg('Veuillez saisir votre adresse Gmail propriétaire.');
         return;
       }
-      if (password.length < 6) {
-        setErrorMsg('Veuillez saisir un mot de passe d’au moins 6 caractères.');
+      if (!password.trim()) {
+        setErrorMsg('Veuillez saisir votre mot de passe propriétaire.');
+        return;
+      }
+      if (ownerClaimed === false && password.trim().length < 6) {
+        setErrorMsg('Choisissez un mot de passe d’au moins 6 caractères.');
         return;
       }
       setVerifying(true);
@@ -1235,6 +1239,24 @@ export function RegistrationModal({
                       </button>
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    disabled={googleBusy}
+                    onClick={() => void handleGoogleAuthClick()}
+                    className="w-full h-11 rounded-full border border-neutral-200 bg-white hover:bg-neutral-50 text-sm font-semibold text-neutral-900 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                  >
+                    <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+                      <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
+                      <path fill="#34A853" d="M12 24c3.3 0 6.08-1.09 8.11-2.96l-3.88-3.05c-1.09.74-2.48 1.16-4.23 1.16-3.24 0-5.99-2.18-6.97-5.12H1.04v3.14C3.07 21.2 7.21 24 12 24Z" />
+                      <path fill="#FBBC05" d="M5.03 14.03a7.17 7.17 0 0 1 0-4.06V6.83H1.04a11.98 11.98 0 0 0 0 10.34l3.99-3.14Z" />
+                      <path fill="#EA4335" d="M12 4.85c1.84 0 3.49.64 4.78 1.88l3.56-3.56C18.07 1.19 15.3 0 12 0 7.21 0 3.07 2.8 1.04 6.83l3.99 3.14C6.01 7.03 8.76 4.85 12 4.85Z" />
+                    </svg>
+                    <span>
+                      {googleBusy
+                        ? 'Connexion Google...'
+                        : 'Mot de passe oublié ? Continuer avec Google'}
+                    </span>
+                  </button>
                 </div>
               )}
 

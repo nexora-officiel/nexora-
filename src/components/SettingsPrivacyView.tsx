@@ -48,6 +48,7 @@ import {
   getVideoCacheMetrics,
   type VideoCacheMetrics,
 } from '../utils/videoEngine';
+import { apiFetch } from '../utils/apiClient';
 
 interface SettingsPrivacyViewProps {
   profile: UserProfile;
@@ -130,6 +131,8 @@ export function SettingsPrivacyView({
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [countryPickerOpen, setCountryPickerOpen] = useState(false);
+  const [newOwnerPwd, setNewOwnerPwd] = useState('');
+  const [ownerPwdBusy, setOwnerPwdBusy] = useState(false);
 
   const isOwner = profile.role === 'owner';
   const activeCountry = getCountryByCode(profile.countryCode);
@@ -170,6 +173,33 @@ export function SettingsPrivacyView({
   const showToast = (msg: string) => {
     setToastMsg(msg);
     window.setTimeout(() => setToastMsg(null), 2400);
+  };
+
+  const handleSaveOwnerPassword = async () => {
+    const trimmed = newOwnerPwd.trim();
+    if (trimmed.length < 6) {
+      showToast('Minimum 6 caractères requis.');
+      return;
+    }
+    setOwnerPwdBusy(true);
+    try {
+      const res = await apiFetch('/api/auth/owner-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ newPassword: trimmed }),
+      });
+      const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      if (!res.ok || !data?.ok) {
+        showToast(data?.error || 'Impossible de modifier le mot de passe.');
+        return;
+      }
+      setNewOwnerPwd('');
+      showToast('Mot de passe propriétaire mis à jour.');
+    } catch {
+      showToast('Erreur réseau.');
+    } finally {
+      setOwnerPwdBusy(false);
+    }
   };
 
   const handleClearCache = async () => {
@@ -918,6 +948,30 @@ export function SettingsPrivacyView({
                   <ChevronRight className="w-4 h-4 text-neutral-400" />
                 </button>
               </div>
+              {isOwner && (
+                <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200 space-y-2">
+                  <span className="block text-xs font-semibold text-neutral-600">
+                    Nouveau mot de passe propriétaire
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="password"
+                      value={newOwnerPwd}
+                      onChange={(e) => setNewOwnerPwd(e.target.value)}
+                      placeholder="Min. 6 caractères"
+                      className="flex-1 min-w-0 h-10 px-3 rounded-xl border border-neutral-300 bg-white text-sm"
+                    />
+                    <button
+                      type="button"
+                      disabled={ownerPwdBusy}
+                      onClick={() => void handleSaveOwnerPassword()}
+                      className="h-10 px-3.5 rounded-xl bg-black text-white text-xs font-bold shrink-0 cursor-pointer disabled:opacity-50"
+                    >
+                      {ownerPwdBusy ? '...' : 'Enregistrer'}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
