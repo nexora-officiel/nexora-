@@ -1,19 +1,18 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   Camera,
   Check,
   CheckCircle2,
-  ChevronLeft,
   Clapperboard,
-  Eye,
   FileBadge2,
   IdCard,
+  Share2,
   ShieldCheck,
   TrendingUp,
   Upload,
-  User,
-  Users,
   Wallet,
+  X,
 } from 'lucide-react';
 import {
   CreatorEarningsState,
@@ -161,154 +160,272 @@ export function MonetizationView({
     DOC_OPTIONS.find((d) => d.id === (profile.identityDocType ?? docType))
       ?.label ?? "Carte d'identité";
 
+  const [copiedShare, setCopiedShare] = useState(false);
+
+  const handleShareProgram = () => {
+    const text = 'Programme de Récompenses pour les créateurs NEXORA';
+    if (navigator.share) {
+      navigator.share({ title: text, text }).catch(() => {});
+      return;
+    }
+    navigator.clipboard?.writeText(text).catch(() => {});
+    setCopiedShare(true);
+    window.setTimeout(() => setCopiedShare(false), 1800);
+  };
+
   return (
-    <div className="min-h-[calc(100dvh-64px)] bg-white text-black pb-24 flex flex-col">
-      <header className="bg-white pt-3 pb-2 px-4 border-b border-neutral-100 sticky top-0 z-20">
-        <div className="max-w-xl mx-auto flex items-center justify-between gap-2">
+    <div className="min-h-[calc(100dvh-64px)] bg-white text-black pb-28 flex flex-col">
+      <header className="bg-white pt-[env(safe-area-inset-top)] sticky top-0 z-20">
+        <div className="max-w-xl mx-auto h-14 px-4 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={onBack}
             aria-label="Retour"
-            className="min-w-[40px] min-h-[40px] -ml-2 flex items-center justify-center text-black hover:bg-neutral-100 rounded-full transition-colors cursor-pointer shrink-0"
+            className="w-10 h-10 -ml-2 flex items-center justify-center text-black hover:bg-neutral-100 rounded-full transition-colors cursor-pointer shrink-0"
           >
-            <ChevronLeft className="w-6 h-6" strokeWidth={2.2} />
+            <ArrowLeft className="w-6 h-6" strokeWidth={2.2} />
           </button>
 
-          <h1 className="font-display font-bold text-base sm:text-lg text-black text-center leading-snug text-balance">
-            Programme de récompenses pour les créateurs
-          </h1>
+          {criteriaMet ? (
+            <h1 className="font-display font-bold text-[16px] text-black text-center truncate">
+              Programme de Récompenses
+            </h1>
+          ) : (
+            <div className="flex-1" />
+          )}
 
-          <div className="w-10 shrink-0" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={handleShareProgram}
+            aria-label="Partager"
+            className="w-10 h-10 -mr-2 flex items-center justify-center text-black hover:bg-neutral-100 rounded-full transition-colors cursor-pointer shrink-0"
+          >
+            {copiedShare ? (
+              <Check className="w-5 h-5 text-emerald-600" />
+            ) : (
+              <Share2 className="w-5 h-5" strokeWidth={2.2} />
+            )}
+          </button>
         </div>
       </header>
 
-      <div className="max-w-xl w-full mx-auto flex-1 px-5 sm:px-6 pt-7 pb-6 flex flex-col justify-between gap-8">
-        {/* ÉTAPE 1 : Critères d'éligibilité façon TikTok */}
+      <div className="max-w-xl w-full mx-auto flex-1 px-5 pt-2 pb-6 flex flex-col gap-7">
+        {/* ÉTAPE 1 : Programme de Récompenses fidèle aux captures */}
         {!criteriaMet ? (
           <>
-            <div className="space-y-8">
-              <section className="space-y-3">
-                <h2 className="font-display font-bold text-2xl sm:text-[26px] leading-tight text-black text-balance">
+            {/* Hero Title with mint cyan swoosh */}
+            <section className="space-y-1.5">
+              <p className="text-[19px] font-medium text-neutral-900">
+                Tu es si près du but
+              </p>
+              <div className="relative inline-block">
+                <svg
+                  viewBox="0 0 260 44"
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-2 top-3 w-52 h-11 opacity-85"
+                >
+                  <path
+                    d="M10 30C45 8 78 36 112 16s68 20 138-4"
+                    fill="none"
+                    stroke="#A6F4E8"
+                    strokeWidth="12"
+                    strokeLinecap="round"
+                  />
+                </svg>
+                <h1 className="relative font-display font-extrabold text-[34px] leading-[1.08] tracking-tight text-black">
+                  Programme de
+                  <br />
+                  Récompenses pour
+                  <br />
+                  les créateurs
+                </h1>
+              </div>
+            </section>
+
+            {/* 3 Pastel Benefit Cards with clean line-art SVGs */}
+            <section className="space-y-4">
+              {/* Card 1: Soft Yellow */}
+              <div className="relative rounded-3xl bg-[#FFF6C8] px-5 py-6 flex items-center justify-between gap-4 overflow-hidden">
+                <p className="font-display font-bold text-[19px] leading-snug text-neutral-950 max-w-[215px]">
                   Obtiens des récompenses pour tes vidéos de plus de 1 minute
-                </h2>
-                <p className="text-sm leading-relaxed text-neutral-500">
-                  Si tu aimes créer des vidéos originales de plus d&apos;une
-                  minute, le Programme de récompenses pour les créateurs peut
-                  t&apos;aider à augmenter tes revenus grâce aux vues qualifiées et au RPM.
                 </p>
-              </section>
+                <svg viewBox="0 0 88 88" className="w-[84px] h-[84px] shrink-0" aria-hidden="true">
+                  <ellipse cx="44" cy="70" rx="28" ry="6" fill="#1F2329" />
+                  <circle cx="52" cy="36" r="24" fill="#FFFFFF" stroke="#1F2329" strokeWidth="3.5" />
+                  <path
+                    d="M52 22l3.8 10.2L66 36l-10.2 3.8L52 50l-3.8-10.2L38 36l10.2-3.8L52 22Z"
+                    fill="#FFF6C8"
+                    stroke="#1F2329"
+                    strokeWidth="3"
+                    strokeLinejoin="round"
+                  />
+                  <ellipse cx="64" cy="64" rx="10" ry="4" fill="#FFFFFF" stroke="#1F2329" strokeWidth="3" />
+                </svg>
+              </div>
 
-              <section className="space-y-5">
-                <h3 className="font-display font-bold text-base text-black">
-                  Critères d&apos;éligibilité
-                </h3>
+              {/* Card 2: Soft Mint */}
+              <div className="relative rounded-3xl bg-[#DDF6F2] px-5 py-6 flex items-center justify-between gap-4 overflow-hidden">
+                <p className="font-display font-bold text-[19px] leading-snug text-neutral-950 max-w-[205px]">
+                  Plus de récompenses pour le contenu de qualité
+                </p>
+                <svg viewBox="0 0 92 78" className="w-[88px] h-[74px] shrink-0" aria-hidden="true">
+                  <g transform="rotate(-10 42 42)">
+                    <rect
+                      x="10"
+                      y="22"
+                      width="62"
+                      height="40"
+                      rx="6"
+                      fill="#FFFFFF"
+                      stroke="#1F2329"
+                      strokeWidth="3.5"
+                    />
+                    <path d="M36 33l16 9-16 9V33Z" fill="#1F2329" />
+                  </g>
+                  <circle cx="71" cy="24" r="14" fill="#FFFFFF" stroke="#1F2329" strokeWidth="3.5" />
+                  <circle cx="71" cy="24" r="6" fill="#1F2329" />
+                  <circle cx="71" cy="24" r="2.5" fill="#FFFFFF" />
+                </svg>
+              </div>
 
-                <ul className="space-y-5">
-                  <li className="flex items-start gap-3.5">
-                    <span className="w-6 h-6 mt-0.5 flex items-center justify-center text-black shrink-0">
-                      <User className="w-5 h-5" strokeWidth={2} />
+              {/* Card 3: Soft Lavender */}
+              <div className="relative rounded-3xl bg-[#E9E6FA] px-5 py-6 flex items-center justify-between gap-4 overflow-hidden">
+                <p className="font-display font-bold text-[19px] leading-snug text-neutral-950 max-w-[205px]">
+                  Monétiser avec d&apos;autres créateurs tendance
+                </p>
+                <svg viewBox="0 0 92 84" className="w-[86px] h-[78px] shrink-0" aria-hidden="true">
+                  <rect
+                    x="18"
+                    y="10"
+                    width="44"
+                    height="64"
+                    rx="7"
+                    transform="rotate(-8 40 42)"
+                    fill="#FFFFFF"
+                    stroke="#1F2329"
+                    strokeWidth="3.5"
+                  />
+                  <circle cx="52" cy="40" r="18" fill="#E9E6FA" stroke="#1F2329" strokeWidth="3.5" />
+                  <path
+                    d="M39 42c3-7 8-7 13 0s10 7 13 0"
+                    fill="none"
+                    stroke="#1F2329"
+                    strokeWidth="3.5"
+                    strokeLinecap="round"
+                  />
+                  <path
+                    d="M65 53l16 16"
+                    stroke="#1F2329"
+                    strokeWidth="7"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              </div>
+            </section>
+
+            {/* Requirements Section matching Screenshot 6 */}
+            <section className="space-y-5 pt-2">
+              <h2 className="font-display font-bold text-[22px] leading-tight text-black">
+                Pour rejoindre le programme, tu dois :
+              </h2>
+
+              <ul className="space-y-6">
+                <li className="flex items-center gap-3">
+                  {profile.is18Plus ? (
+                    <Check className="w-5 h-5 text-black stroke-[2.8] shrink-0" />
+                  ) : (
+                    <X className="w-5 h-5 text-neutral-400 stroke-[2.8] shrink-0" />
+                  )}
+                  <span className="text-[16px] font-semibold text-neutral-950">
+                    Avoir au moins 18 ans
+                  </span>
+                </li>
+
+                <li className="space-y-2.5">
+                  <div className="flex items-center gap-3">
+                    {profile.followersCount >= followersTarget ? (
+                      <Check className="w-5 h-5 text-black stroke-[2.8] shrink-0" />
+                    ) : (
+                      <X className="w-5 h-5 text-neutral-400 stroke-[2.8] shrink-0" />
+                    )}
+                    <span className="text-[16px] font-semibold text-neutral-950">
+                      Avoir au moins 10 000 followers
                     </span>
-                    <div className="flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-medium text-neutral-900 leading-snug">
-                          Être âgé d&apos;au moins 18 ans
-                        </span>
-                        <span className="text-xs font-semibold text-emerald-600 shrink-0">
-                          {profile.is18Plus ? 'Validé' : 'Requis'}
-                        </span>
-                      </div>
+                  </div>
+                  <div className="pl-8 flex items-center gap-3">
+                    <div className="flex-1 h-2 rounded-full bg-neutral-100 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[#FE2C55] transition-all"
+                        style={{ width: `${Math.max(followersPct, profile.followersCount > 0 ? 4 : 0)}%` }}
+                      />
                     </div>
-                  </li>
-
-                  <li className="flex items-start gap-3.5">
-                    <span className="w-6 h-6 mt-0.5 flex items-center justify-center text-black shrink-0">
-                      <Users className="w-5 h-5" strokeWidth={2} />
+                    <span className="text-[13px] font-mono-num text-neutral-500 shrink-0">
+                      {profile.followersCount.toLocaleString('fr-FR')}
                     </span>
-                    <div className="flex-1 space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-medium text-neutral-900 leading-snug">
-                          Avoir au moins 10 000 abonnés
-                        </span>
-                        <span className="text-xs font-mono-num font-bold text-neutral-700 shrink-0">
-                          {profile.followersCount.toLocaleString('fr-FR')} / 10 000
-                        </span>
-                      </div>
-                      <div className="h-1.5 w-full rounded-full bg-neutral-100 overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-black transition-all"
-                          style={{ width: `${followersPct}%` }}
-                        />
-                      </div>
-                    </div>
-                  </li>
+                  </div>
+                </li>
 
-                  <li className="flex items-start gap-3.5">
-                    <span className="w-6 h-6 mt-0.5 flex items-center justify-center text-black shrink-0">
-                      <Eye className="w-5 h-5" strokeWidth={2} />
+                <li className="space-y-2.5">
+                  <div className="flex items-start gap-3">
+                    {countedMonthlyViews >= viewsTarget ? (
+                      <Check className="w-5 h-5 mt-0.5 text-black stroke-[2.8] shrink-0" />
+                    ) : (
+                      <X className="w-5 h-5 mt-0.5 text-neutral-400 stroke-[2.8] shrink-0" />
+                    )}
+                    <span className="text-[16px] font-semibold text-neutral-950 leading-snug">
+                      Totaliser au moins 100 000 vues de vidéo lors des 30 derniers jours
                     </span>
-                    <div className="flex-1 space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-medium text-neutral-900 leading-snug">
-                          Avoir au moins 100 000 vues sur des vidéos de plus de 1 minute
-                          au cours des 30 derniers jours
-                        </span>
-                        <span className="text-xs font-mono-num font-bold text-neutral-700 shrink-0">
-                          {countedMonthlyViews.toLocaleString('fr-FR')} / 100 000
-                        </span>
-                      </div>
-                      <div className="h-1.5 w-full rounded-full bg-neutral-100 overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-black transition-all"
-                          style={{ width: `${viewsPct}%` }}
-                        />
-                      </div>
+                  </div>
+                  <div className="pl-8 flex items-center gap-3">
+                    <div className="flex-1 h-2 rounded-full bg-neutral-100 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[#FE2C55] transition-all"
+                        style={{ width: `${Math.max(viewsPct, countedMonthlyViews > 0 ? 4 : 0)}%` }}
+                      />
                     </div>
-                  </li>
-
-                  <li className="flex items-start gap-3.5">
-                    <span className="w-6 h-6 mt-0.5 flex items-center justify-center text-black shrink-0">
-                      <ShieldCheck className="w-5 h-5" strokeWidth={2} />
+                    <span className="text-[13px] font-mono-num text-neutral-500 shrink-0">
+                      {countedMonthlyViews.toLocaleString('fr-FR')}
                     </span>
-                    <div className="flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-medium text-neutral-900 leading-snug">
-                          Compte en règle et contenu original (+1 min)
-                        </span>
-                        <span className="text-xs font-semibold text-emerald-600 shrink-0">
-                          Validé
-                        </span>
-                      </div>
-                      <p className="text-xs text-neutral-500 mt-1">
-                        {eligibleVideos.length} vidéo(s) de plus de 1 min publiée(s)
-                        {shortVideosCount > 0
-                          ? ` · ${shortVideosCount} vidéo(s) de moins de 1 min (non éligibles aux récompenses)`
-                          : ''}
-                      </p>
-                    </div>
-                  </li>
-                </ul>
-              </section>
-            </div>
+                  </div>
+                </li>
+              </ul>
 
-            <div className="space-y-3 pt-4">
-              <button
-                type="button"
-                onClick={onToggleNotify}
-                className={`w-full h-13 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer ${
-                  profile.monetizationNotifyEnabled
-                    ? 'bg-neutral-800 text-white'
-                    : 'bg-black hover:bg-neutral-900 text-white'
-                }`}
-              >
-                {profile.monetizationNotifyEnabled ? (
+              <p className="text-[13px] text-neutral-500 leading-relaxed pt-2">
+                Pour plus de détails sur le Programme de Récompenses pour les
+                créateurs ou pour signaler un problème, consulte la{' '}
+                <strong className="text-neutral-900">FAQ</strong>.
+                {eligibleVideos.length > 0 && (
                   <>
-                    <Check className="w-4 h-4" />
-                    <span>Notification activée</span>
+                    {' '}
+                    ({eligibleVideos.length} vidéo{eligibleVideos.length > 1 ? 's' : ''} &gt; 1 min
+                    {shortVideosCount > 0 ? `, ${shortVideosCount} courte(s)` : ''})
                   </>
-                ) : (
-                  <span>Me prévenir dès que les critères sont atteints</span>
                 )}
-              </button>
+              </p>
+            </section>
+
+            {/* Sticky bottom pink pill */}
+            <div className="fixed inset-x-0 bottom-0 z-30 bg-white border-t border-neutral-100 px-5 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+              <div className="max-w-xl mx-auto">
+                <button
+                  type="button"
+                  onClick={onToggleNotify}
+                  className={`w-full h-13 rounded-full font-bold text-[15px] flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                    profile.monetizationNotifyEnabled
+                      ? 'bg-neutral-900 text-white'
+                      : 'bg-[#FE2C55] hover:bg-[#e8244b] text-white'
+                  }`}
+                >
+                  {profile.monetizationNotifyEnabled ? (
+                    <>
+                      <Check className="w-4 h-4" />
+                      <span>Notification activée</span>
+                    </>
+                  ) : (
+                    <span>Me prévenir quand je suis éligible</span>
+                  )}
+                </button>
+              </div>
             </div>
           </>
         ) : !profile.identityVerified ? (

@@ -39,9 +39,10 @@ import {
   UserProfile,
   VideoQualityMode,
 } from '../types/nexora';
-import { ELIGIBLE_COUNTRIES, getCountryByCode } from '../data/countriesAndPayments';
+import { getCountryByCode } from '../data/countriesAndPayments';
 import { VerifiedBadge } from './NexoraLogo';
 import { PWAInstallButton } from './PWAInstallButton';
+import { CountryPickerSheet } from './CountryPickerSheet';
 import {
   clearSmartVideoCache,
   getVideoCacheMetrics,
@@ -128,6 +129,7 @@ export function SettingsPrivacyView({
   });
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [confirmLogout, setConfirmLogout] = useState(false);
+  const [countryPickerOpen, setCountryPickerOpen] = useState(false);
 
   const isOwner = profile.role === 'owner';
   const activeCountry = getCountryByCode(profile.countryCode);
@@ -902,28 +904,34 @@ export function SettingsPrivacyView({
                 </span>
               </div>
               <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200 space-y-1.5">
-                <label className="block text-xs font-semibold text-neutral-500">
+                <span className="block text-xs font-semibold text-neutral-500">
                   Pays / Région du compte
-                </label>
-                <select
-                  value={profile.countryCode}
-                  onChange={(e) => {
-                    onChangeCountry(e.target.value as EligibleCountryCode);
-                    showToast('Région du compte mise à jour.');
-                  }}
-                  className="w-full h-10 px-3 rounded-xl border border-neutral-300 bg-white text-sm font-semibold"
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCountryPickerOpen(true)}
+                  className="w-full h-11 px-3.5 rounded-xl border border-neutral-300 bg-white text-sm font-semibold flex items-center justify-between cursor-pointer hover:bg-neutral-50"
                 >
-                  {ELIGIBLE_COUNTRIES.map((c) => (
-                    <option key={c.code} value={c.code}>
-                      {c.flag} {c.name} ({c.currency})
-                    </option>
-                  ))}
-                </select>
+                  <span>
+                    {activeCountry.flag} {activeCountry.name} ({activeCountry.currency})
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-neutral-400" />
+                </button>
               </div>
             </div>
           </div>
         </div>
       )}
+
+      <CountryPickerSheet
+        open={countryPickerOpen}
+        selectedCode={profile.countryCode}
+        onSelect={(code) => {
+          onChangeCountry(code);
+          showToast('Région du compte mise à jour.');
+        }}
+        onClose={() => setCountryPickerOpen(false)}
+      />
 
       {activeSheet === 'notifications' && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">

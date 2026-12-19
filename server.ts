@@ -137,6 +137,7 @@ interface StoredConversation {
 interface StoredOwnerAccount {
   email: string;
   displayName: string;
+  birthDate?: string;
   bio?: string;
   avatarUrl?: string;
   countryCode: EligibleCountryCode;
@@ -374,6 +375,7 @@ function enrichSessionUser(user: AuthSessionUser): AuthSessionUser {
       ...user,
       email: getAllowedOwnerEmail(),
       displayName: ownerAcct?.displayName || user.displayName,
+      birthDate: ownerAcct?.birthDate,
       bio: ownerAcct?.bio,
       avatarUrl: ownerAcct?.avatarUrl,
       countryCode: ownerAcct?.countryCode || user.countryCode,
@@ -387,6 +389,7 @@ function enrichSessionUser(user: AuthSessionUser): AuthSessionUser {
     return {
       ...user,
       displayName: stored.displayName || user.displayName,
+      birthDate: stored.birthDate,
       bio: stored.bio,
       avatarUrl: stored.avatarUrl,
       countryCode: stored.countryCode || user.countryCode,
@@ -452,8 +455,17 @@ function parseCookies(req: express.Request): Record<string, string> {
 function isSameOriginOrCustomHeader(req: express.Request): boolean {
   if (req.header('x-requested-with') === 'NEXORA') return true;
   const origin = req.header('origin');
+  if (!origin) return false;
+  const envAppUrl = process.env['APP_URL']?.trim().replace(/\/+$/, '');
+  if (envAppUrl && envAppUrl !== 'MY_APP_URL') {
+    try {
+      if (origin === new URL(envAppUrl).origin) return true;
+    } catch {
+      // Ignore malformed APP_URL
+    }
+  }
   const host = req.header('x-forwarded-host') || req.header('host');
-  if (origin && host) {
+  if (host) {
     try {
       return new URL(origin).host === host;
     } catch {
@@ -495,9 +507,10 @@ function setSessionCookie(req: express.Request, res: express.Response, token: st
     isHttps ? 'SameSite=None' : 'SameSite=Lax',
   ];
   if (isHttps) {
-    parts.push('Secure', 'Partitioned');
+    // Unpartitioned so OAuth popup callback and preview iframe share the session cookie
+    parts.push('Secure');
   }
-  res.setHeader('Set-Cookie', parts.join('; '));
+  res.append('Set-Cookie', parts.join('; '));
 }
 
 function clearSessionCookie(req: express.Request, res: express.Response): void {
@@ -513,9 +526,9 @@ function clearSessionCookie(req: express.Request, res: express.Response): void {
     isHttps ? 'SameSite=None' : 'SameSite=Lax',
   ];
   if (isHttps) {
-    parts.push('Secure', 'Partitioned');
+    parts.push('Secure');
   }
-  res.setHeader('Set-Cookie', parts.join('; '));
+  res.append('Set-Cookie', parts.join('; '));
 }
 
 function normalizeCreatorHandle(raw?: string): string {
@@ -1029,8 +1042,8 @@ function projectThreadsForUser(selfHandle: string): MessageThread[] {
 }
 
 function getAppUrl(req: express.Request): string {
-  const envUrl = process.env.APP_URL?.trim().replace(/\/+$/, '');
-  if (envUrl && envUrl !== 'MY_APP_URL') {
+  const envUrl = process.env['APP_URL']?.trim().replace(/\/+$/, '');
+  if (envUrl && envUrl !== 'MY_APP_URL' && /^https?:\/\//i.test(envUrl)) {
     return envUrl;
   }
   const proto = req.header('x-forwarded-proto') || req.protocol || 'http';
@@ -1039,8 +1052,8 @@ function getAppUrl(req: express.Request): string {
 }
 
 function getGoogleOAuthConfig() {
-  const clientId = process.env.GOOGLE_CLIENT_ID?.trim() || '';
-  const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() || '';
+  const clientId = process.env['GOOGLE_CLIENT_ID']?.trim() || '';
+  const clientSecret = process.env['GOOGLE_CLIENT_SECRET']?.trim() || '';
   return {
     clientId,
     clientSecret,
@@ -1048,22 +1061,50 @@ function getGoogleOAuthConfig() {
   };
 }
 
-const oauthStates = new Map<
+const MAX_OAUTH_STATES = 1000;
+const MAX_OAUTH_EXCHANGE_CODES = 500;
+
+interface OAuthStateEntry {
+  nonceHash: string;
+  codeVerifier: string;
+  countryCode: EligibleCountryCode;
+  expiresAt: number;
+}
+
+interface OAuthExchangeEntry {
+  token: string;
+  user: AuthSessionUser;
+  expiresAt: number;
+}
+
+const oauthGlobalStore = globalThis as typeof globalThis & {
+  __nexoraOAuthStates?: Map<string, OAuthStateEntry>;
+  __nexoraOAuthExchangeCodes?: Map<string, OAuthExchangeEntry>;
+};
+
+const oauthStates = (oauthGlobalStore.__nexoraOAuthStates ??= new Map<string, OAuthStateEntry>());
+const oauthExchangeCodes = (oauthGlobalStore.__nexoraOAuthExchangeCodes ??= new Map<
   string,
-  { nonceHash: string; countryCode: EligibleCountryCode; expiresAt: number }
->();
-const oauthExchangeCodes = new Map<
-  string,
-  { token: string; user: AuthSessionUser; expiresAt: number }
->();
+  OAuthExchangeEntry
+>());
 
 function pruneOAuthMaps(): void {
   const now = Date.now();
   for (const [k, v] of oauthStates.entries()) {
     if (v.expiresAt < now) oauthStates.delete(k);
   }
+  while (oauthStates.size > MAX_OAUTH_STATES) {
+    const oldest = oauthStates.keys().next().value;
+    if (!oldest) break;
+    oauthStates.delete(oldest);
+  }
   for (const [k, v] of oauthExchangeCodes.entries()) {
     if (v.expiresAt < now) oauthExchangeCodes.delete(k);
+  }
+  while (oauthExchangeCodes.size > MAX_OAUTH_EXCHANGE_CODES) {
+    const oldest = oauthExchangeCodes.keys().next().value;
+    if (!oldest) break;
+    oauthExchangeCodes.delete(oldest);
   }
 }
 
@@ -1080,7 +1121,7 @@ function setOAuthNonceCookie(req: express.Request, res: express.Response, nonce:
     isHttps ? 'SameSite=None' : 'SameSite=Lax',
   ];
   if (isHttps) parts.push('Secure');
-  res.setHeader('Set-Cookie', parts.join('; '));
+  res.append('Set-Cookie', parts.join('; '));
 }
 
 function clearOAuthNonceCookie(req: express.Request, res: express.Response): void {
@@ -1108,7 +1149,7 @@ function renderOAuthCallbackHtml(
     ok
       ? { type: 'OAUTH_AUTH_SUCCESS', exchangeCode }
       : { type: 'OAUTH_AUTH_ERROR', error: errorMessage || 'Connexion Google annulée.' }
-  );
+  ).replace(/</g, '\\u003c');
   const safeText = ok
     ? 'Connexion Google réussie ! Retour à NEXORA...'
     : (errorMessage || 'Connexion Google impossible.')
@@ -1910,33 +1951,43 @@ async function createServer() {
 
   app.get('/api/auth/google/url', (req, res) => {
     const cfg = getGoogleOAuthConfig();
+    const redirectUri = `${getAppUrl(req)}/auth/callback`;
     if (!cfg.configured) {
       return res.status(503).json({
+        configured: false,
+        redirectUri,
         error:
-          'Connexion Google non configurée : ajoutez GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET dans les paramètres du serveur.',
+          'Connexion Google non configurée : ajoutez GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET dans Settings > Secrets du serveur.',
       });
     }
     pruneOAuthMaps();
     const rawCountry = req.query.countryCode as EligibleCountryCode;
     const countryCode: EligibleCountryCode = VALID_COUNTRIES.has(rawCountry) ? rawCountry : 'CI';
-    const state = crypto.randomBytes(24).toString('hex');
-    const nonce = crypto.randomBytes(24).toString('hex');
-    const nonceHash = crypto.createHash('sha256').update(nonce).digest('hex');
+    const state = crypto.randomBytes(32).toString('hex');
+    const nonce = crypto.randomBytes(32).toString('hex');
+    const codeVerifier = crypto.randomBytes(32).toString('base64url');
+    const codeChallenge = crypto
+      .createHash('sha256')
+      .update(codeVerifier, 'utf8')
+      .digest('base64url');
+    const nonceHash = crypto.createHash('sha256').update(nonce, 'utf8').digest('hex');
 
     oauthStates.set(state, {
       nonceHash,
+      codeVerifier,
       countryCode,
       expiresAt: Date.now() + 10 * 60 * 1000,
     });
     setOAuthNonceCookie(req, res, nonce);
 
-    const redirectUri = `${getAppUrl(req)}/auth/callback`;
     const params = new URLSearchParams({
       client_id: cfg.clientId,
       redirect_uri: redirectUri,
       response_type: 'code',
       scope: 'openid email profile',
       state,
+      code_challenge: codeChallenge,
+      code_challenge_method: 'S256',
       prompt: 'select_account',
       access_type: 'online',
     });
@@ -1947,6 +1998,7 @@ async function createServer() {
 
   app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
     pruneOAuthMaps();
+    syncUsersFromDisk();
     const oauthErr = typeof req.query.error === 'string' ? req.query.error : '';
     const code = typeof req.query.code === 'string' ? req.query.code : '';
     const state = typeof req.query.state === 'string' ? req.query.state : '';
@@ -1970,7 +2022,7 @@ async function createServer() {
         .send(renderOAuthCallbackHtml(false, 'Session OAuth expirée. Réessayez.'));
     }
 
-    const actualNonceHash = crypto.createHash('sha256').update(nonce).digest('hex');
+    const actualNonceHash = crypto.createHash('sha256').update(nonce, 'utf8').digest('hex');
     if (!safeEqualStrings(actualNonceHash, storedState.nonceHash)) {
       return res
         .status(403)
@@ -1985,8 +2037,9 @@ async function createServer() {
 
     const cfg = getGoogleOAuthConfig();
     if (!cfg.configured) {
+      // Never return 502/503/504 from /auth/callback (Nginx intercepts with warmup.html)
       return res
-        .status(503)
+        .status(400)
         .send(renderOAuthCallbackHtml(false, 'Identifiants Google OAuth manquants.'));
     }
 
@@ -1995,16 +2048,19 @@ async function createServer() {
       const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        signal: AbortSignal.timeout(12_000),
         body: new URLSearchParams({
           client_id: cfg.clientId,
           client_secret: cfg.clientSecret,
           code,
+          code_verifier: storedState.codeVerifier,
           redirect_uri: redirectUri,
           grant_type: 'authorization_code',
         }),
       });
       const tokenData = (await tokenRes.json().catch(() => null)) as {
         access_token?: string;
+        id_token?: string;
         error_description?: string;
       } | null;
 
@@ -2019,30 +2075,154 @@ async function createServer() {
           );
       }
 
-      const userInfoRes = await fetch('https://openidconnect.googleapis.com/v2/userinfo', {
-        headers: { Authorization: `Bearer ${tokenData.access_token}` },
-      });
-      const profileData = (await userInfoRes.json().catch(() => null)) as {
-        sub?: string;
-        email?: string;
-        email_verified?: boolean;
-        name?: string;
-        picture?: string;
-      } | null;
+      const isGoogleEmailVerified = (value: unknown): boolean =>
+        value === true || value === 'true';
 
-      const googleSub = typeof profileData?.sub === 'string' ? profileData.sub : '';
-      const email = normalizeEmail(profileData?.email);
-      if (!googleSub || !email || profileData?.email_verified === false) {
+      type GoogleProfilePayload = {
+        sub?: unknown;
+        email?: unknown;
+        email_verified?: unknown;
+        name?: unknown;
+        picture?: unknown;
+        aud?: unknown;
+        iss?: unknown;
+        exp?: unknown;
+      };
+
+      let profileData: GoogleProfilePayload | null = null;
+      let userInfoOk = false;
+
+      // Primary: Google's official OIDC v1 userinfo endpoint (v2 does not exist and returns 404)
+      try {
+        const userInfoRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+          headers: { Authorization: `Bearer ${tokenData.access_token}` },
+          signal: AbortSignal.timeout(12_000),
+        });
+        if (userInfoRes.ok) {
+          const json = (await userInfoRes.json().catch(() => null)) as GoogleProfilePayload | null;
+          if (json && typeof json === 'object') {
+            profileData = json;
+            userInfoOk = true;
+          }
+        }
+      } catch {
+        // Fall through to secondary Google endpoint / id_token verification
+      }
+
+      // Secondary fallback: Google OAuth2 v3 userinfo endpoint if v1 failed or omitted email_verified
+      if (
+        !userInfoOk ||
+        !profileData?.sub ||
+        !profileData?.email ||
+        profileData?.email_verified === undefined
+      ) {
+        try {
+          const v3Res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+            headers: { Authorization: `Bearer ${tokenData.access_token}` },
+            signal: AbortSignal.timeout(12_000),
+          });
+          if (v3Res.ok) {
+            const v3Json = (await v3Res.json().catch(() => null)) as GoogleProfilePayload | null;
+            if (v3Json && typeof v3Json === 'object') {
+              profileData = { ...v3Json, ...profileData };
+              if (profileData.email_verified === undefined && v3Json.email_verified !== undefined) {
+                profileData.email_verified = v3Json.email_verified;
+              }
+              if (!profileData.sub && v3Json.sub) profileData.sub = v3Json.sub;
+              if (!profileData.email && v3Json.email) profileData.email = v3Json.email;
+              userInfoOk = true;
+            }
+          }
+        } catch {
+          // Fall through to id_token verification
+        }
+      }
+
+      // Authoritative fallback: verify id_token claims via Google's tokeninfo endpoint
+      if (
+        tokenData.id_token &&
+        (!userInfoOk ||
+          !profileData?.sub ||
+          !profileData?.email ||
+          profileData?.email_verified === undefined)
+      ) {
+        try {
+          const tokenInfoRes = await fetch(
+            `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(
+              tokenData.id_token
+            )}`,
+            { signal: AbortSignal.timeout(12_000) }
+          );
+          if (tokenInfoRes.ok) {
+            const ti = (await tokenInfoRes.json().catch(() => null)) as GoogleProfilePayload | null;
+            const validIss =
+              ti?.iss === 'https://accounts.google.com' || ti?.iss === 'accounts.google.com';
+            const validAud = typeof ti?.aud === 'string' && safeEqualStrings(ti.aud, cfg.clientId);
+            const expSec = Number(ti?.exp);
+            const validExp = Number.isFinite(expSec) && expSec * 1000 > Date.now();
+            if (ti && validIss && validAud && validExp) {
+              profileData = {
+                sub: profileData?.sub || ti.sub,
+                email: profileData?.email || ti.email,
+                email_verified:
+                  profileData?.email_verified !== undefined
+                    ? profileData.email_verified
+                    : ti.email_verified,
+                name: profileData?.name || ti.name,
+                picture: profileData?.picture || ti.picture,
+              };
+              userInfoOk = true;
+            }
+          }
+        } catch {
+          // Handled cleanly below
+        }
+      }
+
+      if (!userInfoOk || !profileData) {
+        return res
+          .status(401)
+          .send(
+            renderOAuthCallbackHtml(
+              false,
+              'Impossible de récupérer votre profil Google. Veuillez réessayer.'
+            )
+          );
+      }
+
+      const googleSub = typeof profileData.sub === 'string' ? profileData.sub.trim() : '';
+      const email = normalizeEmail(profileData.email);
+      if (!googleSub) {
+        return res
+          .status(400)
+          .send(renderOAuthCallbackHtml(false, 'Identifiant de compte Google manquant.'));
+      }
+      if (!email) {
         return res
           .status(400)
           .send(
-            renderOAuthCallbackHtml(false, 'Adresse e-mail Google non vérifiée.')
+            renderOAuthCallbackHtml(
+              false,
+              'Aucune adresse e-mail transmise par Google. Autorisez l’accès à votre e-mail.'
+            )
+          );
+      }
+      if (!isGoogleEmailVerified(profileData.email_verified)) {
+        return res
+          .status(400)
+          .send(
+            renderOAuthCallbackHtml(
+              false,
+              'Votre adresse e-mail Google n’est pas encore vérifiée chez Google. Vérifiez-la dans votre compte Google puis réessayez.'
+            )
           );
       }
 
       const allowedOwnerEmail = getAllowedOwnerEmail();
       if (safeEqualStrings(email, allowedOwnerEmail)) {
-        const cleanAvatar = sanitizeMediaUrl(profileData?.picture);
+        const cleanAvatar = sanitizeMediaUrl(
+          typeof profileData.picture === 'string' ? profileData.picture : undefined
+        );
         const ownerDisplayName =
           cachedUsers.ownerAccount?.displayName || cachedLedger.config.ownerName || 'NEXORA';
         if (cachedUsers.ownerAccount) {
@@ -2063,6 +2243,7 @@ async function createServer() {
           avatarUrl: cachedUsers.ownerAccount?.avatarUrl || cleanAvatar,
           countryCode: cachedLedger.config.ownerCountryCode || storedState.countryCode || 'CI',
           is18Plus: true,
+          needsOnboarding: Boolean(cachedUsers.ownerAccount && !cachedUsers.ownerAccount.birthDate),
         });
         const ownerToken = signSessionToken(ownerSession);
         setSessionCookie(req, res, ownerToken);
@@ -2081,7 +2262,9 @@ async function createServer() {
           (acct.email && acct.email.toLowerCase() === email)
       );
 
-      const cleanAvatar = sanitizeMediaUrl(profileData?.picture);
+      const cleanAvatar = sanitizeMediaUrl(
+        typeof profileData.picture === 'string' ? profileData.picture : undefined
+      );
       const displayName =
         typeof profileData?.name === 'string' && profileData.name.trim()
           ? profileData.name.trim().slice(0, 80)
@@ -2126,7 +2309,9 @@ async function createServer() {
         countryCode: account.countryCode,
         email: account.email,
         phone: account.phone,
+        birthDate: account.birthDate,
         is18Plus: account.is18Plus,
+        needsOnboarding: !account.birthDate,
         isProfessional: Boolean(account.isProfessional),
         proCategory: account.proCategory || 'Créateur vidéo',
         isVerified: Boolean(account.isVerified),
@@ -2153,6 +2338,9 @@ async function createServer() {
   });
 
   app.post('/api/auth/google/exchange', (req, res) => {
+    if (!isSameOriginOrCustomHeader(req)) {
+      return res.status(403).json({ error: 'Origine non autorisée.' });
+    }
     pruneOAuthMaps();
     const exchangeCode =
       typeof req.body?.exchangeCode === 'string' ? req.body.exchangeCode.trim() : '';
@@ -2257,6 +2445,9 @@ async function createServer() {
   });
 
   app.post('/api/auth/logout', (req, res) => {
+    if (!isSameOriginOrCustomHeader(req)) {
+      return res.status(403).json({ error: 'Origine non autorisée.' });
+    }
     clearSessionCookie(req, res);
     return res.json({ ok: true });
   });
@@ -2342,10 +2533,26 @@ async function createServer() {
       monetizationNotifyEnabled = req.body.monetizationNotifyEnabled;
     }
 
+    let birthDate = authUser.birthDate;
+    if (typeof req.body?.birthDate === 'string' && req.body.birthDate.trim()) {
+      const birthCheck = isAtLeast18FromBirthDate(req.body.birthDate);
+      if (!birthCheck.valid || !birthCheck.clean) {
+        return res.status(400).json({ error: 'Date de naissance invalide.' });
+      }
+      if (!birthCheck.isAdult) {
+        return res.status(400).json({
+          error: 'Vous devez avoir au moins 18 ans pour utiliser NEXORA.',
+        });
+      }
+      birthDate = birthCheck.clean;
+    }
+
     if (authUser.role === 'creator' && cachedUsers.creators[authUser.handle]) {
       cachedUsers.creators[authUser.handle] = {
         ...cachedUsers.creators[authUser.handle],
         displayName,
+        birthDate,
+        is18Plus: birthDate ? true : cachedUsers.creators[authUser.handle].is18Plus,
         bio,
         avatarUrl,
         countryCode,
@@ -2363,6 +2570,7 @@ async function createServer() {
         cachedUsers.ownerAccount = {
           ...cachedUsers.ownerAccount,
           displayName,
+          birthDate,
           bio,
           avatarUrl,
           countryCode,
@@ -2416,6 +2624,8 @@ async function createServer() {
     const updatedUser: AuthSessionUser = {
       ...authUser,
       displayName,
+      birthDate,
+      needsOnboarding: false,
       bio,
       avatarUrl,
       countryCode,
@@ -4272,7 +4482,7 @@ async function createServer() {
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: { server: httpServer },
+        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
       },
       appType: 'spa',
     });

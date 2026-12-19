@@ -13,8 +13,10 @@ import {
   Crown,
   Eye,
   Film,
+  Flame,
   Globe,
   Heart,
+  ListVideo,
   MessageCircle,
   Music,
   Play,
@@ -24,6 +26,7 @@ import {
   Settings,
   Settings2,
   Share2,
+  Shield,
   ShieldCheck,
   ShoppingBag,
   Sparkles,
@@ -34,6 +37,7 @@ import {
   UserMinus,
   UserPlus,
   Users,
+  Video,
   Wallet,
 } from 'lucide-react';
 import DOMPurify from 'dompurify';
@@ -55,6 +59,11 @@ import {
   getCountryByCode,
 } from '../data/countriesAndPayments';
 import { NexoraAvatarCrest, VerifiedBadge } from './NexoraLogo';
+import {
+  StudioAnalyticsScreen,
+  StudioSettingsScreen,
+  StudioSubscriptionScreen,
+} from './StudioSubScreens';
 import { useBackHandler } from '../utils/backNavigation';
 
 export type StudioPanel =
@@ -63,7 +72,9 @@ export type StudioPanel =
   | 'community'
   | 'monetization'
   | 'shop'
-  | 'subscription';
+  | 'subscription'
+  | 'analytics'
+  | 'studio_settings';
 
 interface StudioViewProps {
   profile: UserProfile;
@@ -89,6 +100,7 @@ interface StudioViewProps {
   onToggleFriendHandle?: (handle: string, isFriend: boolean) => void;
   onStartChatWithPerson?: (person: CreatorDirectoryItem) => void;
   onOpenSettings?: () => void;
+  onOpenCreate?: () => void;
 }
 
 type PeriodKey = '7j' | '28j' | '60j' | 'all';
@@ -244,8 +256,10 @@ export function StudioView({
   onToggleFriendHandle,
   onStartChatWithPerson,
   onOpenSettings,
+  onOpenCreate,
 }: StudioViewProps) {
   const [studioTopTab, setStudioTopTab] = useState<'publications' | 'live'>('publications');
+  const [analyticsInitialTab, setAnalyticsInitialTab] = useState<'inspiration' | 'overview'>('overview');
   const [period, setPeriod] = useState<PeriodKey>('7j');
   const [activePanel, setActivePanel] = useState<StudioPanel>(initialPanel || 'overview');
   const [selectedVideoId, setSelectedVideoId] = useState<string | null>(initialVideoId || null);
@@ -458,6 +472,42 @@ export function StudioView({
     Math.round((profile.monthlyViewsCount / viewsTarget) * 100)
   );
 
+  if (activePanel === 'analytics') {
+    return (
+      <StudioAnalyticsScreen
+        profile={profile}
+        myVideos={myVideos}
+        creatorLedger={creatorLedger}
+        initialTab={analyticsInitialTab}
+        onBack={() => setActivePanel('overview')}
+        onSelectVideo={(id) => setSelectedVideoId(id)}
+      />
+    );
+  }
+
+  if (activePanel === 'subscription') {
+    const eligibleViews = myVideos
+      .filter((v) => v.durationSec >= 60)
+      .reduce((s, v) => s + v.viewsCount, 0);
+    return (
+      <StudioSubscriptionScreen
+        profile={profile}
+        countedMonthlyViews={Math.max(profile.monthlyViewsCount, eligibleViews)}
+        onBack={() => setActivePanel('overview')}
+        onOpenUserPayModal={onOpenUserPayModal}
+      />
+    );
+  }
+
+  if (activePanel === 'studio_settings') {
+    return (
+      <StudioSettingsScreen
+        onBack={() => setActivePanel('overview')}
+        onOpenFullSettings={onOpenSettings}
+      />
+    );
+  }
+
   return (
     <div className="min-h-[calc(100dvh-64px)] bg-neutral-50 text-neutral-950 pb-28">
       {/* Studio Sticky Header matching TikTok Studio screenshot */}
@@ -486,29 +536,23 @@ export function StudioView({
                 ? 'Analyse de la vidéo'
                 : activePanel === 'shop'
                   ? 'NEXORA Shop'
-                  : activePanel === 'subscription'
-                    ? 'Abonnements Fans'
-                    : activePanel === 'content'
-                      ? 'Publications'
-                      : activePanel === 'community'
-                        ? 'Abonnés'
-                        : activePanel === 'monetization'
-                          ? 'Monétisation'
-                          : 'NEXORA Studio'}
+                  : activePanel === 'content'
+                    ? 'Publications'
+                    : activePanel === 'community'
+                      ? 'Abonnés'
+                      : activePanel === 'monetization'
+                        ? 'Monétisation'
+                        : 'NEXORA Studio'}
             </h1>
 
-            {onOpenSettings ? (
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                aria-label="Paramètres"
-                className="w-10 h-10 -mr-2 flex items-center justify-center rounded-full hover:bg-neutral-100 cursor-pointer"
-              >
-                <Settings className="w-5 h-5 text-neutral-950" />
-              </button>
-            ) : (
-              <div className="w-10" aria-hidden="true" />
-            )}
+            <button
+              type="button"
+              onClick={() => setActivePanel('studio_settings')}
+              aria-label="Paramètres Studio"
+              className="w-10 h-10 -mr-2 flex items-center justify-center rounded-full hover:bg-neutral-100 cursor-pointer"
+            >
+              <Settings className="w-5 h-5 text-neutral-950" />
+            </button>
           </div>
 
           {/* Primary Underline Tabs: Publications | LIVE */}
@@ -542,8 +586,7 @@ export function StudioView({
           {/* Secondary Sub-nav when inside sub-panels */}
           {!selectedVideo &&
             activePanel !== 'overview' &&
-            activePanel !== 'shop' &&
-            activePanel !== 'subscription' && (
+            activePanel !== 'shop' && (
               <nav
                 aria-label="Navigation Studio"
                 className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-2.5"
@@ -1055,6 +1098,134 @@ export function StudioView({
                   >
                     Plus de façons d&apos;être payé(e)
                   </button>
+                </section>
+
+                {/* More Tools + Creator Academy matching Screenshot 5 */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAnalyticsInitialTab('inspiration');
+                    setActivePanel('analytics');
+                  }}
+                  className="w-full h-11 rounded-2xl bg-[#EBEBEC] hover:bg-neutral-200 text-neutral-950 text-[14px] font-bold cursor-pointer"
+                >
+                  Plus de sources d&apos;inspiration
+                </button>
+
+                <section className="bg-white rounded-3xl p-4 sm:p-5 border border-neutral-100 space-y-3.5">
+                  <h2 className="font-display font-bold text-[18px] text-neutral-950">
+                    Plus d&apos;outils
+                  </h2>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {[
+                      {
+                        label: 'Vérification du compte',
+                        icon: UserCheck,
+                        onClick: onOpenRewards,
+                      },
+                      {
+                        label: 'Avantages du compte Pro',
+                        icon: Shield,
+                        onClick: () => setActivePanel('monetization'),
+                      },
+                      {
+                        label: 'Promouvoir',
+                        icon: Flame,
+                        onClick: () => onOpenUserPayModal('ads'),
+                      },
+                      {
+                        label: 'Avantages',
+                        icon: Award,
+                        onClick: onOpenRewards,
+                      },
+                      {
+                        label: 'Liste de lecture',
+                        icon: ListVideo,
+                        onClick: () => setActivePanel('content'),
+                      },
+                      {
+                        label: 'Analytique',
+                        icon: BarChart3,
+                        onClick: () => {
+                          setAnalyticsInitialTab('overview');
+                          setActivePanel('analytics');
+                        },
+                      },
+                    ].map((tool) => {
+                      const ToolIcon = tool.icon;
+                      return (
+                        <button
+                          key={tool.label}
+                          type="button"
+                          onClick={tool.onClick}
+                          className="h-12 px-3 rounded-xl border border-neutral-200/90 hover:bg-neutral-50 flex items-center gap-2.5 text-left cursor-pointer"
+                        >
+                          <ToolIcon className="w-5 h-5 text-neutral-950 shrink-0" />
+                          <span className="text-[13px] font-semibold text-neutral-950 truncate">
+                            {tool.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                <section className="bg-white rounded-3xl p-4 sm:p-5 border border-neutral-100 space-y-3.5">
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-display font-bold text-[18px] text-neutral-950">
+                      Académie des créateurs
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAnalyticsInitialTab('inspiration');
+                        setActivePanel('analytics');
+                      }}
+                      aria-label="Voir tout"
+                      className="text-neutral-500 hover:text-black cursor-pointer"
+                    >
+                      <ChevronRight className="w-5 h-5" />
+                    </button>
+                  </div>
+                  <div className="flex items-stretch gap-3 overflow-x-auto no-scrollbar pb-1">
+                    {[
+                      {
+                        title: 'Créer des vidéos +1 min',
+                        sub: 'Guide complet',
+                        bg: 'bg-gradient-to-br from-[#FE2C55] to-[#ff7e96]',
+                      },
+                      {
+                        title: "L'Espace créateur",
+                        sub: 'Optimiser sa portée',
+                        bg: 'bg-gradient-to-br from-[#161823] to-[#31364d]',
+                      },
+                      {
+                        title: 'Programme Récompenses',
+                        sub: 'Critères & paiements',
+                        bg: 'bg-gradient-to-br from-[#0ea5e9] to-[#20D5EC]',
+                      },
+                    ].map((card) => (
+                      <button
+                        key={card.title}
+                        type="button"
+                        onClick={() => {
+                          setAnalyticsInitialTab('inspiration');
+                          setActivePanel('analytics');
+                        }}
+                        className="w-40 shrink-0 text-left space-y-2 cursor-pointer"
+                      >
+                        <div className={`h-44 rounded-2xl ${card.bg} p-3 flex flex-col justify-between text-white`}>
+                          <span className="self-end px-2 py-0.5 rounded bg-black/45 text-[10px] font-bold">
+                            Guide
+                          </span>
+                          <div className="text-[11px] font-semibold opacity-90">{card.sub}</div>
+                        </div>
+                        <div className="text-[13.5px] font-bold text-neutral-950 leading-snug">
+                          {card.title}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
                 </section>
 
                 <section className="bg-white rounded-2xl border border-neutral-200 p-4 sm:p-5 space-y-5">
@@ -2164,6 +2335,22 @@ export function StudioView({
           </div>
         )}
       </div>
+
+      {/* Sticky Bottom Pink Pill: Commencer à créer (matching Screenshot 5) */}
+      {!selectedVideo && activePanel === 'overview' && onOpenCreate && (
+        <div className="fixed inset-x-0 bottom-[64px] md:bottom-0 z-20 pointer-events-none px-5 pb-3 pt-2">
+          <div className="max-w-xl mx-auto flex justify-center">
+            <button
+              type="button"
+              onClick={onOpenCreate}
+              className="pointer-events-auto w-full h-12 rounded-full bg-[#FE2C55] hover:bg-[#e8244b] text-white font-bold text-[15px] inline-flex items-center justify-center gap-2 shadow-lg cursor-pointer"
+            >
+              <Video className="w-5 h-5 fill-white" />
+              <span>Commencer à créer</span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

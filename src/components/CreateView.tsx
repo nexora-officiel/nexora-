@@ -1,10 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowUpCircle,
   AtSign,
   Camera,
   Check,
   ChevronDown,
   ChevronLeft,
+  ChevronRight,
+  Clapperboard,
   Columns2,
   Crop,
   Download,
@@ -17,14 +20,17 @@ import {
   LayoutTemplate,
   Loader2,
   Lock,
+  MapPin,
   Mic,
   Music,
   Plus,
+  PlusSquare,
   Radio,
   RefreshCw,
   Scissors,
   Send,
   Settings,
+  Share2,
   SlidersHorizontal,
   Smile,
   Sparkles,
@@ -247,6 +253,10 @@ export function CreateView({
   const [effectsTrayOpen, setEffectsTrayOpen] = useState(false);
   const [stickersTrayOpen, setStickersTrayOpen] = useState(false);
   const [publishSheetOpen, setPublishSheetOpen] = useState(false);
+  const [publishPanel, setPublishPanel] = useState<'none' | 'cover' | 'hashtags' | 'disclosure' | 'location' | 'link' | 'visibility' | 'options' | 'share'>('none');
+  const [locationLabel, setLocationLabel] = useState('');
+  const [externalLink, setExternalLink] = useState('');
+  const [disclosureOn, setDisclosureOn] = useState(false);
   const [moreToolsOpen, setMoreToolsOpen] = useState(false);
   const [textEditorOpen, setTextEditorOpen] = useState(false);
   const [liveTitle, setLiveTitle] = useState('');
@@ -1843,248 +1853,441 @@ export function CreateView({
         </>
       )}
 
-      {/* Publish Details Sheet (Suivant -> Brouillons / Publier complet TikTok) */}
+      {/* Publish Details Screen matching Screenshot 2 */}
       {publishSheetOpen && (
-        <div className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto bg-neutral-950 border border-neutral-800 rounded-t-3xl sm:rounded-3xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="font-display font-bold text-base text-white">
-                {mode === 'STORY'
-                  ? 'Publier votre Story (24h)'
-                  : 'Finaliser la publication'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setPublishSheetOpen(false)}
-                className="w-9 h-9 rounded-full hover:bg-neutral-800 flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+        <div className="fixed inset-0 z-50 bg-white text-neutral-950 flex flex-col">
+          {/* Clean Top Bar */}
+          <header className="shrink-0 h-14 px-4 pt-[env(safe-area-inset-top)] flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => {
+                setPublishPanel('none');
+                setPublishSheetOpen(false);
+              }}
+              aria-label="Retour"
+              className="w-10 h-10 -ml-2 rounded-full hover:bg-neutral-100 flex items-center justify-center cursor-pointer"
+            >
+              <ChevronLeft className="w-7 h-7 text-neutral-950" strokeWidth={2} />
+            </button>
+            <span className="font-display font-bold text-[15px] text-neutral-950">
+              {mode === 'STORY' ? 'Publier en Story' : ''}
+            </span>
+            <div className="w-10" aria-hidden="true" />
+          </header>
 
-            <div className="flex items-center gap-3 p-3 rounded-2xl bg-neutral-900 border border-neutral-800">
-              <div className="relative w-16 h-20 rounded-xl overflow-hidden bg-black flex items-center justify-center shrink-0">
-                {activeVideoPreview ? (
-                  <video
-                    src={activeVideoPreview}
-                    muted
-                    style={{ filter: activeFilterCss }}
-                    className="w-full h-full object-cover"
-                  />
-                ) : uploadedImage ? (
-                  <img
-                    src={uploadedImage}
-                    alt="Aperçu"
-                    style={{ filter: activeFilterCss }}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <ImageIcon className="w-5 h-5 text-neutral-500" />
-                )}
-                <span className="absolute inset-x-0 bottom-0 py-0.5 bg-black/80 text-[9px] font-bold text-center text-white">
-                  {coverLabel}
-                </span>
-              </div>
-              <div className="min-w-0 flex-1 text-xs space-y-0.5">
-                <div className="font-bold text-white">
-                  Mode : {mode}
-                  {activeTemplate ? ` · ${activeTemplate.label}` : ''}
+          {/* Scrollable Body */}
+          <div className="flex-1 min-h-0 overflow-y-auto px-5 pb-28">
+            <div className="max-w-lg mx-auto space-y-4">
+              {/* Description + Thumbnail Preview Card */}
+              <div className="flex items-start justify-between gap-4 pt-1">
+                <div className="flex-1 min-w-0">
+                  {mode === 'STORY' ? (
+                    <textarea
+                      rows={5}
+                      value={textOverlay}
+                      onChange={(e) => setTextOverlay(e.target.value)}
+                      placeholder="Ajouter une légende à ta Story..."
+                      className="w-full resize-none bg-transparent text-[15.5px] leading-relaxed text-neutral-950 placeholder:text-neutral-400 focus:outline-none"
+                    />
+                  ) : (
+                    <textarea
+                      rows={5}
+                      value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                      placeholder="Ajouter une description..."
+                      className="w-full resize-none bg-transparent text-[15.5px] leading-relaxed text-neutral-950 placeholder:text-neutral-400 focus:outline-none"
+                    />
+                  )}
                 </div>
-                <div className="text-neutral-400 truncate">Son : {selectedSound}</div>
-                <div className="text-[#25F4EE]">
-                  {mode === 'STORY'
-                    ? `Visible 24h · Filtre : ${activeFilter.label}`
-                    : `Durée : ${durationSec}s · ${playbackSpeed}x · ${activeFilter.label}`}
-                </div>
-                {mode !== 'STORY' && (
-                  <div className="flex items-center gap-1 pt-1 overflow-x-auto no-scrollbar">
-                    {COVER_STYLES.map((cStyle) => (
-                      <button
-                        key={cStyle}
-                        type="button"
-                        onClick={() => setCoverLabel(cStyle)}
-                        className={`px-2 py-0.5 rounded-md text-[10px] font-semibold whitespace-nowrap cursor-pointer ${
-                          coverLabel === cStyle
-                            ? 'bg-[#FE2C55] text-white'
-                            : 'bg-neutral-800 text-neutral-300'
-                        }`}
-                      >
-                        {cStyle}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
 
-            {mode === 'STORY' ? (
-              <div>
-                <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
-                  Légende de votre Story
-                </label>
-                <input
-                  type="text"
-                  value={textOverlay}
-                  onChange={(e) => setTextOverlay(e.target.value)}
-                  placeholder="Ajoutez un texte sur votre story..."
-                  className="w-full h-11 px-3.5 rounded-xl bg-neutral-900 border border-neutral-800 text-base sm:text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-[#25F4EE]"
-                />
+                {/* Vertical Preview Thumbnail with Aperçu & Modifier la couverture */}
+                <div className="relative w-[112px] h-[148px] rounded-2xl overflow-hidden bg-neutral-900 shrink-0">
+                  {activeVideoPreview ? (
+                    <video
+                      src={activeVideoPreview}
+                      muted
+                      style={{ filter: activeFilterCss }}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : uploadedImage ? (
+                    <img
+                      src={uploadedImage}
+                      alt="Aperçu"
+                      style={{ filter: activeFilterCss }}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center">
+                      <ImageIcon className="w-6 h-6 text-neutral-500" />
+                    </div>
+                  )}
+                  <span className="absolute top-2 left-2.5 text-[11px] font-semibold text-white drop-shadow">
+                    Aperçu
+                  </span>
+                  {mode !== 'STORY' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPublishPanel((p) => (p === 'cover' ? 'none' : 'cover'))
+                      }
+                      className="absolute inset-x-1.5 bottom-1.5 py-1.5 px-1.5 rounded-xl bg-black/65 text-white text-[10.5px] font-semibold leading-tight text-center cursor-pointer"
+                    >
+                      Modifier la couverture
+                    </button>
+                  )}
+                </div>
               </div>
-            ) : (
-              <>
-                <div className="space-y-2">
-                  <label className="block text-xs font-semibold text-neutral-300">
-                    Description, Hashtags &amp; Mentions
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    placeholder="Décrivez votre vidéo... #NEXORA"
-                    className="w-full p-3.5 rounded-xl bg-neutral-900 border border-neutral-800 text-base sm:text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-[#FE2C55]"
-                  />
-                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+
+              {/* Cover Picker Panel */}
+              {mode !== 'STORY' && publishPanel === 'cover' && (
+                <div className="p-3 rounded-2xl bg-[#F5F5F5] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                  {COVER_STYLES.map((cStyle) => (
+                    <button
+                      key={cStyle}
+                      type="button"
+                      onClick={() => {
+                        setCoverLabel(cStyle);
+                        setPublishPanel('none');
+                      }}
+                      className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                        coverLabel === cStyle
+                          ? 'bg-black text-white'
+                          : 'bg-white text-neutral-800 border border-neutral-200'
+                      }`}
+                    >
+                      {cStyle}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Quick # Hashtags / @ Mention Chips */}
+              {mode !== 'STORY' && (
+                <div className="space-y-2.5 pb-2 border-b border-neutral-100">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPublishPanel((p) => (p === 'hashtags' ? 'none' : 'hashtags'))
+                      }
+                      className="h-9 px-3.5 rounded-lg bg-[#F1F1F2] hover:bg-neutral-200 text-neutral-950 text-[13.5px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Hash className="w-4 h-4" />
+                      <span>Hashtags</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() =>
                         setDescription((prev) =>
-                          prev.endsWith(' ') || prev === '' ? `${prev}@nexora ` : `${prev} @nexora `
+                          prev.endsWith(' ') || prev === '' ? `${prev}@` : `${prev} @`
                         )
                       }
-                      className="px-2.5 py-1 rounded-lg bg-neutral-900 border border-neutral-700 text-[11px] font-bold text-[#25F4EE] inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                      className="h-9 px-3.5 rounded-lg bg-[#F1F1F2] hover:bg-neutral-200 text-neutral-950 text-[13.5px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                     >
-                      <AtSign className="w-3 h-3" />
-                      <span>Mentionner</span>
+                      <AtSign className="w-4 h-4" />
+                      <span>Mention</span>
                     </button>
-                    {PUBLISH_HASHTAGS.map((tag) => (
-                      <button
-                        key={tag}
-                        type="button"
-                        onClick={() =>
-                          setDescription((prev) =>
-                            prev.includes(tag)
-                              ? prev
-                              : prev.trim()
-                                ? `${prev.trim()} ${tag}`
-                                : tag
-                          )
-                        }
-                        className="px-2.5 py-1 rounded-lg bg-neutral-900 border border-neutral-800 hover:border-neutral-600 text-[11px] font-semibold text-neutral-200 inline-flex items-center gap-0.5 shrink-0 cursor-pointer"
-                      >
-                        <Hash className="w-3 h-3 text-[#FE2C55]" />
-                        <span>{tag.slice(1)}</span>
-                      </button>
-                    ))}
                   </div>
-                </div>
 
-                {/* Audience selector */}
-                <div className="space-y-1.5">
-                  <span className="block text-xs font-semibold text-neutral-300">
-                    Qui peut regarder cette vidéo
-                  </span>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {[
-                      { id: 'everyone' as const, label: 'Tout le monde', icon: Globe },
-                      { id: 'friends' as const, label: 'Amis', icon: Users },
-                      { id: 'private' as const, label: 'Moi seul', icon: Lock },
-                    ].map((opt) => {
-                      const Icon = opt.icon;
-                      const active = visibility === opt.id;
-                      return (
+                  {publishPanel === 'hashtags' && (
+                    <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                      {PUBLISH_HASHTAGS.map((tag) => (
                         <button
-                          key={opt.id}
+                          key={tag}
                           type="button"
-                          onClick={() => setVisibility(opt.id)}
-                          className={`h-10 rounded-xl border text-[11px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
-                            active
-                              ? 'bg-[#FE2C55] border-[#FE2C55] text-white'
-                              : 'bg-neutral-900 border-neutral-800 text-neutral-300'
-                          }`}
+                          onClick={() =>
+                            setDescription((prev) =>
+                              prev.includes(tag)
+                                ? prev
+                                : prev.trim()
+                                  ? `${prev.trim()} ${tag}`
+                                  : tag
+                            )
+                          }
+                          className="px-3 py-1 rounded-full bg-neutral-100 hover:bg-neutral-200 text-xs font-semibold text-neutral-800 cursor-pointer"
                         >
-                          <Icon className="w-3.5 h-3.5" />
-                          <span>{opt.label}</span>
+                          {tag}
                         </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* TikTok Publishing Permissions & Options */}
-                <div className="rounded-2xl bg-neutral-900 border border-neutral-800 divide-y divide-neutral-800/80">
-                  <label className="flex items-center justify-between p-3 cursor-pointer">
-                    <span className="text-xs font-semibold text-white">
-                      Autoriser les commentaires
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={allowComments}
-                      onChange={(e) => setAllowComments(e.target.checked)}
-                      className="w-4 h-4 accent-[#FE2C55]"
-                    />
-                  </label>
-                  <label className="flex items-center justify-between p-3 cursor-pointer">
-                    <span className="text-xs font-semibold text-white">
-                      Autoriser le Duo
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={allowDuet}
-                      onChange={(e) => setAllowDuet(e.target.checked)}
-                      className="w-4 h-4 accent-[#FE2C55]"
-                    />
-                  </label>
-                  <label className="flex items-center justify-between p-3 cursor-pointer">
-                    <span className="text-xs font-semibold text-white">
-                      Autoriser le Collage
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={allowStitch}
-                      onChange={(e) => setAllowStitch(e.target.checked)}
-                      className="w-4 h-4 accent-[#FE2C55]"
-                    />
-                  </label>
-                  <label className="flex items-center justify-between p-3 cursor-pointer">
-                    <span className="text-xs font-semibold text-white inline-flex items-center gap-1.5">
-                      <Download className="w-3.5 h-3.5 text-[#25F4EE]" />
-                      <span>Enregistrer sur l’appareil</span>
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={saveToDevice}
-                      onChange={(e) => setSaveToDevice(e.target.checked)}
-                      className="w-4 h-4 accent-[#25F4EE]"
-                    />
-                  </label>
-                  <label className="flex items-center justify-between p-3 cursor-pointer">
-                    <div>
-                      <div className="text-xs font-semibold text-white">
-                        Format long (&gt; 1 minute)
-                      </div>
-                      <div className="text-[10px] text-neutral-400">
-                        Éligible au Programme de récompenses NEXORA Studio
-                      </div>
+                      ))}
                     </div>
-                    <input
-                      type="checkbox"
-                      checked={durationSec >= 60}
-                      onChange={(e) => setDurationSec(e.target.checked ? 68 : 28)}
-                      className="w-4 h-4 accent-[#FE2C55]"
-                    />
-                  </label>
+                  )}
                 </div>
-              </>
-            )}
+              )}
 
-            <div className={`grid ${mode === 'STORY' ? 'grid-cols-1' : 'grid-cols-2'} gap-3 pt-1`}>
+              {/* Settings Rows List matching Screenshot 2 */}
+              {mode !== 'STORY' && (
+                <div className="divide-y divide-neutral-100">
+                  {/* Row 1: Divulgation de contenu */}
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPublishPanel((p) => (p === 'disclosure' ? 'none' : 'disclosure'))
+                      }
+                      className="w-full py-4 flex items-center justify-between gap-3 text-left cursor-pointer"
+                    >
+                      <span className="flex items-center gap-3.5">
+                        <Clapperboard className="w-5 h-5 text-neutral-950 shrink-0" />
+                        <span className="text-[15.5px] font-semibold text-neutral-950">
+                          Divulgation de contenu et publicités
+                        </span>
+                      </span>
+                      <ChevronRight className="w-4.5 h-4.5 text-neutral-400 shrink-0" />
+                    </button>
+                    {publishPanel === 'disclosure' && (
+                      <label className="mb-3 px-3 py-2.5 rounded-xl bg-[#F5F5F5] flex items-center justify-between cursor-pointer">
+                        <span className="text-xs font-medium text-neutral-800">
+                          Contenu sponsorisé ou commercial
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={disclosureOn}
+                          onChange={(e) => setDisclosureOn(e.target.checked)}
+                          className="w-4 h-4 accent-[#FE2C55]"
+                        />
+                      </label>
+                    )}
+                  </div>
+
+                  {/* Row 2: Localisation */}
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPublishPanel((p) => (p === 'location' ? 'none' : 'location'))
+                      }
+                      className="w-full py-4 flex items-center justify-between gap-3 text-left cursor-pointer"
+                    >
+                      <span className="flex items-start gap-3.5">
+                        <MapPin className="w-5 h-5 text-neutral-950 mt-0.5 shrink-0" />
+                        <span>
+                          <span className="block text-[15.5px] font-semibold text-neutral-950">
+                            Localisation
+                          </span>
+                          <span className="block text-[13px] text-neutral-500 mt-0.5">
+                            {locationLabel.trim() || 'Activer la position'}
+                          </span>
+                        </span>
+                      </span>
+                      <ChevronRight className="w-4.5 h-4.5 text-neutral-400 shrink-0" />
+                    </button>
+                    {publishPanel === 'location' && (
+                      <div className="mb-3">
+                        <input
+                          type="text"
+                          value={locationLabel}
+                          onChange={(e) => setLocationLabel(e.target.value)}
+                          placeholder="Ville ou lieu (ex: Abidjan)"
+                          className="w-full h-10 px-3.5 rounded-xl bg-[#F5F5F5] text-sm text-neutral-950 focus:outline-none"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Row 3: Ajouter un lien */}
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPublishPanel((p) => (p === 'link' ? 'none' : 'link'))
+                      }
+                      className="w-full py-4 flex items-center justify-between gap-3 text-left cursor-pointer"
+                    >
+                      <span className="flex items-center gap-3.5">
+                        <PlusSquare className="w-5 h-5 text-neutral-950 shrink-0" />
+                        <span className="text-[15.5px] font-semibold text-neutral-950 truncate">
+                          {externalLink.trim() ? externalLink : 'Ajouter un lien'}
+                        </span>
+                      </span>
+                      <ChevronRight className="w-4.5 h-4.5 text-neutral-400 shrink-0" />
+                    </button>
+                    {publishPanel === 'link' && (
+                      <div className="mb-3">
+                        <input
+                          type="url"
+                          value={externalLink}
+                          onChange={(e) => setExternalLink(e.target.value)}
+                          placeholder="https://..."
+                          className="w-full h-10 px-3.5 rounded-xl bg-[#F5F5F5] text-sm text-neutral-950 focus:outline-none"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Row 4: Visibilité */}
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPublishPanel((p) => (p === 'visibility' ? 'none' : 'visibility'))
+                      }
+                      className="w-full py-4 flex items-center justify-between gap-3 text-left cursor-pointer"
+                    >
+                      <span className="flex items-center gap-3.5">
+                        {visibility === 'everyone' ? (
+                          <Globe className="w-5 h-5 text-neutral-950 shrink-0" />
+                        ) : visibility === 'friends' ? (
+                          <Users className="w-5 h-5 text-neutral-950 shrink-0" />
+                        ) : (
+                          <Lock className="w-5 h-5 text-neutral-950 shrink-0" />
+                        )}
+                        <span className="text-[15.5px] font-semibold text-neutral-950">
+                          {visibility === 'everyone'
+                            ? 'Tout le monde peut voir cette publication'
+                            : visibility === 'friends'
+                              ? 'Tes amis peuvent voir cette publication'
+                              : 'Moi seul peut voir cette publication'}
+                        </span>
+                      </span>
+                      <ChevronRight className="w-4.5 h-4.5 text-neutral-400 shrink-0" />
+                    </button>
+                    {publishPanel === 'visibility' && (
+                      <div className="mb-3 grid grid-cols-3 gap-2">
+                        {[
+                          { id: 'everyone' as const, label: 'Tout le monde', icon: Globe },
+                          { id: 'friends' as const, label: 'Amis', icon: Users },
+                          { id: 'private' as const, label: 'Moi seul', icon: Lock },
+                        ].map((opt) => {
+                          const Icon = opt.icon;
+                          const active = visibility === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => {
+                                setVisibility(opt.id);
+                                setPublishPanel('none');
+                              }}
+                              className={`h-10 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                                active
+                                  ? 'bg-black text-white'
+                                  : 'bg-[#F5F5F5] text-neutral-800'
+                              }`}
+                            >
+                              <Icon className="w-3.5 h-3.5" />
+                              <span>{opt.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Row 5: Plus d'options */}
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPublishPanel((p) => (p === 'options' ? 'none' : 'options'))
+                      }
+                      className="w-full py-4 flex items-center justify-between gap-3 text-left cursor-pointer"
+                    >
+                      <span className="flex items-center gap-3.5">
+                        <Settings className="w-5 h-5 text-neutral-950 shrink-0" />
+                        <span className="text-[15.5px] font-semibold text-neutral-950">
+                          Plus d&apos;options
+                        </span>
+                      </span>
+                      <ChevronRight className="w-4.5 h-4.5 text-neutral-400 shrink-0" />
+                    </button>
+                    {publishPanel === 'options' && (
+                      <div className="mb-3 rounded-2xl bg-[#F5F5F5] divide-y divide-neutral-200/70">
+                        <label className="flex items-center justify-between px-4 py-3 cursor-pointer">
+                          <span className="text-xs font-semibold text-neutral-900">
+                            Autoriser les commentaires
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={allowComments}
+                            onChange={(e) => setAllowComments(e.target.checked)}
+                            className="w-4 h-4 accent-[#FE2C55]"
+                          />
+                        </label>
+                        <label className="flex items-center justify-between px-4 py-3 cursor-pointer">
+                          <span className="text-xs font-semibold text-neutral-900">
+                            Autoriser le Duo
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={allowDuet}
+                            onChange={(e) => setAllowDuet(e.target.checked)}
+                            className="w-4 h-4 accent-[#FE2C55]"
+                          />
+                        </label>
+                        <label className="flex items-center justify-between px-4 py-3 cursor-pointer">
+                          <span className="text-xs font-semibold text-neutral-900">
+                            Autoriser le Collage
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={allowStitch}
+                            onChange={(e) => setAllowStitch(e.target.checked)}
+                            className="w-4 h-4 accent-[#FE2C55]"
+                          />
+                        </label>
+                        <label className="flex items-center justify-between px-4 py-3 cursor-pointer">
+                          <span className="text-xs font-semibold text-neutral-900 inline-flex items-center gap-1.5">
+                            <Download className="w-3.5 h-3.5 text-[#0ea5e9]" />
+                            <span>Enregistrer sur l’appareil</span>
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={saveToDevice}
+                            onChange={(e) => setSaveToDevice(e.target.checked)}
+                            className="w-4 h-4 accent-[#20D5EC]"
+                          />
+                        </label>
+                        <label className="flex items-center justify-between px-4 py-3 cursor-pointer">
+                          <div>
+                            <div className="text-xs font-semibold text-neutral-900">
+                              Format long (&gt; 1 minute)
+                            </div>
+                            <div className="text-[10.5px] text-neutral-500">
+                              Éligible au Programme de récompenses NEXORA Studio
+                            </div>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={durationSec >= 60}
+                            onChange={(e) => setDurationSec(e.target.checked ? 68 : 28)}
+                            className="w-4 h-4 accent-[#FE2C55]"
+                          />
+                        </label>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Row 6: Partager sur */}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPublishPanel((p) => (p === 'share' ? 'none' : 'share'))
+                    }
+                    className="w-full py-4 flex items-center justify-between gap-3 text-left cursor-pointer"
+                  >
+                    <span className="flex items-center gap-3.5">
+                      <Share2 className="w-5 h-5 text-neutral-950 shrink-0" />
+                      <span className="text-[15.5px] font-semibold text-neutral-950">
+                        Partager sur
+                      </span>
+                    </span>
+                    <ChevronRight className="w-4.5 h-4.5 text-neutral-400 shrink-0" />
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Sticky Bottom Dual Pills: Brouillons | Publier */}
+          <div className="shrink-0 bg-white border-t border-neutral-100 px-5 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+            <div className={`max-w-lg mx-auto grid ${mode === 'STORY' ? 'grid-cols-1' : 'grid-cols-2'} gap-3`}>
               {mode !== 'STORY' && (
                 <button
                   type="button"
                   onClick={handleSaveDraftClick}
-                  className="h-12 rounded-xl bg-neutral-900 border border-neutral-700 hover:bg-neutral-800 text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  className="h-13 rounded-full bg-[#F1F1F2] hover:bg-neutral-200 text-neutral-950 text-[15px] font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <FileArchive className="w-4 h-4" />
+                  <FileArchive className="w-5 h-5" />
                   <span>Brouillons</span>
                 </button>
               )}
@@ -2093,12 +2296,12 @@ export function CreateView({
                 type="button"
                 disabled={uploadingMedia || publishing}
                 onClick={() => void handlePublishClick()}
-                className="h-12 rounded-xl bg-[#FE2C55] hover:bg-[#e8244b] disabled:opacity-50 text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                className="h-13 rounded-full bg-[#FE2C55] hover:bg-[#e8244b] disabled:opacity-50 text-white text-[15px] font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
               >
                 {publishing || uploadingMedia ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <Loader2 className="w-5 h-5 animate-spin" />
                 ) : (
-                  <Send className="w-4 h-4" />
+                  <ArrowUpCircle className="w-5 h-5" />
                 )}
                 <span>
                   {uploadingMedia

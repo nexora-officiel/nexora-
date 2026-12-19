@@ -168,7 +168,9 @@ export interface AuthSessionUser {
   countryCode: EligibleCountryCode;
   email?: string;
   phone?: string;
+  birthDate?: string;
   is18Plus: boolean;
+  needsOnboarding?: boolean;
   isProfessional?: boolean;
   proCategory?: string;
   isVerified?: boolean;

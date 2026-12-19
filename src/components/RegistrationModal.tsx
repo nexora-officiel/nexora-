@@ -1,21 +1,20 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  Calendar,
   ChevronDown,
   Eye,
   EyeOff,
-  Globe,
   HelpCircle,
   Lock,
   Mail,
   Phone,
-  ShieldCheck,
   X,
 } from 'lucide-react';
 import { EligibleCountryCode, IdentityDocType, UserRole } from '../types/nexora';
-import { ELIGIBLE_COUNTRIES, getCountryByCode } from '../data/countriesAndPayments';
+import { getCountryByCode } from '../data/countriesAndPayments';
 import { NexoraAvatarCrest, NexoraWordmark } from './NexoraLogo';
+import { BirthdayCakeIllustration, BirthdayWheelPicker } from './BirthdayWheelPicker';
+import { CountryPickerSheet } from './CountryPickerSheet';
 import { apiFetch, setAuthToken } from '../utils/apiClient';
 import { useBackHandler } from '../utils/backNavigation';
 
@@ -46,33 +45,70 @@ interface RegistrationModalProps {
   }) => void;
 }
 
-type AuthScreen = 'landing' | 'phone_login' | 'email_login' | 'register' | 'owner';
+type AuthScreen =
+  | 'landing'
+  | 'phone_login'
+  | 'email_login'
+  | 'onboard_birthday'
+  | 'onboard_name'
+  | 'register'
+  | 'owner';
 
 const LAST_AUTH_STORAGE_KEY = 'nexora_last_auth_method';
 
-const REGION_FILTERS = [
-  { id: 'ALL', label: 'Toutes régions' },
-  { id: 'Afrique de l’Ouest', label: 'Afrique de l’Ouest' },
-  { id: 'Afrique Centrale', label: 'Afrique Centrale' },
-  { id: 'Afrique du Nord', label: 'Afrique du Nord' },
-  { id: 'Europe', label: 'Europe' },
-  { id: 'AMERICAS', label: 'Amériques' },
-] as const;
-
-const MONTHS_FR = [
-  { value: '01', label: 'Janvier' },
-  { value: '02', label: 'Février' },
-  { value: '03', label: 'Mars' },
-  { value: '04', label: 'Avril' },
-  { value: '05', label: 'Mai' },
-  { value: '06', label: 'Juin' },
-  { value: '07', label: 'Juillet' },
-  { value: '08', label: 'Août' },
-  { value: '09', label: 'Septembre' },
-  { value: '10', label: 'Octobre' },
-  { value: '11', label: 'Novembre' },
-  { value: '12', label: 'Décembre' },
+const MONTHS_FR_DISPLAY = [
+  'janv.',
+  'févr.',
+  'mars',
+  'avr.',
+  'mai',
+  'juin',
+  'juil.',
+  'août',
+  'sept.',
+  'oct.',
+  'nov.',
+  'déc.',
 ];
+
+interface PendingGoogleAuth {
+  token: string;
+  user: {
+    role: UserRole;
+    displayName: string;
+    handle: string;
+    bio?: string;
+    avatarUrl?: string;
+    countryCode: EligibleCountryCode;
+    email?: string;
+    phone?: string;
+    birthDate?: string;
+    is18Plus: boolean;
+    needsOnboarding?: boolean;
+    isProfessional?: boolean;
+    proCategory?: string;
+    isVerified?: boolean;
+    identityVerified?: boolean;
+    identityDocType?: IdentityDocType;
+    identityVerifiedAt?: string;
+    monetizationNotifyEnabled?: boolean;
+  };
+}
+
+function getTodayDateParts() {
+  const now = new Date();
+  return {
+    day: String(now.getDate()).padStart(2, '0'),
+    month: String(now.getMonth() + 1).padStart(2, '0'),
+    year: String(now.getFullYear()),
+  };
+}
+
+function formatFrenchBirthDate(yearStr: string, monthStr: string, dayStr: string): string {
+  const monthIdx = Math.max(0, Math.min(11, Number(monthStr) - 1));
+  const dayNum = Number(dayStr) || 1;
+  return `${dayNum} ${MONTHS_FR_DISPLAY[monthIdx]} ${yearStr}`;
+}
 
 function computeAgeFromParts(yearStr: string, monthStr: string, dayStr: string): number {
   const year = Number(yearStr);
@@ -86,15 +122,6 @@ function computeAgeFromParts(yearStr: string, monthStr: string, dayStr: string):
     age -= 1;
   }
   return age;
-}
-
-function suggestHandleFromName(name: string): string {
-  const cleaned = name
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9._]/g, '');
-  return cleaned.length >= 2 ? `@${cleaned.slice(0, 22)}` : '@moncompte';
 }
 
 function formatNormalizedPhone(raw: string, dialCode: string): string {
@@ -112,7 +139,6 @@ function formatNormalizedPhone(raw: string, dialCode: string): string {
 
 export function RegistrationModal({
   initialDisplayName,
-  initialHandle,
   initialCountry,
   allowClose = false,
   onClose,
@@ -120,32 +146,34 @@ export function RegistrationModal({
 }: RegistrationModalProps) {
   const [screen, setScreen] = useState<AuthScreen>('landing');
   const [regMethod, setRegMethod] = useState<'email' | 'phone'>('email');
+  const [pendingGoogleAuth, setPendingGoogleAuth] = useState<PendingGoogleAuth | null>(null);
 
   const [selectedCountry, setSelectedCountry] = useState<EligibleCountryCode>(initialCountry);
-  const [regionFilter, setRegionFilter] = useState<string>('ALL');
   const [countryPickerOpen, setCountryPickerOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
 
   const [displayName, setDisplayName] = useState(
-    initialDisplayName === 'Invité' ? '' : initialDisplayName
-  );
-  const [handle, setHandle] = useState(
-    initialHandle === '@utilisateur' ? '' : initialHandle
+    initialDisplayName === 'Invité' ? '' : initialDisplayName.slice(0, 30)
   );
   const [email, setEmail] = useState('');
   const [phoneInput, setPhoneInput] = useState('');
   const [loginIdentifier, setLoginIdentifier] = useState('');
 
-  const [birthDay, setBirthDay] = useState('15');
-  const [birthMonth, setBirthMonth] = useState('06');
-  const [birthYear, setBirthYear] = useState('2000');
+  const initialDate = useMemo(() => getTodayDateParts(), []);
+  const [birthDay, setBirthDay] = useState(initialDate.day);
+  const [birthMonth, setBirthMonth] = useState(initialDate.month);
+  const [birthYear, setBirthYear] = useState(initialDate.year);
+  const [hasPickedBirthday, setHasPickedBirthday] = useState(false);
 
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [ownerEmail, setOwnerEmail] = useState('');
   const [ownerClaimed, setOwnerClaimed] = useState<boolean | null>(null);
   const [googleConfigured, setGoogleConfigured] = useState<boolean | null>(null);
+  const [googleRedirectUri, setGoogleRedirectUri] = useState<string>('');
   const [googleBusy, setGoogleBusy] = useState(false);
+  const popupRef = useRef<Window | null>(null);
+  const closeWatcherRef = useRef<number | null>(null);
   const [lastAuthMethod, setLastAuthMethod] = useState<string>(() => {
     try {
       return localStorage.getItem(LAST_AUTH_STORAGE_KEY) || '';
@@ -157,42 +185,50 @@ export function RegistrationModal({
   const [infoMsg, setInfoMsg] = useState('');
   const [verifying, setVerifying] = useState(false);
 
-  useBackHandler(countryPickerOpen, () => setCountryPickerOpen(false));
-  useBackHandler(helpOpen, () => setHelpOpen(false));
-  useBackHandler(screen !== 'landing', () => {
+  const handleGoBack = useCallback(() => {
     setErrorMsg('');
     setInfoMsg('');
-    setScreen('landing');
-  });
+    if (screen === 'register') {
+      setScreen('onboard_name');
+    } else if (screen === 'onboard_name') {
+      setScreen('onboard_birthday');
+    } else if (screen === 'onboard_birthday') {
+      setPendingGoogleAuth(null);
+      setScreen('landing');
+    } else {
+      setScreen('landing');
+    }
+  }, [screen]);
+
+  useBackHandler(countryPickerOpen, () => setCountryPickerOpen(false));
+  useBackHandler(helpOpen, () => setHelpOpen(false));
+  useBackHandler(screen !== 'landing', handleGoBack);
 
   const activeCountry = useMemo(
     () => getCountryByCode(selectedCountry),
     [selectedCountry]
   );
 
-  const filteredCountries = useMemo(() => {
-    if (regionFilter === 'ALL') return ELIGIBLE_COUNTRIES;
-    if (regionFilter === 'AMERICAS') {
-      return ELIGIBLE_COUNTRIES.filter(
-        (c) => c.region === 'Amérique du Nord' || c.region === 'Amérique du Sud'
-      );
-    }
-    return ELIGIBLE_COUNTRIES.filter((c) => c.region === regionFilter);
-  }, [regionFilter]);
-
-  const birthYears = useMemo(() => {
-    const currentYear = new Date().getFullYear();
-    const list: number[] = [];
-    for (let y = currentYear - 13; y >= 1945; y -= 1) {
-      list.push(y);
-    }
-    return list;
-  }, []);
-
   const computedAge = useMemo(
     () => computeAgeFromParts(birthYear, birthMonth, birthDay),
     [birthYear, birthMonth, birthDay]
   );
+
+  const startSignupFlow = useCallback((method: 'email' | 'phone', prefillEmail?: string) => {
+    const today = getTodayDateParts();
+    setErrorMsg('');
+    setInfoMsg('');
+    setPassword('');
+    setPendingGoogleAuth(null);
+    setRegMethod(method);
+    if (prefillEmail) setEmail(prefillEmail);
+    setDisplayName('');
+    setBirthDay(today.day);
+    setBirthMonth(today.month);
+    setBirthYear(today.year);
+    setHasPickedBirthday(false);
+    setScreen('onboard_birthday');
+  }, []);
 
   const saveLastMethod = (method: string) => {
     setLastAuthMethod(method);
@@ -216,15 +252,23 @@ export function RegistrationModal({
 
     apiFetch('/api/auth/google/status')
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { configured?: boolean } | null) => {
-        if (active && data && typeof data.configured === 'boolean') {
+      .then((data: { configured?: boolean; redirectUri?: string } | null) => {
+        if (!active || !data) return;
+        if (typeof data.configured === 'boolean') {
           setGoogleConfigured(data.configured);
+        }
+        if (typeof data.redirectUri === 'string' && data.redirectUri.trim()) {
+          setGoogleRedirectUri(data.redirectUri.trim());
         }
       })
       .catch(() => {});
 
     return () => {
       active = false;
+      if (closeWatcherRef.current !== null) {
+        window.clearInterval(closeWatcherRef.current);
+        closeWatcherRef.current = null;
+      }
     };
   }, []);
 
@@ -244,15 +288,126 @@ export function RegistrationModal({
     };
   }, [screen]);
 
+  const completeWithSession = useCallback(
+    (authData: PendingGoogleAuth) => {
+      onComplete({
+        role: authData.user.role === 'owner' ? 'owner' : 'creator',
+        displayName: authData.user.displayName,
+        handle: authData.user.handle,
+        bio: authData.user.bio,
+        avatarUrl: authData.user.avatarUrl,
+        countryCode: authData.user.countryCode,
+        email: authData.user.email,
+        phone: authData.user.phone,
+        is18Plus: authData.user.is18Plus,
+        isProfessional: Boolean(authData.user.isProfessional),
+        proCategory: authData.user.proCategory,
+        isVerified: Boolean(authData.user.isVerified),
+        identityVerified: Boolean(authData.user.identityVerified),
+        identityDocType: authData.user.identityDocType,
+        identityVerifiedAt: authData.user.identityVerifiedAt,
+        monetizationNotifyEnabled: Boolean(authData.user.monetizationNotifyEnabled),
+        token: authData.token,
+      });
+    },
+    [onComplete]
+  );
+
+  const finalizeGoogleSession = useCallback(
+    (authData: PendingGoogleAuth) => {
+      saveLastMethod('google');
+      setAuthToken(authData.token);
+      if (authData.user.needsOnboarding) {
+        const today = getTodayDateParts();
+        setErrorMsg('');
+        setInfoMsg('');
+        setPendingGoogleAuth(authData);
+        setDisplayName((authData.user.displayName || '').slice(0, 30));
+        setBirthDay(today.day);
+        setBirthMonth(today.month);
+        setBirthYear(today.year);
+        setHasPickedBirthday(false);
+        setScreen('onboard_birthday');
+        return;
+      }
+      completeWithSession(authData);
+    },
+    [completeWithSession]
+  );
+
+  const handleBirthdayContinue = () => {
+    if (!hasPickedBirthday || computedAge < 18) return;
+    setErrorMsg('');
+    setInfoMsg('');
+    setScreen('onboard_name');
+  };
+
+  const handleNameStepFinish = async (skip: boolean) => {
+    setErrorMsg('');
+    setInfoMsg('');
+    const chosenName = skip ? '' : displayName.trim().slice(0, 30);
+
+    if (pendingGoogleAuth) {
+      setVerifying(true);
+      try {
+        const finalName = chosenName || pendingGoogleAuth.user.displayName || 'Membre NEXORA';
+        const res = await apiFetch('/api/auth/profile', {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${pendingGoogleAuth.token}`,
+          },
+          body: JSON.stringify({
+            birthDate: `${birthYear}-${birthMonth}-${birthDay}`,
+            displayName: finalName,
+            countryCode: selectedCountry,
+          }),
+        });
+        const data = (await res.json().catch(() => null)) as {
+          error?: string;
+          token?: string;
+          user?: PendingGoogleAuth['user'];
+        } | null;
+        if (!res.ok || !data?.user) {
+          setErrorMsg(data?.error || 'Impossible d’enregistrer votre profil. Réessayez.');
+          return;
+        }
+        const nextToken = data.token || pendingGoogleAuth.token;
+        setAuthToken(nextToken);
+        setPendingGoogleAuth(null);
+        completeWithSession({ token: nextToken, user: data.user });
+      } catch {
+        setErrorMsg('Erreur réseau lors de l’enregistrement du profil.');
+      } finally {
+        setVerifying(false);
+      }
+      return;
+    }
+
+    if (skip) {
+      setDisplayName('');
+    } else {
+      setDisplayName(chosenName);
+    }
+    setScreen('register');
+  };
+
   useEffect(() => {
     const onOAuthMessage = async (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return;
+      if (popupRef.current && event.source && event.source !== popupRef.current) return;
       const msg = event.data as {
         type?: string;
         exchangeCode?: string;
         error?: string;
       } | null;
       if (!msg || typeof msg !== 'object') return;
+
+      if (closeWatcherRef.current !== null) {
+        window.clearInterval(closeWatcherRef.current);
+        closeWatcherRef.current = null;
+      }
+      popupRef.current = null;
 
       if (msg.type === 'OAUTH_AUTH_ERROR') {
         setGoogleBusy(false);
@@ -264,24 +419,7 @@ export function RegistrationModal({
         try {
           let authData: {
             token?: string;
-            user?: {
-              role: UserRole;
-              displayName: string;
-              handle: string;
-              bio?: string;
-              avatarUrl?: string;
-              countryCode: EligibleCountryCode;
-              email?: string;
-              phone?: string;
-              is18Plus: boolean;
-              isProfessional?: boolean;
-              proCategory?: string;
-              isVerified?: boolean;
-              identityVerified?: boolean;
-              identityDocType?: IdentityDocType;
-              identityVerifiedAt?: string;
-              monetizationNotifyEnabled?: boolean;
-            };
+            user?: Parameters<typeof finalizeGoogleSession>[0]['user'];
           } | null = null;
 
           if (msg.exchangeCode) {
@@ -310,27 +448,7 @@ export function RegistrationModal({
             return;
           }
 
-          saveLastMethod('google');
-          setAuthToken(authData.token);
-          onComplete({
-            role: authData.user.role === 'owner' ? 'owner' : 'creator',
-            displayName: authData.user.displayName,
-            handle: authData.user.handle,
-            bio: authData.user.bio,
-            avatarUrl: authData.user.avatarUrl,
-            countryCode: authData.user.countryCode,
-            email: authData.user.email,
-            phone: authData.user.phone,
-            is18Plus: authData.user.is18Plus,
-            isProfessional: Boolean(authData.user.isProfessional),
-            proCategory: authData.user.proCategory,
-            isVerified: Boolean(authData.user.isVerified),
-            identityVerified: Boolean(authData.user.identityVerified),
-            identityDocType: authData.user.identityDocType,
-            identityVerifiedAt: authData.user.identityVerifiedAt,
-            monetizationNotifyEnabled: Boolean(authData.user.monetizationNotifyEnabled),
-            token: authData.token,
-          });
+          finalizeGoogleSession({ token: authData.token, user: authData.user });
         } catch {
           setErrorMsg('Erreur lors de la finalisation de la connexion Google.');
         } finally {
@@ -341,10 +459,11 @@ export function RegistrationModal({
 
     window.addEventListener('message', onOAuthMessage);
     return () => window.removeEventListener('message', onOAuthMessage);
-  }, [onComplete]);
+  }, [finalizeGoogleSession]);
 
   const handleGoogleAuthClick = async () => {
     setErrorMsg('');
+    setInfoMsg('');
     setGoogleBusy(true);
     try {
       const res = await apiFetch(
@@ -352,13 +471,24 @@ export function RegistrationModal({
       );
       const data = (await res.json().catch(() => null)) as {
         url?: string;
+        redirectUri?: string;
+        configured?: boolean;
         error?: string;
       } | null;
       if (!res.ok || !data?.url) {
-        setErrorMsg(
-          data?.error ||
-            'Connexion Google non configurée sur ce serveur. Utilisez votre adresse e-mail ou votre téléphone.'
-        );
+        if (data?.configured === false) {
+          setGoogleConfigured(false);
+          if (data.redirectUri) setGoogleRedirectUri(data.redirectUri);
+          setInfoMsg(
+            data.error ||
+              'Ajoutez GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET dans Settings > Secrets du serveur pour activer Google. En attendant, utilisez e-mail ou téléphone.'
+          );
+        } else {
+          setErrorMsg(
+            data?.error ||
+              'Connexion Google indisponible pour le moment. Utilisez votre adresse e-mail ou votre téléphone.'
+          );
+        }
         setGoogleBusy(false);
         return;
       }
@@ -369,15 +499,40 @@ export function RegistrationModal({
       );
       if (!popup) {
         setErrorMsg(
-          'Impossible d’ouvrir la fenêtre Google dans ce navigateur. Utilisez votre adresse e-mail ou votre téléphone.'
+          'Fenêtre Google bloquée par votre navigateur. Autorisez les pop-ups ou utilisez votre e-mail / téléphone.'
         );
         setGoogleBusy(false);
         return;
       }
-      const closeWatcher = window.setInterval(() => {
+      popupRef.current = popup;
+      if (closeWatcherRef.current !== null) {
+        window.clearInterval(closeWatcherRef.current);
+      }
+      closeWatcherRef.current = window.setInterval(() => {
         if (popup.closed) {
-          window.clearInterval(closeWatcher);
-          window.setTimeout(() => setGoogleBusy(false), 600);
+          if (closeWatcherRef.current !== null) {
+            window.clearInterval(closeWatcherRef.current);
+            closeWatcherRef.current = null;
+          }
+          popupRef.current = null;
+          window.setTimeout(async () => {
+            try {
+              const statusRes = await apiFetch('/api/auth/status');
+              if (statusRes.ok) {
+                const sData = await statusRes.json();
+                if (sData?.sessionUser && sData?.token) {
+                  finalizeGoogleSession({
+                    token: sData.token,
+                    user: sData.sessionUser,
+                  });
+                }
+              }
+            } catch {
+              // ignore status poll errors
+            } finally {
+              setGoogleBusy(false);
+            }
+          }, 500);
         }
       }, 450);
     } catch {
@@ -486,14 +641,6 @@ export function RegistrationModal({
           return;
         }
       }
-      const trimmedHandle = handle.trim();
-      if (trimmedHandle) {
-        const withAt = trimmedHandle.startsWith('@') ? trimmedHandle : `@${trimmedHandle}`;
-        if (withAt.length < 3) {
-          setErrorMsg('Identifiant trop court (minimum 2 caractères après @).');
-          return;
-        }
-      }
     } else if (screen === 'phone_login') {
       const digits = phoneInput.replace(/\D/g, '');
       if (digits.length < 6) {
@@ -523,8 +670,7 @@ export function RegistrationModal({
         screen === 'register'
           ? {
               authMethod: regMethod,
-              displayName: fallbackDisplayName,
-              handle: handle.trim() || undefined,
+              displayName: fallbackDisplayName.slice(0, 30),
               email: regMethod === 'email' ? email.trim().toLowerCase() : undefined,
               phone: regMethod === 'phone' ? formattedPhone : undefined,
               birthDate: `${birthYear}-${birthMonth}-${birthDay}`,
@@ -626,11 +772,7 @@ export function RegistrationModal({
         {screen !== 'landing' ? (
           <button
             type="button"
-            onClick={() => {
-              setErrorMsg('');
-              setInfoMsg('');
-              setScreen('landing');
-            }}
+            onClick={handleGoBack}
             aria-label="Retour"
             className="w-10 h-10 -ml-2 rounded-full hover:bg-neutral-100 flex items-center justify-center cursor-pointer"
           >
@@ -649,14 +791,27 @@ export function RegistrationModal({
           <div className="w-10" aria-hidden="true" />
         )}
 
-        <button
-          type="button"
-          onClick={() => setHelpOpen(true)}
-          aria-label="Aide connexion"
-          className="w-10 h-10 -mr-2 rounded-full hover:bg-neutral-100 flex items-center justify-center cursor-pointer"
-        >
-          <HelpCircle className="w-6 h-6 text-neutral-900 stroke-[1.75]" />
-        </button>
+        {screen === 'onboard_name' ? (
+          <button
+            type="button"
+            disabled={verifying}
+            onClick={() => void handleNameStepFinish(true)}
+            className="h-10 px-2 text-[15px] font-medium text-neutral-600 hover:text-black disabled:opacity-50 cursor-pointer"
+          >
+            Ignorer
+          </button>
+        ) : screen === 'onboard_birthday' ? (
+          <div className="w-10" aria-hidden="true" />
+        ) : (
+          <button
+            type="button"
+            onClick={() => setHelpOpen(true)}
+            aria-label="Aide connexion"
+            className="w-10 h-10 -mr-2 rounded-full hover:bg-neutral-100 flex items-center justify-center cursor-pointer"
+          >
+            <HelpCircle className="w-6 h-6 text-neutral-900 stroke-[1.75]" />
+          </button>
+        )}
       </header>
 
       {/* Main Content */}
@@ -709,6 +864,14 @@ export function RegistrationModal({
               Connexion
             </button>
 
+            {infoMsg && (
+              <p
+                role="status"
+                className="w-full mt-3 text-xs font-semibold text-cyan-800 bg-[#20D5EC]/15 px-3.5 py-2.5 rounded-2xl text-center break-words"
+              >
+                {infoMsg}
+              </p>
+            )}
             {errorMsg && (
               <p
                 role="alert"
@@ -786,9 +949,18 @@ export function RegistrationModal({
               </button>
 
               {googleConfigured === false && (
-                <p className="text-[11px] text-neutral-500 text-center px-2">
-                  Google OAuth prêt à activer dès ajout des identifiants Google serveur.
-                </p>
+                <div className="text-[11px] text-neutral-500 text-center px-2 space-y-0.5">
+                  <p>
+                    Google OAuth prêt : ajoutez{' '}
+                    <strong className="text-neutral-700">GOOGLE_CLIENT_ID</strong> et{' '}
+                    <strong className="text-neutral-700">GOOGLE_CLIENT_SECRET</strong> dans les secrets serveur.
+                  </p>
+                  {googleRedirectUri && (
+                    <p className="text-[10px] text-neutral-400 break-all">
+                      URI de redirection : {googleRedirectUri}
+                    </p>
+                  )}
+                </div>
               )}
 
               <button
@@ -810,12 +982,7 @@ export function RegistrationModal({
           <div className="w-full max-w-sm mx-auto pt-8 text-center space-y-4">
             <button
               type="button"
-              onClick={() => {
-                setErrorMsg('');
-                setPassword('');
-                setRegMethod('email');
-                setScreen('register');
-              }}
+              onClick={() => startSignupFlow('email')}
               className="text-[15px] font-medium text-neutral-700 hover:text-black underline underline-offset-4 cursor-pointer"
             >
               Créer un compte
@@ -842,6 +1009,128 @@ export function RegistrationModal({
             </p>
           </div>
         </div>
+      ) : screen === 'onboard_birthday' ? (
+        <div className="flex-1 min-h-0 flex flex-col justify-between px-6 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+          <div className="w-full max-w-md mx-auto space-y-6">
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <h1 className="text-[30px] leading-[1.12] font-display font-extrabold tracking-tight text-neutral-950">
+                  Quelle est ta date de naissance ?
+                </h1>
+                <p className="text-[14px] leading-snug text-neutral-500 mt-3">
+                  Ta date de naissance ne sera pas affichée publiquement.
+                </p>
+              </div>
+              <BirthdayCakeIllustration />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setHasPickedBirthday(true)}
+              className="w-full h-13 px-4 bg-[#F1F1F2] text-left text-[15px] flex items-center cursor-pointer"
+            >
+              <span
+                className={
+                  hasPickedBirthday
+                    ? 'text-neutral-950 font-medium'
+                    : 'text-neutral-400 font-normal'
+                }
+              >
+                {hasPickedBirthday
+                  ? formatFrenchBirthDate(birthYear, birthMonth, birthDay)
+                  : 'Date de naissance'}
+              </span>
+            </button>
+
+            {hasPickedBirthday && computedAge < 18 && (
+              <p role="alert" className="text-xs font-semibold text-[#FE2C55] -mt-3">
+                Vous devez avoir au moins 18 ans pour créer un compte.
+              </p>
+            )}
+          </div>
+
+          <div className="w-full max-w-md mx-auto space-y-10 pt-6">
+            <BirthdayWheelPicker
+              day={birthDay}
+              month={birthMonth}
+              year={birthYear}
+              onChange={({ day, month, year }) => {
+                setBirthDay(day);
+                setBirthMonth(month);
+                setBirthYear(year);
+                setHasPickedBirthday(true);
+                if (errorMsg) setErrorMsg('');
+              }}
+            />
+
+            <button
+              type="button"
+              disabled={!hasPickedBirthday || computedAge < 18}
+              onClick={handleBirthdayContinue}
+              className={`w-full h-13 rounded-full font-bold text-[15px] transition-colors ${
+                hasPickedBirthday && computedAge >= 18
+                  ? 'bg-black hover:bg-neutral-900 text-white cursor-pointer'
+                  : 'bg-[#D1D2D5] text-white cursor-not-allowed'
+              }`}
+            >
+              Continuer
+            </button>
+          </div>
+        </div>
+      ) : screen === 'onboard_name' ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleNameStepFinish(false);
+          }}
+          className="flex-1 min-h-0 flex flex-col px-6 pt-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
+        >
+          <div className="w-full max-w-md mx-auto">
+            <h1 className="text-[30px] leading-[1.15] font-display font-extrabold tracking-tight text-neutral-950">
+              Crée un nom
+            </h1>
+            <p className="text-[14px] leading-relaxed text-neutral-500 mt-2.5">
+              Tu peux choisir ce que tu veux et le modifier plus tard. Si tu ignores
+              cette étape, un nom par défaut te sera attribué.
+            </p>
+
+            <div className="mt-7">
+              <input
+                type="text"
+                autoFocus
+                maxLength={30}
+                autoComplete="name"
+                value={displayName}
+                onChange={(e) => {
+                  setDisplayName(e.target.value.slice(0, 30));
+                  if (errorMsg) setErrorMsg('');
+                }}
+                placeholder="Nom"
+                className="w-full h-13 px-5 rounded-full bg-[#F1F1F2] text-[15px] font-medium text-neutral-950 placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-black/15"
+              />
+              <div className="mt-2 pl-2 text-[13px] font-normal text-neutral-500 tabular-nums">
+                {displayName.length}/30
+              </div>
+            </div>
+
+            {errorMsg && (
+              <p
+                role="alert"
+                className="mt-4 text-xs font-semibold text-[#FE2C55] bg-[#FE2C55]/10 px-3.5 py-2.5 rounded-2xl"
+              >
+                {errorMsg}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={verifying}
+              className="w-full h-13 mt-8 rounded-full bg-black hover:bg-neutral-900 disabled:opacity-50 text-white font-bold text-[15px] transition-colors cursor-pointer"
+            >
+              {verifying ? 'Enregistrement...' : 'Continuer'}
+            </button>
+          </div>
+        </form>
       ) : (
         <form
           onSubmit={handleSubmit}
@@ -975,11 +1264,7 @@ export function RegistrationModal({
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      setErrorMsg('');
-                      setRegMethod('phone');
-                      setScreen('register');
-                    }}
+                    onClick={() => startSignupFlow('phone')}
                     className="text-xs font-semibold text-[#FE2C55] hover:underline cursor-pointer"
                   >
                     Pas encore de compte avec ce numéro ? Créer un compte
@@ -1025,11 +1310,14 @@ export function RegistrationModal({
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      setErrorMsg('');
-                      setRegMethod('email');
-                      setScreen('register');
-                    }}
+                    onClick={() =>
+                      startSignupFlow(
+                        'email',
+                        loginIdentifier.includes('@') && !email
+                          ? loginIdentifier.trim().toLowerCase()
+                          : undefined
+                      )
+                    }
                     className="text-xs font-semibold text-[#FE2C55] hover:underline cursor-pointer"
                   >
                     Pas encore de compte ? Créer un compte
@@ -1041,10 +1329,10 @@ export function RegistrationModal({
                 <div className="space-y-4">
                   <div>
                     <h1 className="text-2xl font-display font-bold tracking-tight text-neutral-950">
-                      Créer un compte
+                      E-mail ou téléphone
                     </h1>
-                    <p className="text-sm text-neutral-600 mt-1">
-                      Inscrivez-vous en quelques secondes avec votre e-mail ou votre numéro.
+                    <p className="text-sm text-neutral-500 mt-1">
+                      Ajoute ton identifiant et un mot de passe pour finaliser ton compte.
                     </p>
                   </div>
 
@@ -1089,14 +1377,14 @@ export function RegistrationModal({
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="Adresse e-mail (ex: nom@exemple.com)"
-                      className="w-full h-12 px-4 rounded-2xl bg-neutral-100 text-[15px] focus:outline-none focus:ring-2 focus:ring-black"
+                      className="w-full h-13 px-5 rounded-full bg-[#F1F1F2] text-[15px] focus:outline-none focus:ring-2 focus:ring-black/15"
                     />
                   ) : (
-                    <div className="h-12 rounded-2xl bg-neutral-100 flex items-center px-2">
+                    <div className="h-13 rounded-full bg-[#F1F1F2] flex items-center px-2">
                       <button
                         type="button"
                         onClick={() => setCountryPickerOpen(true)}
-                        className="h-8 px-2.5 flex items-center gap-1 text-xs font-bold shrink-0 cursor-pointer"
+                        className="h-8 px-3 flex items-center gap-1 text-xs font-bold shrink-0 cursor-pointer"
                       >
                         <span>{activeCountry.code}</span>
                         <span>{activeCountry.dialCode}</span>
@@ -1115,85 +1403,6 @@ export function RegistrationModal({
                     </div>
                   )}
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <input
-                      type="text"
-                      value={displayName}
-                      onChange={(e) => setDisplayName(e.target.value)}
-                      placeholder="Nom affiché (optionnel)"
-                      className="w-full h-12 px-4 rounded-2xl bg-neutral-100 text-[15px] focus:outline-none focus:ring-2 focus:ring-black"
-                    />
-                    <input
-                      type="text"
-                      autoComplete="username"
-                      value={handle}
-                      onChange={(e) => setHandle(e.target.value)}
-                      placeholder={
-                        displayName.trim()
-                          ? `${suggestHandleFromName(displayName)} (opt.)`
-                          : '@identifiant (optionnel)'
-                      }
-                      className="w-full h-12 px-4 rounded-2xl bg-neutral-100 text-[15px] focus:outline-none focus:ring-2 focus:ring-black"
-                    />
-                  </div>
-
-                  {/* Date de naissance */}
-                  <div>
-                    <span className="text-xs font-semibold text-neutral-700 mb-1.5 inline-flex items-center gap-1.5">
-                      <Calendar className="w-3.5 h-3.5" />
-                      Date de naissance
-                    </span>
-                    <div className="grid grid-cols-3 gap-2">
-                      <select
-                        aria-label="Jour de naissance"
-                        value={birthDay}
-                        onChange={(e) => setBirthDay(e.target.value)}
-                        className="h-11 px-2.5 rounded-xl bg-neutral-100 text-sm font-medium focus:outline-none"
-                      >
-                        {Array.from({ length: 31 }, (_, idx) => {
-                          const val = String(idx + 1).padStart(2, '0');
-                          return (
-                            <option key={val} value={val}>
-                              {idx + 1}
-                            </option>
-                          );
-                        })}
-                      </select>
-                      <select
-                        aria-label="Mois de naissance"
-                        value={birthMonth}
-                        onChange={(e) => setBirthMonth(e.target.value)}
-                        className="h-11 px-2.5 rounded-xl bg-neutral-100 text-sm font-medium focus:outline-none"
-                      >
-                        {MONTHS_FR.map((m) => (
-                          <option key={m.value} value={m.value}>
-                            {m.label}
-                          </option>
-                        ))}
-                      </select>
-                      <select
-                        aria-label="Année de naissance"
-                        value={birthYear}
-                        onChange={(e) => setBirthYear(e.target.value)}
-                        className="h-11 px-2.5 rounded-xl bg-neutral-100 text-sm font-medium focus:outline-none"
-                      >
-                        {birthYears.map((y) => (
-                          <option key={y} value={String(y)}>
-                            {y}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <p className="text-[11px] text-neutral-500 mt-1.5 flex items-center gap-1.5">
-                      <ShieldCheck className="w-3.5 h-3.5 text-neutral-700 shrink-0" />
-                      <span>
-                        {computedAge >= 18
-                          ? `Âge vérifié (${computedAge} ans) · Non affiché publiquement.`
-                          : 'Vous devez avoir au moins 18 ans pour vous inscrire.'}
-                      </span>
-                    </p>
-                  </div>
-
                   {/* Mot de passe */}
                   <div className="relative">
                     <input
@@ -1202,7 +1411,7 @@ export function RegistrationModal({
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="Mot de passe (minimum 6 caractères)"
-                      className="w-full h-12 pl-4 pr-12 rounded-2xl bg-neutral-100 text-[15px] focus:outline-none focus:ring-2 focus:ring-black"
+                      className="w-full h-13 pl-5 pr-12 rounded-full bg-[#F1F1F2] text-[15px] focus:outline-none focus:ring-2 focus:ring-black/15"
                     />
                     <button
                       type="button"
@@ -1257,83 +1466,12 @@ export function RegistrationModal({
         </form>
       )}
 
-      {/* Country / Region Picker Modal */}
-      {countryPickerOpen && (
-        <div
-          onClick={() => setCountryPickerOpen(false)}
-          className="fixed inset-0 z-[60] bg-black/60 flex items-end sm:items-center justify-center p-0 sm:p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-white rounded-t-3xl sm:rounded-3xl p-5 max-h-[82dvh] flex flex-col gap-3"
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="font-display font-bold text-base flex items-center gap-2">
-                <Globe className="w-4 h-4 text-[#FE2C55]" />
-                <span>Pays / Région</span>
-              </h2>
-              <button
-                type="button"
-                onClick={() => setCountryPickerOpen(false)}
-                aria-label="Fermer"
-                className="w-8 h-8 rounded-full hover:bg-neutral-100 flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 shrink-0">
-              {REGION_FILTERS.map((rf) => (
-                <button
-                  key={rf.id}
-                  type="button"
-                  onClick={() => setRegionFilter(rf.id)}
-                  className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap cursor-pointer ${
-                    regionFilter === rf.id
-                      ? 'bg-black text-white'
-                      : 'bg-neutral-100 text-neutral-700'
-                  }`}
-                >
-                  {rf.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="overflow-y-auto space-y-1 pr-1 flex-1 min-h-0">
-              {filteredCountries.map((country) => {
-                const isSelected = country.code === selectedCountry;
-                return (
-                  <button
-                    key={country.code}
-                    type="button"
-                    onClick={() => {
-                      setSelectedCountry(country.code);
-                      setCountryPickerOpen(false);
-                    }}
-                    className={`w-full px-3.5 py-2.5 rounded-xl flex items-center justify-between text-sm cursor-pointer ${
-                      isSelected
-                        ? 'bg-black text-white font-bold'
-                        : 'hover:bg-neutral-100 text-neutral-900 font-medium'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <span className="text-lg">{country.flag}</span>
-                      <span>{country.name}</span>
-                    </span>
-                    <span
-                      className={`text-xs font-bold ${
-                        isSelected ? 'text-[#20D5EC]' : 'text-neutral-500'
-                      }`}
-                    >
-                      {country.code} {country.dialCode}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
+      <CountryPickerSheet
+        open={countryPickerOpen}
+        selectedCode={selectedCountry}
+        onSelect={(code) => setSelectedCountry(code)}
+        onClose={() => setCountryPickerOpen(false)}
+      />
 
       {/* Help Modal (?) */}
       {helpOpen && (
