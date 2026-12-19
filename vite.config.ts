@@ -54,7 +54,7 @@ export default defineConfig(() => {
           skipWaiting: true,
           clientsClaim: true,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
-          navigateFallbackDenylist: [/^\/api\//, /^\/ws/],
+          navigateFallbackDenylist: [/^\/api\//, /^\/auth\//, /^\/ws/],
           runtimeCaching: [
             {
               urlPattern: /\/api\/media\/.*\.(?:jpg|jpeg|png|webp|gif)(?:\?.*)?$/i,

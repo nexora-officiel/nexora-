@@ -498,6 +498,16 @@ export function RegistrationModal({
         'width=520,height=680,menubar=no,toolbar=no'
       );
       if (!popup) {
+        let isTopLevel = false;
+        try {
+          isTopLevel = window.self === window.top;
+        } catch {
+          isTopLevel = false;
+        }
+        if (isTopLevel) {
+          window.location.href = data.url;
+          return;
+        }
         setErrorMsg(
           'Fenêtre Google bloquée par votre navigateur. Autorisez les pop-ups ou utilisez votre e-mail / téléphone.'
         );
@@ -982,7 +992,9 @@ export function RegistrationModal({
           <div className="w-full max-w-sm mx-auto pt-8 text-center space-y-4">
             <button
               type="button"
-              onClick={() => startSignupFlow('email')}
+              onClick={() =>
+                startSignupFlow(phoneInput.replace(/\D/g, '').length >= 6 ? 'phone' : 'email')
+              }
               className="text-[15px] font-medium text-neutral-700 hover:text-black underline underline-offset-4 cursor-pointer"
             >
               Créer un compte

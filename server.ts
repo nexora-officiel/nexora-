@@ -1041,14 +1041,43 @@ function projectThreadsForUser(selfHandle: string): MessageThread[] {
     });
 }
 
+function isTrustedRequestHost(host: string, envUrl?: string): boolean {
+  const cleanHost = host.trim().toLowerCase();
+  if (!cleanHost) return false;
+  if (/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(cleanHost)) return true;
+  if (envUrl && envUrl !== 'MY_APP_URL' && /^https?:\/\//i.test(envUrl)) {
+    try {
+      const envHost = new URL(envUrl).host.toLowerCase();
+      if (cleanHost === envHost) return true;
+      const envBase = envHost.replace(/^ais-(dev|pre)-/, '');
+      if (
+        envBase !== envHost &&
+        envBase.endsWith('.run.app') &&
+        (cleanHost === `ais-dev-${envBase}` || cleanHost === `ais-pre-${envBase}`)
+      ) {
+        return true;
+      }
+      return false;
+    } catch {
+      // Ignore malformed APP_URL
+    }
+  }
+  return /^ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/.test(cleanHost);
+}
+
 function getAppUrl(req: express.Request): string {
   const envUrl = process.env['APP_URL']?.trim().replace(/\/+$/, '');
+  const rawProto = (req.header('x-forwarded-proto') || req.protocol || 'http').split(',')[0].trim();
+  const proto = rawProto === 'https' || rawProto === 'http' ? rawProto : 'https';
+  const rawHost = (req.header('x-forwarded-host') || req.header('host') || '').split(',')[0].trim();
+
+  if (rawHost && isTrustedRequestHost(rawHost, envUrl)) {
+    return `${proto}://${rawHost}`;
+  }
   if (envUrl && envUrl !== 'MY_APP_URL' && /^https?:\/\//i.test(envUrl)) {
     return envUrl;
   }
-  const proto = req.header('x-forwarded-proto') || req.protocol || 'http';
-  const host = req.header('x-forwarded-host') || req.header('host') || `localhost:${PORT}`;
-  return `${proto}://${host}`;
+  return `${proto}://${rawHost || `localhost:${PORT}`}`;
 }
 
 function getGoogleOAuthConfig() {
@@ -1068,6 +1097,7 @@ interface OAuthStateEntry {
   nonceHash: string;
   codeVerifier: string;
   countryCode: EligibleCountryCode;
+  redirectUri: string;
   expiresAt: number;
 }
 
@@ -1184,6 +1214,10 @@ function renderOAuthCallbackHtml(
           return;
         }
       } catch (e) {}
+      if (data && data.type === 'OAUTH_AUTH_SUCCESS') {
+        setTimeout(function () { window.location.replace('/'); }, 450);
+        return;
+      }
       setTimeout(function () { window.close(); }, 600);
     })();
   </script>
@@ -1976,6 +2010,7 @@ async function createServer() {
       nonceHash,
       codeVerifier,
       countryCode,
+      redirectUri,
       expiresAt: Date.now() + 10 * 60 * 1000,
     });
     setOAuthNonceCookie(req, res, nonce);
@@ -2044,7 +2079,7 @@ async function createServer() {
     }
 
     try {
-      const redirectUri = `${getAppUrl(req)}/auth/callback`;
+      const redirectUri = storedState.redirectUri || `${getAppUrl(req)}/auth/callback`;
       const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
