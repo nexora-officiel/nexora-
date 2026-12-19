@@ -469,14 +469,21 @@ export function RegistrationModal({
       const res = await apiFetch(
         `/api/auth/google/url?countryCode=${encodeURIComponent(selectedCountry)}`
       );
-      const data = (await res.json().catch(() => null)) as {
-        url?: string;
-        redirectUri?: string;
-        configured?: boolean;
-        error?: string;
-      } | null;
+      const contentType = res.headers.get('content-type') || '';
+      const data = contentType.includes('application/json')
+        ? ((await res.json().catch(() => null)) as {
+            url?: string;
+            redirectUri?: string;
+            configured?: boolean;
+            error?: string;
+          } | null)
+        : null;
       if (!res.ok || !data?.url) {
-        if (data?.configured === false) {
+        if (!contentType.includes('application/json') || res.redirected) {
+          setErrorMsg(
+            'Le serveur NEXORA a été bloqué par une redirection navigateur (ex. cookie de prévisualisation). Rechargez la page dans AI Studio ou ouvrez votre lien Render.'
+          );
+        } else if (data?.configured === false) {
           setGoogleConfigured(false);
           if (data.redirectUri) setGoogleRedirectUri(data.redirectUri);
           setInfoMsg(
@@ -591,27 +598,32 @@ export function RegistrationModal({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email: cleanEmail, password }),
         });
-        const data = (await res.json().catch(() => null)) as {
-          error?: string;
-          ownerEmailMismatch?: boolean;
-          token?: string;
-          ownerName?: string;
-          countryCode?: EligibleCountryCode;
-          user?: {
-            displayName: string;
-            handle: string;
-            bio?: string;
-            avatarUrl?: string;
-            countryCode: EligibleCountryCode;
-            proCategory?: string;
-          };
-        } | null;
+        const contentType = res.headers.get('content-type') || '';
+        const data = contentType.includes('application/json')
+          ? ((await res.json().catch(() => null)) as {
+              error?: string;
+              ownerEmailMismatch?: boolean;
+              token?: string;
+              ownerName?: string;
+              countryCode?: EligibleCountryCode;
+              user?: {
+                displayName: string;
+                handle: string;
+                bio?: string;
+                avatarUrl?: string;
+                countryCode: EligibleCountryCode;
+                proCategory?: string;
+              };
+            } | null)
+          : null;
         if (!res.ok || !data?.token) {
           setErrorMsg(
             data?.error ||
-              (res.status >= 500
-                ? 'Serveur temporairement indisponible. Réessayez dans quelques secondes.'
-                : 'Connexion propriétaire impossible. Vérifiez votre Gmail et mot de passe, ou connectez-vous avec Google.')
+              (!contentType.includes('application/json') || res.redirected
+                ? 'Le serveur NEXORA a été bloqué par une redirection navigateur (cookie de prévisualisation). Rechargez la page dans AI Studio ou déployez sur Render (Web Service).'
+                : res.status >= 500
+                  ? 'Serveur temporairement indisponible. Réessayez dans quelques secondes.'
+                  : 'Connexion propriétaire impossible. Vérifiez votre Gmail et mot de passe, ou connectez-vous avec Google.')
           );
           return;
         }
