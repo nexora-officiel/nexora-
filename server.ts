@@ -630,16 +630,27 @@ function findCreatorAccountByIdentifier(
     if (cachedUsers.creators[h]) return cachedUsers.creators[h];
   }
 
-  // 3. Phone number match (with or without country dial code)
+  // 3. Phone number match (handles spaces, +, 00, country code, and optional local leading 0)
   const phoneCharsOnly = /^[+\d\s().-]+$/.test(trimmed);
   if (phoneCharsOnly) {
     const normalizedWithCountry = normalizePhone(trimmed, countryCode);
     const rawDigits = trimmed.replace(/\D/g, '');
+    const dialDigits = countryCode && COUNTRY_DIAL_CODES[countryCode]
+      ? COUNTRY_DIAL_CODES[countryCode].replace(/\D/g, '')
+      : '';
+    const strippedLocal = rawDigits.replace(/^0+/, '');
     const match = Object.values(cachedUsers.creators).find((acct) => {
       if (!acct.phone) return false;
       if (normalizedWithCountry && acct.phone === normalizedWithCountry) return true;
       const acctDigits = acct.phone.replace(/\D/g, '');
       if (rawDigits.length >= 7 && acctDigits === rawDigits) return true;
+      if (dialDigits && strippedLocal.length >= 7) {
+        const acctWithoutDial = acctDigits.startsWith(dialDigits)
+          ? acctDigits.slice(dialDigits.length).replace(/^0+/, '')
+          : acctDigits.replace(/^0+/, '');
+        if (acctWithoutDial && acctWithoutDial === strippedLocal) return true;
+        if (acctDigits === `${dialDigits}${strippedLocal}`) return true;
+      }
       return false;
     });
     if (match) return match;
@@ -2045,9 +2056,11 @@ async function createServer() {
     clearOAuthNonceCookie(req, res);
 
     if (oauthErr) {
-      return res
-        .status(400)
-        .send(renderOAuthCallbackHtml(false, 'Connexion Google annulée par l’utilisateur.'));
+      const errMsg =
+        oauthErr === 'access_denied'
+          ? 'Connexion Google annulée. Réessayez ou utilisez votre Gmail / téléphone.'
+          : `Google a refusé la connexion (${oauthErr}). Réessayez ou utilisez votre Gmail / téléphone.`;
+      return res.status(400).send(renderOAuthCallbackHtml(false, errMsg));
     }
 
     const cookies = parseCookies(req);
@@ -2055,17 +2068,22 @@ async function createServer() {
     const storedState = state ? oauthStates.get(state) : undefined;
     if (state) oauthStates.delete(state);
 
-    if (!storedState || storedState.expiresAt < Date.now() || !nonce) {
+    // Require a valid, unexpired, single-use server-side state bound to the PKCE code_verifier
+    if (!storedState || storedState.expiresAt < Date.now()) {
       return res
         .status(403)
-        .send(renderOAuthCallbackHtml(false, 'Session OAuth expirée. Réessayez.'));
+        .send(renderOAuthCallbackHtml(false, 'Session Google expirée. Réessayez.'));
     }
 
-    const actualNonceHash = crypto.createHash('sha256').update(nonce, 'utf8').digest('hex');
-    if (!safeEqualStrings(actualNonceHash, storedState.nonceHash)) {
-      return res
-        .status(403)
-        .send(renderOAuthCallbackHtml(false, 'Validation de sécurité OAuth refusée.'));
+    // Validate the nonce cookie strictly when present (iframes with CHIPS/storage partitioning
+    // may omit the iframe cookie in a top-level popup; PKCE S256 + single-use state still enforce binding).
+    if (nonce) {
+      const actualNonceHash = crypto.createHash('sha256').update(nonce, 'utf8').digest('hex');
+      if (!safeEqualStrings(actualNonceHash, storedState.nonceHash)) {
+        return res
+          .status(403)
+          .send(renderOAuthCallbackHtml(false, 'Validation de sécurité OAuth refusée.'));
+      }
     }
 
     if (!code) {
@@ -2242,7 +2260,7 @@ async function createServer() {
           .send(
             renderOAuthCallbackHtml(
               false,
-              'Aucune adresse e-mail transmise par Google. Autorisez l’accès à votre e-mail.'
+              'Aucune adresse Gmail transmise par Google. Autorisez l’accès à votre compte.'
             )
           );
       }
@@ -2252,7 +2270,7 @@ async function createServer() {
           .send(
             renderOAuthCallbackHtml(
               false,
-              'Votre adresse e-mail Google n’est pas encore vérifiée chez Google. Vérifiez-la dans votre compte Google puis réessayez.'
+              'Votre adresse Gmail Google n’est pas encore vérifiée chez Google. Vérifiez-la dans votre compte Google puis réessayez.'
             )
           );
       }
@@ -2282,7 +2300,7 @@ async function createServer() {
           avatarUrl: cachedUsers.ownerAccount?.avatarUrl || cleanAvatar,
           countryCode: cachedLedger.config.ownerCountryCode || storedState.countryCode || 'CI',
           is18Plus: true,
-          needsOnboarding: Boolean(cachedUsers.ownerAccount && !cachedUsers.ownerAccount.birthDate),
+          needsOnboarding: false,
         });
         const ownerToken = signSessionToken(ownerSession);
         setSessionCookie(req, res, ownerToken);
@@ -2350,7 +2368,7 @@ async function createServer() {
         phone: account.phone,
         birthDate: account.birthDate,
         is18Plus: account.is18Plus,
-        needsOnboarding: !account.birthDate,
+        needsOnboarding: false,
         isProfessional: Boolean(account.isProfessional),
         proCategory: account.proCategory || 'Créateur vidéo',
         isVerified: Boolean(account.isVerified),

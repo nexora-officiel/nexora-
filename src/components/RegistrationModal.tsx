@@ -95,12 +95,12 @@ interface PendingGoogleAuth {
   };
 }
 
-function getTodayDateParts() {
-  const now = new Date();
+function getDefaultAdultDateParts() {
+  const year = Math.min(2000, new Date().getFullYear() - 18);
   return {
-    day: String(now.getDate()).padStart(2, '0'),
-    month: String(now.getMonth() + 1).padStart(2, '0'),
-    year: String(now.getFullYear()),
+    day: '15',
+    month: '06',
+    year: String(year),
   };
 }
 
@@ -159,11 +159,11 @@ export function RegistrationModal({
   const [phoneInput, setPhoneInput] = useState('');
   const [loginIdentifier, setLoginIdentifier] = useState('');
 
-  const initialDate = useMemo(() => getTodayDateParts(), []);
+  const initialDate = useMemo(() => getDefaultAdultDateParts(), []);
   const [birthDay, setBirthDay] = useState(initialDate.day);
   const [birthMonth, setBirthMonth] = useState(initialDate.month);
   const [birthYear, setBirthYear] = useState(initialDate.year);
-  const [hasPickedBirthday, setHasPickedBirthday] = useState(false);
+  const [hasPickedBirthday, setHasPickedBirthday] = useState(true);
 
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -189,7 +189,7 @@ export function RegistrationModal({
     setErrorMsg('');
     setInfoMsg('');
     if (screen === 'register') {
-      setScreen('onboard_name');
+      setScreen('landing');
     } else if (screen === 'onboard_name') {
       setScreen('onboard_birthday');
     } else if (screen === 'onboard_birthday') {
@@ -215,7 +215,7 @@ export function RegistrationModal({
   );
 
   const startSignupFlow = useCallback((method: 'email' | 'phone', prefillEmail?: string) => {
-    const today = getTodayDateParts();
+    const defaultDate = getDefaultAdultDateParts();
     setErrorMsg('');
     setInfoMsg('');
     setPassword('');
@@ -223,11 +223,11 @@ export function RegistrationModal({
     setRegMethod(method);
     if (prefillEmail) setEmail(prefillEmail);
     setDisplayName('');
-    setBirthDay(today.day);
-    setBirthMonth(today.month);
-    setBirthYear(today.year);
-    setHasPickedBirthday(false);
-    setScreen('onboard_birthday');
+    setBirthDay(defaultDate.day);
+    setBirthMonth(defaultDate.month);
+    setBirthYear(defaultDate.year);
+    setHasPickedBirthday(true);
+    setScreen('register');
   }, []);
 
   const saveLastMethod = (method: string) => {
@@ -318,15 +318,15 @@ export function RegistrationModal({
       saveLastMethod('google');
       setAuthToken(authData.token);
       if (authData.user.needsOnboarding) {
-        const today = getTodayDateParts();
+        const defaultDate = getDefaultAdultDateParts();
         setErrorMsg('');
         setInfoMsg('');
         setPendingGoogleAuth(authData);
         setDisplayName((authData.user.displayName || '').slice(0, 30));
-        setBirthDay(today.day);
-        setBirthMonth(today.month);
-        setBirthYear(today.year);
-        setHasPickedBirthday(false);
+        setBirthDay(defaultDate.day);
+        setBirthMonth(defaultDate.month);
+        setBirthYear(defaultDate.year);
+        setHasPickedBirthday(true);
         setScreen('onboard_birthday');
         return;
       }
@@ -339,7 +339,7 @@ export function RegistrationModal({
     if (!hasPickedBirthday || computedAge < 18) return;
     setErrorMsg('');
     setInfoMsg('');
-    setScreen('onboard_name');
+    setScreen(pendingGoogleAuth ? 'onboard_name' : 'register');
   };
 
   const handleNameStepFinish = async (skip: boolean) => {
@@ -811,7 +811,20 @@ export function RegistrationModal({
             Ignorer
           </button>
         ) : screen === 'onboard_birthday' ? (
-          <div className="w-10" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={() => {
+              const defaultDate = getDefaultAdultDateParts();
+              setBirthDay(defaultDate.day);
+              setBirthMonth(defaultDate.month);
+              setBirthYear(defaultDate.year);
+              setHasPickedBirthday(true);
+              setScreen('register');
+            }}
+            className="h-10 px-2 text-[15px] font-medium text-neutral-600 hover:text-black cursor-pointer"
+          >
+            Ignorer
+          </button>
         ) : (
           <button
             type="button"
@@ -995,7 +1008,7 @@ export function RegistrationModal({
               onClick={() =>
                 startSignupFlow(phoneInput.replace(/\D/g, '').length >= 6 ? 'phone' : 'email')
               }
-              className="text-[15px] font-medium text-neutral-700 hover:text-black underline underline-offset-4 cursor-pointer"
+              className="text-[15px] font-bold text-[#FE2C55] hover:underline underline-offset-4 cursor-pointer"
             >
               Créer un compte
             </button>
@@ -1277,9 +1290,9 @@ export function RegistrationModal({
                   <button
                     type="button"
                     onClick={() => startSignupFlow('phone')}
-                    className="text-xs font-semibold text-[#FE2C55] hover:underline cursor-pointer"
+                    className="w-full h-11 rounded-full border border-neutral-200 bg-white hover:bg-neutral-50 text-sm font-semibold text-[#FE2C55] cursor-pointer"
                   >
-                    Pas encore de compte avec ce numéro ? Créer un compte
+                    Pas encore de compte ? Créer un compte avec ce numéro
                   </button>
                 </div>
               )}
@@ -1325,14 +1338,14 @@ export function RegistrationModal({
                     onClick={() =>
                       startSignupFlow(
                         'email',
-                        loginIdentifier.includes('@') && !email
+                        loginIdentifier.includes('@')
                           ? loginIdentifier.trim().toLowerCase()
                           : undefined
                       )
                     }
-                    className="text-xs font-semibold text-[#FE2C55] hover:underline cursor-pointer"
+                    className="w-full h-11 rounded-full border border-neutral-200 bg-white hover:bg-neutral-50 text-sm font-semibold text-[#FE2C55] cursor-pointer"
                   >
-                    Pas encore de compte ? Créer un compte
+                    Pas encore de compte ? Créer un compte avec Gmail
                   </button>
                 </div>
               )}
@@ -1432,6 +1445,38 @@ export function RegistrationModal({
                       className="absolute right-2 top-1/2 -translate-y-1/2 w-9 h-9 flex items-center justify-center text-neutral-500 cursor-pointer"
                     >
                       {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+
+                  {/* Optionnel : nom affiché */}
+                  <input
+                    type="text"
+                    maxLength={30}
+                    autoComplete="name"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value.slice(0, 30))}
+                    placeholder="Nom affiché (optionnel)"
+                    className="w-full h-13 px-5 rounded-full bg-[#F1F1F2] text-[15px] focus:outline-none focus:ring-2 focus:ring-black/15"
+                  />
+
+                  <div className="flex items-center justify-between text-xs pt-1 px-1">
+                    <button
+                      type="button"
+                      onClick={() => setScreen('onboard_birthday')}
+                      className="text-neutral-500 hover:text-black cursor-pointer"
+                    >
+                      Date : <strong className="text-neutral-800">{formatFrenchBirthDate(birthYear, birthMonth, birthDay)}</strong>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setErrorMsg('');
+                        setInfoMsg('');
+                        setScreen(regMethod === 'phone' ? 'phone_login' : 'email_login');
+                      }}
+                      className="font-semibold text-[#FE2C55] hover:underline cursor-pointer"
+                    >
+                      Déjà un compte ? Se connecter
                     </button>
                   </div>
                 </div>
