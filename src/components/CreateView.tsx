@@ -297,6 +297,7 @@ export function CreateView({
     undefined
   );
   const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [uploadFailed, setUploadFailed] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [svgMarkup, setSvgMarkup] = useState<string>(
     initialDraft?.svgMarkup ?? ''
@@ -304,6 +305,8 @@ export function CreateView({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [statusTone, setStatusTone] = useState<'info' | 'error' | 'success'>('info');
   const statusTimerRef = useRef<number | null>(null);
+  const lastUploadRef = useRef<{ blob: Blob; contentType: string } | null>(null);
+  const localPreviewVideoRef = useRef<string | undefined>(undefined);
   const [cameraActive, setCameraActive] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSec, setRecordingSec] = useState(0);
@@ -356,6 +359,10 @@ export function CreateView({
   };
 
   useEffect(() => {
+    localPreviewVideoRef.current = localPreviewVideo;
+  }, [localPreviewVideo]);
+
+  useEffect(() => {
     return () => {
       if (statusTimerRef.current !== null) {
         window.clearTimeout(statusTimerRef.current);
@@ -363,11 +370,12 @@ export function CreateView({
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
       }
-      if (localPreviewVideo && localPreviewVideo.startsWith('blob:')) {
-        URL.revokeObjectURL(localPreviewVideo);
+      const url = localPreviewVideoRef.current;
+      if (url && url.startsWith('blob:')) {
+        URL.revokeObjectURL(url);
       }
     };
-  }, [localPreviewVideo]);
+  }, []);
 
   // Camera is started on-demand to keep CreateView instant and light on low-end phones.
   // Release camera tracks when switching away from camera modes.
@@ -395,6 +403,8 @@ export function CreateView({
 
   const uploadBinaryMedia = async (blob: Blob, contentType: string) => {
     if (!isAuthenticated) {
+      lastUploadRef.current = { blob, contentType };
+      setUploadFailed(true);
       showStatus(
         'Connectez-vous à votre compte pour importer une vidéo ou photo.',
         'error'
@@ -408,6 +418,8 @@ export function CreateView({
       return;
     }
 
+    lastUploadRef.current = { blob, contentType };
+    setUploadFailed(false);
     setUploadingMedia(true);
     setUploadProgress(5);
     showStatus('Envoi du média vers NEXORA...', 'info');
@@ -419,6 +431,7 @@ export function CreateView({
       );
 
       if (isProxyRedirect) {
+        setUploadFailed(true);
         showStatus(
           'Envoi bloqué par une redirection navigateur (cookie de prévisualisation). Rechargez dans AI Studio ou déployez sur Render.',
           'error'
@@ -427,17 +440,21 @@ export function CreateView({
       }
 
       if (status === 401) {
-        showStatus('Session expirée : connectez-vous pour publier.', 'error');
+        setUploadFailed(true);
+        showStatus('Session expirée : connectez-vous puis appuyez sur Réessayer.', 'error');
         onRequireAuth();
         return;
       }
 
       if (status === 413) {
+        setUploadFailed(false);
+        lastUploadRef.current = null;
         showStatus('Fichier trop volumineux (maximum 50 Mo).', 'error');
         return;
       }
 
       if (!ok || !data?.url) {
+        setUploadFailed(true);
         showStatus(
           data?.error || 'Échec de l’envoi du fichier. Vérifiez le format (MP4, WebM, MOV, JPG, PNG).',
           'error'
@@ -445,6 +462,8 @@ export function CreateView({
         return;
       }
 
+      lastUploadRef.current = null;
+      setUploadFailed(false);
       setUploadProgress(100);
       if (data.mediaType === 'video') {
         setUploadedVideoUrl(data.url);
@@ -457,11 +476,23 @@ export function CreateView({
         setMediaMeta((prev) => (prev ? { ...prev, sizeBytes: blob.size } : null));
         showStatus('Photo prête à être publiée !', 'success', 2600);
       }
-    } catch {
-      showStatus('Erreur réseau pendant l’envoi du fichier.', 'error');
+    } catch (err) {
+      setUploadFailed(true);
+      const isTimeout = err instanceof Error && err.message === 'upload_timeout';
+      showStatus(
+        isTimeout
+          ? 'Délai dépassé : vérifiez votre connexion puis appuyez sur Réessayer.'
+          : 'Erreur réseau pendant l’envoi du fichier. Appuyez sur Réessayer.',
+        'error'
+      );
     } finally {
       setUploadingMedia(false);
     }
+  };
+
+  const handleRetryUpload = () => {
+    if (uploadingMedia || !lastUploadRef.current) return;
+    void uploadBinaryMedia(lastUploadRef.current.blob, lastUploadRef.current.contentType);
   };
 
   const startCameraStream = async (nextFacing: 'environment' | 'user' = facingMode) => {
@@ -768,6 +799,14 @@ export function CreateView({
       return;
     }
 
+    if (uploadFailed && lastUploadRef.current) {
+      showStatus(
+        'L’envoi du média a échoué. Appuyez sur « Réessayer » avant de publier.',
+        'error'
+      );
+      return;
+    }
+
     if (
       (mode === 'CAMÉRA' || mode === 'MONTAGE' || mode === 'PHOTO' || mode === 'MODÈLES') &&
       !uploadedVideoUrl &&
@@ -775,7 +814,9 @@ export function CreateView({
     ) {
       showStatus(
         localPreviewVideo
-          ? 'L’envoi de votre vidéo n’a pas abouti. Réimportez le fichier avant de publier.'
+          ? lastUploadRef.current
+            ? 'L’envoi de votre vidéo n’a pas abouti. Appuyez sur « Réessayer ».'
+            : 'L’envoi de votre vidéo n’a pas abouti. Réimportez le fichier avant de publier.'
           : 'Filmez une vidéo, prenez une photo ou importez un fichier depuis votre appareil.',
         'error'
       );
@@ -924,6 +965,8 @@ export function CreateView({
     setCoverFrameUrl(undefined);
     setCoverTimeSec(0);
     setUploadProgress(0);
+    setUploadFailed(false);
+    lastUploadRef.current = null;
   };
 
   const handleLaunchRealLive = (config?: LiveLaunchConfig) => {
@@ -1025,7 +1068,7 @@ export function CreateView({
       {statusMsg && !publishSheetOpen && (
         <div className="absolute top-16 left-1/2 -translate-x-1/2 z-[60] px-4 max-w-sm w-full pointer-events-none">
           <div
-            className={`py-2 px-4 rounded-xl bg-neutral-900/95 border text-xs font-semibold text-center text-white flex items-center justify-center gap-2 shadow-lg ${
+            className={`pointer-events-auto py-2 px-3.5 rounded-xl bg-neutral-900/95 border text-xs font-semibold text-white flex items-center justify-center gap-2 shadow-lg ${
               statusTone === 'error'
                 ? 'border-[#FE2C55]/80'
                 : statusTone === 'success'
@@ -1039,7 +1082,16 @@ export function CreateView({
             {statusTone === 'error' && !uploadingMedia && (
               <AlertCircle className="w-3.5 h-3.5 text-[#FE2C55] shrink-0" />
             )}
-            <span>{statusMsg}</span>
+            <span className="flex-1 text-center">{statusMsg}</span>
+            {uploadFailed && lastUploadRef.current && !uploadingMedia && (
+              <button
+                type="button"
+                onClick={handleRetryUpload}
+                className="shrink-0 px-2.5 py-1 rounded-lg bg-[#FE2C55] hover:bg-[#e8244b] text-white text-[11px] font-bold cursor-pointer"
+              >
+                Réessayer
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -3126,6 +3178,15 @@ export function CreateView({
                   <Check className="w-4 h-4 shrink-0" />
                 )}
                 <span className="flex-1">{statusMsg}</span>
+                {uploadFailed && lastUploadRef.current && (
+                  <button
+                    type="button"
+                    onClick={handleRetryUpload}
+                    className="shrink-0 px-3 py-1.5 rounded-lg bg-[#FE2C55] hover:bg-[#e8244b] text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    Réessayer
+                  </button>
+                )}
               </div>
             )}
 

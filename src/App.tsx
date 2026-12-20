@@ -507,8 +507,16 @@ export default function App() {
     }
 
     apiFetch('/api/auth/status')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { sessionUser?: AuthSessionUser | null; token?: string | null } | null) => {
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const parsed = await readJsonResponse<{
+          sessionUser?: AuthSessionUser | null;
+          token?: string | null;
+        }>(res);
+        if (parsed.isProxyRedirect || !parsed.isJson) return null;
+        return parsed.data;
+      })
+      .then((data) => {
         if (!active || !data) return;
         if (data.sessionUser && data.token) {
           setAuthToken(data.token);
@@ -550,6 +558,9 @@ export default function App() {
               prev.monetizationNotifyEnabled,
           }));
         } else {
+          // Server explicitly confirmed no active session (e.g., revoked or logged out)
+          setAuthToken(null);
+          liveSocket.syncAuth(null);
           setIsAuthenticated(false);
         }
       })
@@ -1227,8 +1238,11 @@ export default function App() {
   const handleViewVideo = (videoId: string) => {
     const target = videos.find((v) => v.id === videoId);
     if (!target) return;
-    // Never give a view when the creator watches their own video
-    if (target.authorHandle.toLowerCase() === profile.handle.toLowerCase()) {
+    // Never count a view when the creator watches their own video
+    if (
+      isAuthenticated &&
+      target.authorHandle.toLowerCase() === profile.handle.toLowerCase()
+    ) {
       return;
     }
 
@@ -1241,12 +1255,6 @@ export default function App() {
         setVideos((prev) =>
           prev.map((v) => (v.id === videoId ? updated : v))
         );
-        if (updated.viewsCount > target.viewsCount) {
-          setProfile((prev) => ({
-            ...prev,
-            monthlyViewsCount: prev.monthlyViewsCount + 1,
-          }));
-        }
       })
       .catch(() => {});
   };

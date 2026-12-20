@@ -556,15 +556,19 @@ export function HomeFeedView({
     networkProfile?.isSlowConnection,
   ]);
 
-  // Real view counting: wait ~1.2s of watching the active video before registering a view
+  // Real view counting: wait ~1.2s of watching someone else's video (never count own views)
   useEffect(() => {
     if (!currentVideo || !onViewVideo || !canPlayActiveFeed) return;
+    const isOwnVideo =
+      isAuthenticated &&
+      currentVideo.authorHandle.toLowerCase() === currentUserHandle.toLowerCase();
+    if (isOwnVideo) return;
     const vidId = currentVideo.id;
     const timer = window.setTimeout(() => {
       onViewVideo(vidId);
     }, 1200);
     return () => window.clearTimeout(timer);
-  }, [currentVideo?.id, onViewVideo, canPlayActiveFeed]);
+  }, [currentVideo?.id, currentVideo?.authorHandle, onViewVideo, canPlayActiveFeed, isAuthenticated, currentUserHandle]);
 
   // Desktop ArrowUp / ArrowDown navigation for smooth vertical feed control
   useEffect(() => {
@@ -1926,57 +1930,9 @@ export function HomeFeedView({
                     </div>
                   )}
 
-                  {/* Owner Manage Controls (Analytics / Edit / Delete with confirmation) */}
-                  {!clearDisplayMode && isOwner && (
-                    <div className="absolute top-20 left-3 z-20 flex items-center gap-1.5">
-                      {onOpenVideoAnalytics && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onOpenVideoAnalytics(video.id);
-                          }}
-                          aria-label="Analyser cette vidéo"
-                          className="h-8 px-2.5 rounded-lg bg-black/75 hover:bg-black border border-[#25F4EE]/40 text-[#25F4EE] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <BarChart3 className="w-3.5 h-3.5" />
-                          <span>Analyser</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setEditingVideo(video);
-                          setEditDesc(video.description);
-                          setEditMusic(video.musicTitle);
-                        }}
-                        aria-label="Modifier cette publication"
-                        className="h-8 px-2.5 rounded-lg bg-black/70 hover:bg-black border border-white/20 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        <span>Modifier</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setConfirmDeleteVideo(video);
-                        }}
-                        aria-label="Supprimer cette publication"
-                        className="h-8 px-2.5 rounded-lg bg-[#FE2C55]/90 hover:bg-[#FE2C55] text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Supprimer</span>
-                      </button>
-                    </div>
-                  )}
-
                   {/* LIVE indicator if live + direct gift button */}
                   {!clearDisplayMode && video.isLive && (
-                    <div
-                      className={`absolute ${isOwner ? 'top-30' : 'top-20'} left-4 z-20 flex items-center gap-2`}
-                    >
+                    <div className="absolute top-20 left-4 z-20 flex items-center gap-2">
                       <div className="flex items-center gap-2 bg-[#FE2C55] px-2.5 py-1 rounded-md text-[11px] font-bold tracking-wide">
                         <span>LIVE</span>
                         <span aria-hidden="true">·</span>
@@ -2233,6 +2189,46 @@ export function HomeFeedView({
                         </span>
                       )}
                     </div>
+
+                    {/* Creator-only private analytics & edit strip anchored at the bottom of the video */}
+                    {isAuthenticated &&
+                      (video.authorHandle.toLowerCase() === currentUserHandle.toLowerCase() || isOwner) && (
+                        <div className="pt-1 flex items-center gap-2">
+                          {video.authorHandle.toLowerCase() === currentUserHandle.toLowerCase() &&
+                            onOpenVideoAnalytics && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onOpenVideoAnalytics(video.id);
+                                }}
+                                aria-label="Analyser cette vidéo"
+                                className="h-7 px-2.5 rounded-md bg-black/65 hover:bg-black/85 border border-white/15 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 backdrop-blur-sm cursor-pointer transition-colors"
+                              >
+                                <BarChart3 className="w-3.5 h-3.5 text-[#20D5EC]" />
+                                <span className="font-mono-num">
+                                  {formatCompactCount(video.viewsCount)} vues
+                                </span>
+                                <span aria-hidden="true" className="text-white/40">·</span>
+                                <span className="text-[#20D5EC]">Analyser</span>
+                              </button>
+                            )}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEditingVideo(video);
+                              setEditDesc(video.description);
+                              setEditMusic(video.musicTitle);
+                            }}
+                            aria-label="Modifier ou gérer cette publication"
+                            className="h-7 px-2.5 rounded-md bg-black/60 hover:bg-black/80 border border-white/15 text-white/90 text-[11px] font-medium inline-flex items-center gap-1 backdrop-blur-sm cursor-pointer transition-colors"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            <span>Gérer</span>
+                          </button>
+                        </div>
+                      )}
                   </div>
                   )}
 
@@ -2393,7 +2389,8 @@ export function HomeFeedView({
               </button>
               {canManageVideo(currentVideo) && (
                 <>
-                  {onOpenVideoAnalytics && (
+                  {currentVideo.authorHandle.toLowerCase() === currentUserHandle.toLowerCase() &&
+                    onOpenVideoAnalytics && (
                     <button
                       type="button"
                       onClick={() => onOpenVideoAnalytics(currentVideo.id)}
@@ -2719,6 +2716,20 @@ export function HomeFeedView({
                   className="h-11 rounded-xl bg-[#FE2C55] text-white text-sm font-bold cursor-pointer disabled:opacity-50"
                 >
                   {busyAction ? 'Enregistrement...' : 'Enregistrer'}
+                </button>
+              </div>
+              <div className="pt-2 border-t border-neutral-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = editingVideo;
+                    setEditingVideo(null);
+                    setConfirmDeleteVideo(target);
+                  }}
+                  className="w-full h-10 rounded-xl bg-rose-50 hover:bg-rose-100 text-[#FE2C55] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Supprimer cette publication</span>
                 </button>
               </div>
             </form>

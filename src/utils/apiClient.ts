@@ -1,22 +1,59 @@
-// In-memory session token store (never persisted in localStorage or sessionStorage)
-let memoryAuthToken: string | null = null;
-let memoryGuestId: string | null = null;
+const AUTH_TOKEN_STORAGE_KEY = 'nexora_session_token_v1';
+const GUEST_ID_STORAGE_KEY = 'nexora_guest_id_v1';
+
+function readStoredString(key: string): string | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const val = window.localStorage.getItem(key);
+    return val && val.trim() ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredString(key: string, value: string | null): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (value && value.trim()) {
+      window.localStorage.setItem(key, value.trim());
+    } else {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage quota or private-mode restrictions
+  }
+}
+
+// Persistent session token & guest client ID (cleared only on explicit logout)
+let memoryAuthToken: string | null = readStoredString(AUTH_TOKEN_STORAGE_KEY);
+let memoryGuestId: string | null = readStoredString(GUEST_ID_STORAGE_KEY);
 
 export function setAuthToken(token: string | null): void {
-  memoryAuthToken = token && token.trim() ? token.trim() : null;
+  const clean = token && token.trim() ? token.trim() : null;
+  memoryAuthToken = clean;
+  writeStoredString(AUTH_TOKEN_STORAGE_KEY, clean);
 }
 
 export function getAuthToken(): string | null {
+  if (!memoryAuthToken) {
+    memoryAuthToken = readStoredString(AUTH_TOKEN_STORAGE_KEY);
+  }
   return memoryAuthToken;
 }
 
 export function getGuestClientId(): string {
   if (memoryGuestId) return memoryGuestId;
+  const stored = readStoredString(GUEST_ID_STORAGE_KEY);
+  if (stored) {
+    memoryGuestId = stored;
+    return memoryGuestId;
+  }
   const random =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID().replace(/-/g, '')
       : `${Date.now()}${Math.random().toString(36).slice(2, 12)}`;
   memoryGuestId = `guest_${random}`;
+  writeStoredString(GUEST_ID_STORAGE_KEY, memoryGuestId);
   return memoryGuestId;
 }
 
@@ -130,6 +167,7 @@ export function uploadMediaWithProgress(
     const xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/media/upload', true);
     xhr.withCredentials = true;
+    xhr.timeout = 120_000;
 
     const normalizedType =
       contentType.split(';')[0].trim().toLowerCase() || 'application/octet-stream';
@@ -175,6 +213,7 @@ export function uploadMediaWithProgress(
 
     xhr.onerror = () => reject(new Error('network_error'));
     xhr.onabort = () => reject(new Error('upload_aborted'));
+    xhr.ontimeout = () => reject(new Error('upload_timeout'));
     xhr.send(blob);
   });
 }

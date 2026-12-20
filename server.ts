@@ -61,8 +61,31 @@ if (!fs.existsSync(UPLOADS_DIR)) {
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 }
 
-const SESSION_SECRET =
-  process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+const SESSION_SECRET_FILE_PATH = path.resolve(DATA_DIR, '.nexora-session-secret');
+
+function loadOrCreateSessionSecret(): string {
+  const fromEnv = process.env.SESSION_SECRET?.trim();
+  if (fromEnv && fromEnv.length >= 16) return fromEnv;
+  try {
+    if (fs.existsSync(SESSION_SECRET_FILE_PATH)) {
+      const existing = fs.readFileSync(SESSION_SECRET_FILE_PATH, 'utf-8').trim();
+      if (existing.length >= 32) return existing;
+    }
+  } catch {
+    // Regenerate below if unreadable
+  }
+  const generated = crypto.randomBytes(32).toString('hex');
+  try {
+    fs.writeFileSync(SESSION_SECRET_FILE_PATH, generated, { mode: 0o600, encoding: 'utf-8' });
+  } catch {
+    // Best-effort persistence
+  }
+  return generated;
+}
+
+const SESSION_SECRET = loadOrCreateSessionSecret();
+const SESSION_TTL_SEC = 365 * 24 * 60 * 60;
+const SESSION_TTL_MS = SESSION_TTL_SEC * 1000;
 
 const CATEGORY_LABELS: Record<OwnerRevenueCategory, string> = {
   ads: 'Publicités',
@@ -367,7 +390,7 @@ function safeEqualStrings(a: string, b: string): boolean {
 }
 
 function signSessionToken(user: AuthSessionUser): string {
-  const exp = Date.now() + 7 * 24 * 60 * 60 * 1000;
+  const exp = Date.now() + SESSION_TTL_MS;
   // Keep cookie/Bearer token compact by excluding potentially large avatar data URLs
   const compact: AuthSessionUser & { exp: number } = {
     role: user.role,
@@ -557,7 +580,7 @@ function setSessionCookie(req: express.Request, res: express.Response, token: st
     req.secure ||
     req.protocol === 'https' ||
     req.header('x-forwarded-proto') === 'https';
-  const maxAge = 7 * 24 * 60 * 60;
+  const maxAge = SESSION_TTL_SEC;
   const parts = [
     `nexora_session=${encodeURIComponent(token)}`,
     'Path=/',
@@ -1562,7 +1585,15 @@ async function createServer() {
           error: 'Veuillez vous connecter pour importer une vidéo ou photo.',
         });
       }
-      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+      const rawCt = (req.header('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (!Buffer.isBuffer(req.body)) {
+        return res.status(400).json({
+          error: rawCt
+            ? `Format non pris en charge (${rawCt}). Utilisez MP4, WebM, MOV, JPG, PNG ou WebP.`
+            : 'Type de fichier manquant ou non pris en charge (MP4, WebM, MOV, JPG, PNG, WebP).',
+        });
+      }
+      if (req.body.length === 0) {
         return res.status(400).json({ error: 'Fichier média vide ou invalide.' });
       }
       const detected = detectMimeExtension(
@@ -1789,12 +1820,15 @@ async function createServer() {
     }
   });
 
-  // Auth status & session restoration
+  // Auth status & session restoration (silently renews persistent session cookie)
   app.get('/api/auth/status', (req, res) => {
     syncUsersFromDisk();
     const rawUser = getAuthUser(req);
     const sessionUser = rawUser ? enrichSessionUser(rawUser) : null;
     const freshToken = sessionUser ? signSessionToken(sessionUser) : null;
+    if (freshToken) {
+      setSessionCookie(req, res, freshToken);
+    }
     const ownerClaimed =
       Boolean(cachedUsers.ownerAccount) ||
       Boolean(process.env.OWNER_PASSCODE?.trim());
@@ -2966,7 +3000,7 @@ async function createServer() {
         typeof body.templateLabel === 'string'
           ? body.templateLabel.trim().slice(0, 60)
           : undefined,
-      durationSec: Math.min(3600, Math.max(5, Number(body.durationSec) || 60)),
+      durationSec: Math.min(3600, Math.max(1, Math.round(Number(body.durationSec) || 15))),
       categories: Array.isArray(body.categories)
         ? body.categories.filter((c: unknown) => typeof c === 'string').slice(0, 5)
         : ['Pour toi', 'Communauté'],

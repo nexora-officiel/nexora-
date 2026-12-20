@@ -7,5 +7,6 @@ coverage/
 .env*
 !.env.example
 .nexora-*.json
+.nexora-session-secret
 .nexora-uploads/
 
