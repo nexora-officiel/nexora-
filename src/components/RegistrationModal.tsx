@@ -945,8 +945,8 @@ export function RegistrationModal({
                 className="relative w-full h-13 px-5 rounded-full border border-neutral-200 bg-white hover:bg-neutral-50 text-neutral-950 font-semibold text-[14px] flex items-center justify-center cursor-pointer"
               >
                 <Mail className="w-5 h-5 text-neutral-900 absolute left-5 shrink-0" />
-                <span className="truncate px-7">
-                  Continuer avec Gmail / le nom d&apos;utilisateur
+                <span className="truncate px-7 whitespace-nowrap">
+                  Continuer avec Gmail
                 </span>
                 {lastAuthMethod === 'email' && (
                   <span className="absolute -top-2.5 right-3 px-2.5 py-0.5 rounded-full bg-[#20D5EC] text-white text-[10px] font-bold shadow-xs">
@@ -983,8 +983,8 @@ export function RegistrationModal({
                     d="M12 4.85c1.84 0 3.49.64 4.78 1.88l3.56-3.56C18.07 1.19 15.3 0 12 0 7.21 0 3.07 2.8 1.04 6.83l3.99 3.14C6.01 7.03 8.76 4.85 12 4.85Z"
                   />
                 </svg>
-                <span className="truncate px-7">
-                  {googleBusy ? 'Connexion avec Google...' : 'Continuer avec Google'}
+                <span className="truncate px-7 whitespace-nowrap">
+                  {googleBusy ? 'Connexion avec Google…' : 'Continuer avec Google'}
                 </span>
                 {lastAuthMethod === 'google' && (
                   <span className="absolute -top-2.5 right-3 px-2.5 py-0.5 rounded-full bg-[#20D5EC] text-white text-[10px] font-bold shadow-xs">
@@ -994,18 +994,9 @@ export function RegistrationModal({
               </button>
 
               {googleConfigured === false && (
-                <div className="text-[11px] text-neutral-500 text-center px-2 space-y-0.5">
-                  <p>
-                    Google OAuth prêt : ajoutez{' '}
-                    <strong className="text-neutral-700">GOOGLE_CLIENT_ID</strong> et{' '}
-                    <strong className="text-neutral-700">GOOGLE_CLIENT_SECRET</strong> dans les secrets serveur.
-                  </p>
-                  {googleRedirectUri && (
-                    <p className="text-[10px] text-neutral-400 break-all">
-                      URI de redirection : {googleRedirectUri}
-                    </p>
-                  )}
-                </div>
+                <p className="text-[11px] text-neutral-500 text-center px-2">
+                  Utilisez votre Gmail ou votre numéro de téléphone pour vous connecter immédiatement.
+                </p>
               )}
 
               <button

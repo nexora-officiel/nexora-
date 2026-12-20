@@ -6,7 +6,10 @@ import {
   CheckCircle2,
   Clapperboard,
   FileBadge2,
+  Gift,
+  Globe2,
   IdCard,
+  Radio,
   Share2,
   ShieldCheck,
   TrendingUp,
@@ -21,11 +24,14 @@ import {
   VideoPost,
 } from '../types/nexora';
 import {
+  ELIGIBLE_COUNTRIES,
   formatLocalAmount,
   formatUsdAmount,
   formatUsdAsLocal,
   getCountryByCode,
+  isMonetizationEligibleCountry,
 } from '../data/countriesAndPayments';
+import { CreatorTiersSection } from './CreatorTiersSection';
 
 interface MonetizationViewProps {
   profile: UserProfile;
@@ -36,6 +42,7 @@ interface MonetizationViewProps {
   onToggleNotify: () => void;
   onVerifyIdentity: (docType: IdentityDocType, photoDataUrl: string) => void;
   onOpenWithdraw: () => void;
+  onStartLive?: () => void;
 }
 
 const DOC_OPTIONS: Array<{
@@ -69,8 +76,11 @@ export function MonetizationView({
   onToggleNotify,
   onVerifyIdentity,
   onOpenWithdraw,
+  onStartLive,
 }: MonetizationViewProps) {
   const country = getCountryByCode(profile.countryCode);
+  const monetizationEligible =
+    profile.role === 'owner' || isMonetizationEligibleCountry(profile.countryCode);
 
   const followersTarget = 10000;
   const viewsTarget = 100000;
@@ -210,117 +220,159 @@ export function MonetizationView({
       </header>
 
       <div className="max-w-xl w-full mx-auto flex-1 px-5 pt-2 pb-6 flex flex-col gap-7">
-        {/* ÉTAPE 1 : Programme de Récompenses fidèle aux captures */}
-        {!criteriaMet ? (
-          <>
-            {/* Hero Title with mint cyan swoosh */}
-            <section className="space-y-1.5">
-              <p className="text-[19px] font-medium text-neutral-900">
-                Tu es si près du but
-              </p>
-              <div className="relative inline-block">
-                <svg
-                  viewBox="0 0 260 44"
-                  aria-hidden="true"
-                  className="pointer-events-none absolute right-2 top-3 w-52 h-11 opacity-85"
-                >
-                  <path
-                    d="M10 30C45 8 78 36 112 16s68 20 138-4"
-                    fill="none"
-                    stroke="#A6F4E8"
-                    strokeWidth="12"
-                    strokeLinecap="round"
-                  />
-                </svg>
-                <h1 className="relative font-display font-extrabold text-[34px] leading-[1.08] tracking-tight text-black">
-                  Programme de
-                  <br />
-                  Récompenses pour
-                  <br />
-                  les créateurs
+        {!monetizationEligible ? (
+          <div className="space-y-6 pt-2">
+            <section className="relative rounded-2xl bg-neutral-950 text-white p-6 space-y-4 overflow-hidden shadow-sm">
+              <img
+                src="/assets/images/creator-filming.jpg"
+                alt=""
+                aria-hidden="true"
+                referrerPolicy="no-referrer"
+                className="absolute inset-0 w-full h-full object-cover opacity-35"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/75 to-black/55" />
+              <div className="relative z-10 space-y-4">
+                <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#25F4EE]">
+                  <Globe2 className="w-4 h-4" />
+                  <span>{country.flag} {country.name} · Cadeaux LIVE actifs</span>
+                </div>
+                <h1 className="font-display font-extrabold text-2xl leading-tight">
+                  Dans votre pays, le LIVE vous rémunère directement
                 </h1>
+                <p className="text-sm text-white/80 leading-relaxed">
+                  NEXORA est disponible dans tous les pays du monde. La monétisation par vues vidéo (+1 min) est actuellement réservée à 15 pays éligibles, mais vous pouvez déjà recevoir des <strong>cadeaux LIVE</strong> et retirer vos gains à tout moment.
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                  {onStartLive && (
+                    <button
+                      type="button"
+                      onClick={onStartLive}
+                      className="h-11 rounded-xl bg-[#FE2C55] hover:bg-[#e8244b] text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <Radio className="w-4 h-4" />
+                      <span>Lancer un LIVE</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onOpenWithdraw}
+                    className="h-11 rounded-xl bg-white hover:bg-neutral-100 text-neutral-950 font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <Wallet className="w-4 h-4" />
+                    <span>Voir mes gains LIVE</span>
+                  </button>
+                </div>
               </div>
             </section>
 
-            {/* 3 Pastel Benefit Cards with clean line-art SVGs */}
-            <section className="space-y-4">
-              {/* Card 1: Soft Yellow */}
-              <div className="relative rounded-3xl bg-[#FFF6C8] px-5 py-6 flex items-center justify-between gap-4 overflow-hidden">
-                <p className="font-display font-bold text-[19px] leading-snug text-neutral-950 max-w-[215px]">
-                  Obtiens des récompenses pour tes vidéos de plus de 1 minute
-                </p>
-                <svg viewBox="0 0 88 88" className="w-[84px] h-[84px] shrink-0" aria-hidden="true">
-                  <ellipse cx="44" cy="70" rx="28" ry="6" fill="#1F2329" />
-                  <circle cx="52" cy="36" r="24" fill="#FFFFFF" stroke="#1F2329" strokeWidth="3.5" />
-                  <path
-                    d="M52 22l3.8 10.2L66 36l-10.2 3.8L52 50l-3.8-10.2L38 36l10.2-3.8L52 22Z"
-                    fill="#FFF6C8"
-                    stroke="#1F2329"
-                    strokeWidth="3"
-                    strokeLinejoin="round"
-                  />
-                  <ellipse cx="64" cy="64" rx="10" ry="4" fill="#FFFFFF" stroke="#1F2329" strokeWidth="3" />
-                </svg>
+            <section className="rounded-2xl border border-neutral-200 p-5 space-y-3">
+              <div className="flex items-center gap-2">
+                <Gift className="w-5 h-5 text-[#FE2C55]" />
+                <h2 className="font-display font-bold text-base text-black">
+                  Solde de cadeaux LIVE disponible
+                </h2>
               </div>
+              <div className="font-display font-extrabold text-3xl tabular-nums text-black">
+                {formatUsdAsLocal(creatorBalanceUsd, country.code)}{' '}
+                <span className="text-sm font-semibold text-neutral-500">
+                  ({formatUsdAmount(creatorBalanceUsd)})
+                </span>
+              </div>
+              <p className="text-xs text-neutral-500">
+                Vous recevez <strong>50 %</strong> de chaque cadeau envoyé pendant vos LIVE en direct.
+              </p>
+            </section>
 
-              {/* Card 2: Soft Mint */}
-              <div className="relative rounded-3xl bg-[#DDF6F2] px-5 py-6 flex items-center justify-between gap-4 overflow-hidden">
-                <p className="font-display font-bold text-[19px] leading-snug text-neutral-950 max-w-[205px]">
-                  Plus de récompenses pour le contenu de qualité
-                </p>
-                <svg viewBox="0 0 92 78" className="w-[88px] h-[74px] shrink-0" aria-hidden="true">
-                  <g transform="rotate(-10 42 42)">
-                    <rect
-                      x="10"
-                      y="22"
-                      width="62"
-                      height="40"
-                      rx="6"
-                      fill="#FFFFFF"
-                      stroke="#1F2329"
-                      strokeWidth="3.5"
-                    />
-                    <path d="M36 33l16 9-16 9V33Z" fill="#1F2329" />
-                  </g>
-                  <circle cx="71" cy="24" r="14" fill="#FFFFFF" stroke="#1F2329" strokeWidth="3.5" />
-                  <circle cx="71" cy="24" r="6" fill="#1F2329" />
-                  <circle cx="71" cy="24" r="2.5" fill="#FFFFFF" />
-                </svg>
-              </div>
+            <CreatorTiersSection
+              profile={profile}
+              country={country}
+              monthlyViewsCount={countedMonthlyViews}
+            />
 
-              {/* Card 3: Soft Lavender */}
-              <div className="relative rounded-3xl bg-[#E9E6FA] px-5 py-6 flex items-center justify-between gap-4 overflow-hidden">
-                <p className="font-display font-bold text-[19px] leading-snug text-neutral-950 max-w-[205px]">
-                  Monétiser avec d&apos;autres créateurs tendance
-                </p>
-                <svg viewBox="0 0 92 84" className="w-[86px] h-[78px] shrink-0" aria-hidden="true">
-                  <rect
-                    x="18"
-                    y="10"
-                    width="44"
-                    height="64"
-                    rx="7"
-                    transform="rotate(-8 40 42)"
-                    fill="#FFFFFF"
-                    stroke="#1F2329"
-                    strokeWidth="3.5"
-                  />
-                  <circle cx="52" cy="40" r="18" fill="#E9E6FA" stroke="#1F2329" strokeWidth="3.5" />
-                  <path
-                    d="M39 42c3-7 8-7 13 0s10 7 13 0"
-                    fill="none"
-                    stroke="#1F2329"
-                    strokeWidth="3.5"
-                    strokeLinecap="round"
-                  />
-                  <path
-                    d="M65 53l16 16"
-                    stroke="#1F2329"
-                    strokeWidth="7"
-                    strokeLinecap="round"
-                  />
-                </svg>
+            <section className="rounded-2xl border border-neutral-200 p-5 space-y-3">
+              <h2 className="font-display font-bold text-sm text-black">
+                Les 15 pays éligibles à la monétisation vidéo
+              </h2>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {ELIGIBLE_COUNTRIES.map((c) => (
+                  <div
+                    key={c.code}
+                    className="px-3 py-2 rounded-xl bg-neutral-50 border border-neutral-200 text-xs font-semibold text-neutral-900 flex items-center gap-2 truncate"
+                  >
+                    <span>{c.flag}</span>
+                    <span className="truncate">{c.name}</span>
+                  </div>
+                ))}
               </div>
+            </section>
+          </div>
+        ) : !criteriaMet ? (
+          /* ÉTAPE 1 : Programme de Récompenses fidèle aux captures */
+          <>
+            {/* Editorial Creator Program Hero */}
+            <section className="space-y-2 pt-1">
+              <p className="text-xs font-semibold text-[#FE2C55] tracking-wide">
+                NEXORA Créateurs
+              </p>
+              <h1 className="font-display font-extrabold text-[30px] sm:text-[34px] leading-[1.08] tracking-tight text-neutral-950">
+                Programme de Récompenses pour les créateurs
+              </h1>
+              <p className="text-sm text-neutral-600 leading-relaxed max-w-md">
+                Monétisez vos vidéos originales de plus d&apos;une minute et recevez des cadeaux en direct dans {country.flag} {country.name}.
+              </p>
+            </section>
+
+            {/* 3 Modern Photographic Feature Cards (zero cartoon SVG drawings) */}
+            <section className="space-y-3">
+              {[
+                {
+                  img: '/assets/images/creator-filming.jpg',
+                  alt: 'Créateur filmant une vidéo verticale en studio',
+                  kicker: 'Formats longs',
+                  title: 'Des récompenses pour vos vidéos de plus de 1 minute',
+                  detail: 'Revenus calculés sur les vues qualifiées depuis le fil Pour toi.',
+                },
+                {
+                  img: '/assets/images/video-quality.jpg',
+                  alt: 'Caméra cinéma et smartphone pour vidéo haute qualité',
+                  kicker: 'Qualité & originalité',
+                  title: 'Un RPM plus élevé pour le contenu soigné',
+                  detail: 'La rétention, la netteté et l’engagement boostent vos gains mensuels.',
+                },
+                {
+                  img: '/assets/images/creators-collab.jpg',
+                  alt: 'Deux créateurs collaborant sur smartphone',
+                  kicker: 'Communauté',
+                  title: 'Grandissez et monétisez avec les créateurs tendance',
+                  detail: 'Cumulez vos récompenses vidéo avec les cadeaux reçus en LIVE.',
+                },
+              ].map((card) => (
+                <article
+                  key={card.title}
+                  className="relative h-44 sm:h-48 rounded-2xl overflow-hidden bg-neutral-950 border border-neutral-200/80 shadow-sm"
+                >
+                  <img
+                    src={card.img}
+                    alt={card.alt}
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                    className="absolute inset-0 w-full h-full object-cover object-center"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/45 to-black/15" />
+                  <div className="relative h-full p-5 flex flex-col justify-end text-white">
+                    <span className="text-[11px] font-semibold text-white/80 tracking-wide">
+                      {card.kicker}
+                    </span>
+                    <h3 className="font-display font-bold text-lg leading-snug mt-0.5 max-w-[92%]">
+                      {card.title}
+                    </h3>
+                    <p className="text-xs text-white/75 mt-1 max-w-[90%]">
+                      {card.detail}
+                    </p>
+                  </div>
+                </article>
+              ))}
             </section>
 
             {/* Requirements Section matching Screenshot 6 */}
@@ -359,7 +411,7 @@ export function MonetizationView({
                         style={{ width: `${Math.max(followersPct, profile.followersCount > 0 ? 4 : 0)}%` }}
                       />
                     </div>
-                    <span className="text-[13px] font-mono-num text-neutral-500 shrink-0">
+                    <span className="text-[13px] tabular-nums text-neutral-500 shrink-0">
                       {profile.followersCount.toLocaleString('fr-FR')}
                     </span>
                   </div>
@@ -383,7 +435,7 @@ export function MonetizationView({
                         style={{ width: `${Math.max(viewsPct, countedMonthlyViews > 0 ? 4 : 0)}%` }}
                       />
                     </div>
-                    <span className="text-[13px] font-mono-num text-neutral-500 shrink-0">
+                    <span className="text-[13px] tabular-nums text-neutral-500 shrink-0">
                       {countedMonthlyViews.toLocaleString('fr-FR')}
                     </span>
                   </div>
@@ -404,13 +456,19 @@ export function MonetizationView({
               </p>
             </section>
 
-            {/* Sticky bottom pink pill */}
+            <CreatorTiersSection
+              profile={profile}
+              country={country}
+              monthlyViewsCount={countedMonthlyViews}
+            />
+
+            {/* Sticky bottom action */}
             <div className="fixed inset-x-0 bottom-0 z-30 bg-white border-t border-neutral-100 px-5 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
               <div className="max-w-xl mx-auto">
                 <button
                   type="button"
                   onClick={onToggleNotify}
-                  className={`w-full h-13 rounded-full font-bold text-[15px] flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                  className={`w-full h-12 rounded-xl font-bold text-[15px] flex items-center justify-center gap-2 transition-colors cursor-pointer ${
                     profile.monetizationNotifyEnabled
                       ? 'bg-neutral-900 text-white'
                       : 'bg-[#FE2C55] hover:bg-[#e8244b] text-white'
@@ -570,7 +628,7 @@ export function MonetizationView({
                 <div className="text-xs text-neutral-400">
                   Solde disponible · Programme de récompenses
                 </div>
-                <div className="mt-1 font-display font-extrabold text-3xl font-mono-num">
+                <div className="mt-1 font-display font-extrabold text-3xl tabular-nums">
                   {formatUsdAsLocal(creatorBalanceUsd, country.code)}{' '}
                   <span className="text-sm text-[#25F4EE] font-semibold">
                     ({formatUsdAmount(creatorBalanceUsd)})
@@ -589,7 +647,7 @@ export function MonetizationView({
                   <span className="text-neutral-400 block">
                     Vues qualifiées
                   </span>
-                  <span className="font-mono-num font-bold text-sm text-white">
+                  <span className="tabular-nums font-bold text-sm text-white">
                     {qualifiedTotalViews.toLocaleString('fr-FR')}
                   </span>
                 </div>
@@ -597,7 +655,7 @@ export function MonetizationView({
                   <span className="text-neutral-400 block">
                     RPM moyen / 1k
                   </span>
-                  <span className="font-mono-num font-bold text-sm text-[#25F4EE]">
+                  <span className="tabular-nums font-bold text-sm text-[#25F4EE]">
                     {ratePer1kLabel}
                   </span>
                 </div>
@@ -605,12 +663,19 @@ export function MonetizationView({
                   <span className="text-neutral-400 block">
                     Vidéos +1 min
                   </span>
-                  <span className="font-mono-num font-bold text-sm text-white">
+                  <span className="tabular-nums font-bold text-sm text-white">
                     {eligibleVideos.length}
                   </span>
                 </div>
               </div>
             </section>
+
+            <CreatorTiersSection
+              profile={profile}
+              country={country}
+              monthlyViewsCount={countedMonthlyViews}
+              compact
+            />
 
             {/* TikTok Eligible Videos (+1 min) Breakdown */}
             <section className="rounded-2xl border border-neutral-200 p-4 space-y-3">
@@ -619,7 +684,7 @@ export function MonetizationView({
                   <TrendingUp className="w-4 h-4 text-[#FE2C55]" />
                   <span>Vidéos éligibles (+1 min)</span>
                 </h3>
-                <span className="text-xs text-neutral-500 font-mono-num">
+                <span className="text-xs text-neutral-500 tabular-nums">
                   {eligibleVideos.length} / {myVideos.length} vidéos
                 </span>
               </div>
@@ -645,11 +710,11 @@ export function MonetizationView({
                               {vid.description || 'Vidéo +1 min'}
                             </span>
                           </div>
-                          <div className="text-[11px] text-neutral-500 font-mono-num mt-0.5">
+                          <div className="text-[11px] text-neutral-500 tabular-nums mt-0.5">
                             {qViews.toLocaleString('fr-FR')} vues qualifiées · RPM {ratePer1kLabel}
                           </div>
                         </div>
-                        <div className="text-xs font-mono-num font-bold text-emerald-700 shrink-0">
+                        <div className="text-xs tabular-nums font-bold text-emerald-700 shrink-0">
                           +{formatUsdAsLocal(estUsd, country.code)}
                         </div>
                       </div>
@@ -681,7 +746,7 @@ export function MonetizationView({
             <button
               type="button"
               onClick={onOpenWithdraw}
-              className="w-full h-13 rounded-xl bg-[#FE2C55] hover:bg-[#e8244b] text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-[#FE2C55]/20 transition-colors cursor-pointer"
+              className="w-full h-12 rounded-xl bg-[#FE2C55] hover:bg-[#e8244b] text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               <Wallet className="w-4 h-4" />
               <span>Retirer mes gains</span>

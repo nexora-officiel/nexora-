@@ -1,4 +1,11 @@
-import { EligibleCountry, EligibleCountryCode } from '../types/nexora';
+import { EligibleCountry, EligibleCountryCode, PaymentMethodDef } from '../types/nexora';
+import {
+  EXTRA_WORLD_COUNTRIES,
+  MONETIZATION_COUNTRY_CODES,
+  isMonetizationEligibleCountry,
+} from './worldCountries';
+
+export { MONETIZATION_COUNTRY_CODES, isMonetizationEligibleCountry };
 
 export const ELIGIBLE_COUNTRIES: EligibleCountry[] = [
   {
@@ -501,48 +508,75 @@ export const ELIGIBLE_COUNTRIES: EligibleCountry[] = [
   },
 ];
 
-export function getCountryByCode(code: EligibleCountryCode): EligibleCountry {
-  return (
-    ELIGIBLE_COUNTRIES.find((c) => c.code === code) ?? ELIGIBLE_COUNTRIES[0]
-  );
-}
-
-export function formatLocalAmount(
-  eurEquivalent: number,
-  country: EligibleCountry
-): string {
-  const rates: Record<EligibleCountryCode, number> = {
-    CI: 655,
-    ML: 655,
-    SN: 655,
-    CM: 655,
-    GH: 16,
-    MA: 10.8,
-    NG: 1680,
-    GN: 9200,
-    FR: 1,
-    ES: 1,
-    IT: 1,
-    DE: 1,
-    CA: 1.5,
-    US: 1.08,
-    BR: 6.1,
-  };
-  const converted = Math.round(eurEquivalent * rates[country.code]);
-  const formatted = converted.toLocaleString('fr-FR');
-  if (
-    country.currencySymbol === '€' ||
-    country.currencySymbol === '$' ||
-    country.currencySymbol === '$ CA' ||
-    country.currencySymbol === 'R$' ||
-    country.currencySymbol === '₦'
-  ) {
-    return `${formatted} ${country.currencySymbol}`;
+function buildDefaultMethodsForCountry(
+  dialCode: string,
+  currency: string
+): PaymentMethodDef[] {
+  const methods: PaymentMethodDef[] = [];
+  if (currency === 'XOF' || currency === 'XAF') {
+    methods.push({
+      id: 'mobile_money',
+      name: 'Mobile Money',
+      type: 'mobile_money',
+      inputLabel: `Numéro Mobile Money (${dialCode})`,
+      placeholder: `${dialCode} 00 00 00 00`,
+      processingTime: 'Instantané',
+      accentColor: '#FF7900',
+    });
   }
-  return `${formatted} ${country.currencySymbol}`;
+  methods.push(
+    {
+      id: 'paypal',
+      name: 'PayPal',
+      type: 'wallet',
+      inputLabel: 'Adresse Gmail / e-mail PayPal',
+      placeholder: 'createur@gmail.com',
+      processingTime: 'Instantané',
+      accentColor: '#003087',
+    },
+    {
+      id: 'carte_bancaire',
+      name: 'Visa / Mastercard',
+      type: 'card',
+      inputLabel: 'Numéro de carte bancaire',
+      placeholder: '4000 •••• •••• 1234',
+      processingTime: 'Sous 24h',
+      accentColor: '#0F172A',
+    },
+    {
+      id: 'virement_bancaire',
+      name: 'Virement bancaire',
+      type: 'bank',
+      inputLabel: 'IBAN / Compte bancaire',
+      placeholder: 'Compte / SWIFT / IBAN',
+      processingTime: '1 à 3 jours',
+      accentColor: '#1E293B',
+    }
+  );
+  return methods;
 }
 
-export const USD_EXCHANGE_RATES: Record<EligibleCountryCode, number> = {
+const ELIGIBLE_WITH_FLAG: EligibleCountry[] = ELIGIBLE_COUNTRIES.map((c) => ({
+  ...c,
+  monetizationEligible: true,
+}));
+
+export const ALL_COUNTRIES: EligibleCountry[] = [
+  ...ELIGIBLE_WITH_FLAG,
+  ...EXTRA_WORLD_COUNTRIES.map((meta) => ({
+    code: meta.code,
+    name: meta.name,
+    dialCode: meta.dialCode,
+    currency: meta.currency,
+    currencySymbol: meta.currencySymbol,
+    flag: meta.flag,
+    region: meta.region,
+    monetizationEligible: false,
+    paymentMethods: buildDefaultMethodsForCountry(meta.dialCode, meta.currency),
+  })),
+];
+
+export const USD_EXCHANGE_RATES: Record<string, number> = {
   CI: 605,
   ML: 605,
   SN: 605,
@@ -558,13 +592,37 @@ export const USD_EXCHANGE_RATES: Record<EligibleCountryCode, number> = {
   CA: 1.39,
   US: 1,
   BR: 5.65,
+  ...Object.fromEntries(EXTRA_WORLD_COUNTRIES.map((c) => [c.code, c.usdRate])),
 };
+
+export function getCountryByCode(code: EligibleCountryCode): EligibleCountry {
+  const upper = (code || 'CI').toUpperCase();
+  return (
+    ALL_COUNTRIES.find((c) => c.code === upper) ?? ELIGIBLE_WITH_FLAG[0]
+  );
+}
+
+export function formatLocalAmount(
+  eurEquivalent: number,
+  country: EligibleCountry
+): string {
+  const usdEquiv = eurEquivalent * 1.08;
+  const rate = USD_EXCHANGE_RATES[country.code] ?? 1;
+  const converted =
+    rate >= 50
+      ? Math.round(usdEquiv * rate)
+      : Math.round(usdEquiv * rate * 100) / 100;
+  const formatted = converted.toLocaleString('fr-FR', {
+    maximumFractionDigits: rate >= 50 ? 0 : 2,
+  });
+  return `${formatted} ${country.currencySymbol}`;
+}
 
 export function convertUsdToLocal(
   amountUsd: number,
   countryCode: EligibleCountryCode
 ): number {
-  const rate = USD_EXCHANGE_RATES[countryCode];
+  const rate = USD_EXCHANGE_RATES[(countryCode || 'CI').toUpperCase()] ?? 1;
   const val = amountUsd * rate;
   if (rate >= 50) return Math.round(val);
   return Math.round(val * 100) / 100;
@@ -575,9 +633,10 @@ export function formatUsdAsLocal(
   countryCode: EligibleCountryCode
 ): string {
   const country = getCountryByCode(countryCode);
-  const localVal = convertUsdToLocal(amountUsd, countryCode);
+  const rate = USD_EXCHANGE_RATES[country.code] ?? 1;
+  const localVal = convertUsdToLocal(amountUsd, country.code);
   const formatted = localVal.toLocaleString('fr-FR', {
-    maximumFractionDigits: USD_EXCHANGE_RATES[countryCode] >= 50 ? 0 : 2,
+    maximumFractionDigits: rate >= 50 ? 0 : 2,
   });
   return `${formatted} ${country.currencySymbol}`;
 }

@@ -109,3 +109,72 @@ export function inferMediaMimeType(file: File): string {
   return 'application/octet-stream';
 }
 
+export interface MediaUploadProgressResult {
+  status: number;
+  ok: boolean;
+  isProxyRedirect: boolean;
+  data: {
+    ok?: boolean;
+    url?: string;
+    mediaType?: 'video' | 'image';
+    error?: string;
+  } | null;
+}
+
+export function uploadMediaWithProgress(
+  blob: Blob,
+  contentType: string,
+  onProgress?: (percent: number) => void
+): Promise<MediaUploadProgressResult> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/media/upload', true);
+    xhr.withCredentials = true;
+
+    const normalizedType =
+      contentType.split(';')[0].trim().toLowerCase() || 'application/octet-stream';
+    xhr.setRequestHeader('Content-Type', normalizedType);
+    xhr.setRequestHeader('X-Requested-With', 'NEXORA');
+    xhr.setRequestHeader('X-Nexora-Client-Id', getGuestClientId());
+    if (memoryAuthToken) {
+      xhr.setRequestHeader('Authorization', `Bearer ${memoryAuthToken}`);
+    }
+
+    if (xhr.upload && onProgress) {
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && ev.total > 0) {
+          onProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
+        }
+      };
+    }
+
+    xhr.onload = () => {
+      const ct = (xhr.getResponseHeader('content-type') || '').toLowerCase();
+      const responseUrl = xhr.responseURL || '';
+      const rawText = xhr.responseText || '';
+      const isProxyRedirect =
+        responseUrl.includes('__cookie_check') ||
+        (ct.includes('text/html') && rawText.includes('__cookie_check'));
+
+      let parsed: MediaUploadProgressResult['data'] = null;
+      if (ct.includes('application/json') || (!ct && rawText && !rawText.trimStart().startsWith('<'))) {
+        try {
+          parsed = JSON.parse(rawText);
+        } catch {
+          parsed = null;
+        }
+      }
+
+      resolve({
+        status: xhr.status,
+        ok: xhr.status >= 200 && xhr.status < 300,
+        isProxyRedirect,
+        data: parsed,
+      });
+    };
+
+    xhr.onerror = () => reject(new Error('network_error'));
+    xhr.onabort = () => reject(new Error('upload_aborted'));
+    xhr.send(blob);
+  });
+}

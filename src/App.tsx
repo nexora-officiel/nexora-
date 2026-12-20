@@ -20,6 +20,7 @@ import {
   EligibleCountryCode,
   HomeFeedTab,
   IdentityDocType,
+  LiveLaunchConfig,
   LiveRoomSummary,
   MessageThread,
   OwnerConfig,
@@ -37,7 +38,7 @@ import {
   INITIAL_VIDEOS,
 } from './data/initialFeed';
 import { DEFAULT_OWNER_LEDGER } from './data/ownerDefaults';
-import { getCountryByCode } from './data/countriesAndPayments';
+import { getCountryByCode, isMonetizationEligibleCountry } from './data/countriesAndPayments';
 import { RegistrationModal } from './components/RegistrationModal';
 import { BottomNavBar } from './components/BottomNavBar';
 import { HomeFeedView } from './components/HomeFeedView';
@@ -269,6 +270,7 @@ export default function App() {
     roomId: string | null;
     roomSummary?: LiveRoomSummary;
     initialTitle?: string;
+    launchConfig?: LiveLaunchConfig;
   } | null>(null);
 
   const liveSocket = useLiveSocket(true);
@@ -1765,15 +1767,25 @@ export default function App() {
     throw new Error(errJson?.error || 'Erreur lors du retrait.');
   };
 
-  const handleStartLive = (title: string) => {
+  const handleStartLive = (titleOrConfig: string | LiveLaunchConfig) => {
     if (!isAuthenticated) {
       setAccountModalOpen(true);
+      return;
+    }
+    if (typeof titleOrConfig === 'string') {
+      setActiveLiveSession({
+        mode: 'host',
+        roomId: null,
+        initialTitle: titleOrConfig,
+        launchConfig: { title: titleOrConfig, liveMode: 'cam' },
+      });
       return;
     }
     setActiveLiveSession({
       mode: 'host',
       roomId: null,
-      initialTitle: title,
+      initialTitle: titleOrConfig.title,
+      launchConfig: titleOrConfig,
     });
   };
 
@@ -1845,26 +1857,27 @@ export default function App() {
                     }
                     setActiveTab(item.id);
                   }}
-                  className={`w-full h-11 px-3 rounded-xl flex items-center justify-between text-sm font-semibold transition-colors cursor-pointer ${
+                  className={`w-full h-11 px-3 rounded-xl flex items-center justify-between text-[14px] transition-colors cursor-pointer ${
                     isActive
-                      ? 'bg-[#FE2C55] text-white'
+                      ? isDarkScreen
+                        ? 'bg-white/12 text-white font-semibold'
+                        : 'bg-neutral-100 text-neutral-950 font-semibold'
                       : isDarkScreen
-                        ? 'text-neutral-300 hover:bg-neutral-900'
-                        : 'text-neutral-700 hover:bg-neutral-100'
+                        ? 'text-neutral-400 hover:text-white hover:bg-white/[0.06] font-medium'
+                        : 'text-neutral-600 hover:text-neutral-950 hover:bg-neutral-50 font-medium'
                   }`}
                 >
-                  <span className="flex items-center gap-3">
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{item.label}</span>
+                  <span className="flex items-center gap-3 min-w-0">
+                    <Icon
+                      className={`w-[19px] h-[19px] shrink-0 ${
+                        isActive ? 'text-[#FE2C55]' : ''
+                      }`}
+                      strokeWidth={isActive ? 2.4 : 1.9}
+                    />
+                    <span className="truncate whitespace-nowrap">{item.label}</span>
                   </span>
                   {item.badge && (
-                    <span
-                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
-                        isActive
-                          ? 'bg-white text-[#FE2C55]'
-                          : 'bg-[#FE2C55] text-white'
-                      }`}
-                    >
+                    <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#FE2C55] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shrink-0">
                       {item.badge}
                     </span>
                   )}
@@ -1965,7 +1978,10 @@ export default function App() {
                 roomSummary: room,
               })
             }
-            onStartLiveClick={() => handleStartLive('LIVE en direct sur NEXORA !')}
+            onStartLiveClick={() => {
+              setCreateInitialMode('LIVE');
+              setActiveTab('create');
+            }}
             onRequireAuth={() => setAccountModalOpen(true)}
             onViewVideo={handleViewVideo}
             onOpenVideoAnalytics={openStudioVideoAnalytics}
@@ -2105,7 +2121,8 @@ export default function App() {
                 if (
                   creatorLedger.videoRewardsUsd === 0 &&
                   profile.monthlyViewsCount > 0 &&
-                  isAuthenticated
+                  isAuthenticated &&
+                  (profile.role === 'owner' || isMonetizationEligibleCountry(profile.countryCode))
                 ) {
                   const earnedUsd =
                     Math.round((profile.monthlyViewsCount / 1000) * 0.85 * 100) /
@@ -2131,6 +2148,10 @@ export default function App() {
                 }
               }}
               onOpenWithdraw={() => setActiveTab('creator_earnings')}
+              onStartLive={() => {
+                setCreateInitialMode('LIVE');
+                setActiveTab('create');
+              }}
             />
           )}
 
@@ -2142,6 +2163,10 @@ export default function App() {
               duetSource={duetSource}
               onClearDuetSource={() => setDuetSource(null)}
               currentUserAvatar={profile.avatarUrl}
+              currentUserName={profile.displayName}
+              currentUserHandle={profile.handle}
+              currentUserVerified={profile.isVerified}
+              suggestedHandles={people.map((p) => p.handle)}
               isAuthenticated={isAuthenticated}
               onRequireAuth={() => setAccountModalOpen(true)}
               onStartLive={handleStartLive}
@@ -2215,6 +2240,10 @@ export default function App() {
               creatorLedger={creatorLedger}
               onBack={() => setActiveTab('profile')}
               onOpenRewards={() => setActiveTab('monetization')}
+              onStartLive={() => {
+                setCreateInitialMode('LIVE');
+                setActiveTab('create');
+              }}
               onWithdrawCreator={handleCreatorWithdraw}
             />
           )}
@@ -2308,16 +2337,67 @@ export default function App() {
             roomId={activeLiveSession.roomId}
             roomSummary={activeLiveSession.roomSummary}
             initialTitle={activeLiveSession.initialTitle}
+            initialLiveMode={activeLiveSession.launchConfig?.liveMode}
+            initialGameCategory={activeLiveSession.launchConfig?.gameCategory}
+            initialGoalUsd={activeLiveSession.launchConfig?.goalUsd}
+            initialGoalLabel={activeLiveSession.launchConfig?.goalLabel}
+            initialQuality={activeLiveSession.launchConfig?.quality}
             currentUserHandle={profile.handle}
             currentUserName={profile.displayName}
+            currentUserAvatar={profile.avatarUrl}
+            currentUserCountryCode={profile.countryCode}
             currentUserVerified={Boolean(profile.isVerified || profile.role === 'owner')}
             isAuthenticated={isAuthenticated}
+            isFollowingHost={Boolean(
+              activeLiveSession.roomSummary &&
+                people.some(
+                  (p) =>
+                    p.handle.toLowerCase() ===
+                      activeLiveSession.roomSummary!.hostHandle.toLowerCase() &&
+                    p.isFollowing
+                )
+            )}
             liveSocket={liveSocket}
             onRequireAuth={() => setAccountModalOpen(true)}
+            onToggleFollowHost={handleToggleFollowHandle}
+            onGiftCompleted={() => {
+              const normHandle = profile.handle.trim().toLowerCase();
+              apiFetch(`/api/creator/ledger?handle=${encodeURIComponent(normHandle)}`)
+                .then((res) => (res.ok ? res.json() : null))
+                .then((data: CreatorEarningsState | null) => {
+                  if (data && data.creatorHandle === normHandle) {
+                    setCreatorLedger(data);
+                  }
+                })
+                .catch(() => {});
+              if (profile.role === 'owner') {
+                apiFetch('/api/owner/ledger')
+                  .then((res) => (res.ok ? res.json() : null))
+                  .then((data: OwnerLedgerState | null) => {
+                    if (data && data.config && typeof data.totalBalanceUsd === 'number') {
+                      setOwnerLedger(data);
+                    }
+                  })
+                  .catch(() => {});
+              }
+            }}
             onOpenGift={() =>
               setUserPayModal({ open: true, category: 'live_gifts' })
             }
-            onClose={() => setActiveLiveSession(null)}
+            onClose={() => {
+              setActiveLiveSession(null);
+              if (isAuthenticated) {
+                const normHandle = profile.handle.trim().toLowerCase();
+                apiFetch(`/api/creator/ledger?handle=${encodeURIComponent(normHandle)}`)
+                  .then((res) => (res.ok ? res.json() : null))
+                  .then((data: CreatorEarningsState | null) => {
+                    if (data && data.creatorHandle === normHandle) {
+                      setCreatorLedger(data);
+                    }
+                  })
+                  .catch(() => {});
+              }
+            }}
           />
         </Suspense>
       )}

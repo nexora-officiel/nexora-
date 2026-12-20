@@ -4,12 +4,19 @@ import {
   ArrowUpRight,
   Check,
   CheckCircle2,
+  ChevronDown,
   CreditCard,
   Smartphone,
   Wallet,
 } from 'lucide-react';
-import { ELIGIBLE_COUNTRIES, getCountryByCode } from '../data/countriesAndPayments';
+import {
+  formatUsdAsLocal,
+  getCountryByCode,
+  isMonetizationEligibleCountry,
+} from '../data/countriesAndPayments';
 import { EligibleCountryCode, UserProfile } from '../types/nexora';
+import { CountryPickerSheet } from './CountryPickerSheet';
+import { CreatorTiersSection } from './CreatorTiersSection';
 
 interface PaymentsViewProps {
   profile: UserProfile;
@@ -32,6 +39,9 @@ export function PaymentsView({
   onExecuteTransaction,
 }: PaymentsViewProps) {
   const country = getCountryByCode(profile.countryCode);
+  const monetizationEligible =
+    profile.role === 'owner' || isMonetizationEligibleCountry(profile.countryCode);
+  const [countryPickerOpen, setCountryPickerOpen] = useState(false);
   const [selectedMethodId, setSelectedMethodId] = useState<string>(
     country.paymentMethods.some((m) => m.id === profile.preferredPaymentMethodId)
       ? profile.preferredPaymentMethodId
@@ -111,27 +121,41 @@ export function PaymentsView({
           </button>
 
           <h1 className="font-display font-bold text-base truncate">
-            Retirer mes gains · {country.flag} {country.name}
+            Paiements et retraits
           </h1>
 
-          <select
+          <button
+            type="button"
+            onClick={() => setCountryPickerOpen(true)}
             aria-label="Changer de pays"
-            value={profile.countryCode}
-            onChange={(e) =>
-              handleSelectCountry(e.target.value as EligibleCountryCode)
-            }
-            className="h-9 px-2.5 rounded-xl border border-neutral-200 bg-neutral-50 text-xs font-semibold text-neutral-900 focus:outline-none focus:border-[#FE2C55] cursor-pointer"
+            className="h-9 px-3 rounded-xl border border-neutral-200 bg-neutral-50 hover:bg-neutral-100 text-xs font-semibold text-neutral-900 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
           >
-            {ELIGIBLE_COUNTRIES.map((c) => (
-              <option key={c.code} value={c.code}>
-                {c.flag} {c.name}
-              </option>
-            ))}
-          </select>
+            <span>{country.flag}</span>
+            <span className="max-w-[90px] truncate">{country.code}</span>
+            <ChevronDown className="w-3.5 h-3.5 text-neutral-500" />
+          </button>
         </div>
       </header>
 
       <div className="max-w-3xl mx-auto p-4 sm:p-6 space-y-5">
+        <div className="flex items-center justify-between gap-2 flex-wrap border-b border-neutral-200/70 pb-3">
+          <div className="flex items-center gap-2">
+            <span
+              className={`w-2 h-2 rounded-full ${
+                monetizationEligible ? 'bg-emerald-500' : 'bg-[#20D5EC]'
+              }`}
+            />
+            <span className="text-xs font-semibold text-neutral-900">
+              {monetizationEligible
+                ? 'Monétisation vidéo et LIVE actifs'
+                : 'Cadeaux LIVE actifs (hors 15 pays éligibles)'}
+            </span>
+          </div>
+          <span className="text-xs text-neutral-500 tabular-nums">
+            {country.flag} {country.name} · Seuil {formatUsdAsLocal(10, country.code)}
+          </span>
+        </div>
+
         {feedback && (
           <div className="p-3.5 rounded-2xl bg-neutral-950 text-white text-xs font-semibold flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 text-[#25F4EE] shrink-0" />
@@ -140,19 +164,22 @@ export function PaymentsView({
         )}
 
         {/* Balance Card */}
-        <section className="rounded-2xl bg-neutral-950 text-white p-5 sm:p-6 flex items-center justify-between">
-          <div>
+        <section className="rounded-2xl bg-neutral-950 text-white p-5 sm:p-6 flex items-center justify-between gap-4">
+          <div className="min-w-0">
             <div className="text-xs text-neutral-400">
               Solde créateur disponible ({country.name})
             </div>
-            <div className="mt-1 font-display font-extrabold text-3xl font-mono-num">
+            <div className="mt-1 font-display font-extrabold text-3xl tabular-nums">
               {profile.creatorBalanceLocal.toLocaleString('fr-FR')}{' '}
               <span className="text-lg text-[#25F4EE]">
                 {country.currencySymbol}
               </span>
             </div>
+            <div className="mt-1.5 text-[11px] text-neutral-400 tabular-nums">
+              Seuil minimum de retrait : {formatUsdAsLocal(10, country.code)} (10 USD)
+            </div>
           </div>
-          <div className="w-12 h-12 rounded-2xl bg-[#FE2C55]/15 text-[#FE2C55] flex items-center justify-center">
+          <div className="w-12 h-12 rounded-2xl bg-[#FE2C55]/15 text-[#FE2C55] flex items-center justify-center shrink-0">
             <Wallet className="w-6 h-6" />
           </div>
         </section>
@@ -251,7 +278,7 @@ export function PaymentsView({
                 min={1}
                 value={amountInput}
                 onChange={(e) => setAmountInput(e.target.value)}
-                className="flex-1 h-11 px-3.5 rounded-xl border border-neutral-300 text-sm font-mono-num font-bold"
+                className="flex-1 h-11 px-3.5 rounded-xl border border-neutral-300 text-sm tabular-nums font-bold"
               />
               <button
                 type="button"
@@ -278,34 +305,54 @@ export function PaymentsView({
             Historique des paiements
           </h3>
           <div className="divide-y divide-neutral-100">
-            {profile.transactions.map((tx) => (
-              <div
-                key={tx.id}
-                className="py-3 flex items-center justify-between text-xs"
-              >
-                <div>
-                  <div className="font-semibold text-neutral-950">
-                    {tx.kind === 'retrait' ? 'Retrait' : 'Recharge'} ·{' '}
-                    {tx.methodName}
+            {profile.transactions.length === 0 ? (
+              <p className="py-4 text-xs text-neutral-500 text-center">
+                Aucune transaction enregistrée pour le moment.
+              </p>
+            ) : (
+              profile.transactions.map((tx) => (
+                <div
+                  key={tx.id}
+                  className="py-3 flex items-center justify-between text-xs"
+                >
+                  <div>
+                    <div className="font-semibold text-neutral-950">
+                      {tx.kind === 'retrait' ? 'Retrait' : 'Recharge'} ·{' '}
+                      {tx.methodName}
+                    </div>
+                    <div className="text-neutral-500 mt-0.5">
+                      {tx.accountLabel} · {tx.date}
+                    </div>
                   </div>
-                  <div className="text-neutral-500 mt-0.5">
-                    {tx.accountLabel} · {tx.date}
+                  <div className="text-right">
+                    <div className="tabular-nums font-bold text-neutral-950">
+                      {tx.kind === 'retrait' ? '-' : '+'}
+                      {tx.amount.toLocaleString('fr-FR')} {tx.currencySymbol}
+                    </div>
+                    <div className="text-emerald-600 font-semibold">
+                      {tx.status}
+                    </div>
                   </div>
                 </div>
-                <div className="text-right">
-                  <div className="font-mono-num font-bold text-neutral-950">
-                    {tx.kind === 'retrait' ? '-' : '+'}
-                    {tx.amount.toLocaleString('fr-FR')} {tx.currencySymbol}
-                  </div>
-                  <div className="text-emerald-600 font-semibold">
-                    {tx.status}
-                  </div>
-                </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </section>
+
+        <CreatorTiersSection
+          profile={profile}
+          country={country}
+          monthlyViewsCount={profile.monthlyViewsCount}
+          compact
+        />
       </div>
+
+      <CountryPickerSheet
+        open={countryPickerOpen}
+        selectedCode={profile.countryCode}
+        onSelect={(code) => handleSelectCountry(code)}
+        onClose={() => setCountryPickerOpen(false)}
+      />
     </div>
   );
 }

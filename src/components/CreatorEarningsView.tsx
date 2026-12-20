@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   Clapperboard,
   Gift,
+  Radio,
   Wallet,
 } from 'lucide-react';
 import { CreatorEarningsState, UserProfile } from '../types/nexora';
@@ -16,13 +17,16 @@ import {
   formatUsdAmount,
   formatUsdAsLocal,
   getCountryByCode,
+  isMonetizationEligibleCountry,
 } from '../data/countriesAndPayments';
+import { CreatorTiersSection } from './CreatorTiersSection';
 
 interface CreatorEarningsViewProps {
   profile: UserProfile;
   creatorLedger: CreatorEarningsState;
   onBack: () => void;
   onOpenRewards: () => void;
+  onStartLive?: () => void;
   onWithdrawCreator: (payload: {
     paymentMethodName: string;
     destinationAccount: string;
@@ -48,9 +52,12 @@ export function CreatorEarningsView({
   creatorLedger,
   onBack,
   onOpenRewards,
+  onStartLive,
   onWithdrawCreator,
 }: CreatorEarningsViewProps) {
   const country = getCountryByCode(profile.countryCode);
+  const monetizationEligible =
+    profile.role === 'owner' || isMonetizationEligibleCountry(profile.countryCode);
   const availableMethods = country.paymentMethods;
 
   const [selectedMethodId, setSelectedMethodId] = useState<string>(
@@ -158,12 +165,21 @@ export function CreatorEarningsView({
       </header>
 
       <div className="max-w-2xl mx-auto px-4 sm:px-6 pt-5 space-y-6">
-        <div className="px-4 py-2.5 rounded-xl bg-neutral-100 border border-neutral-300 flex items-center justify-between gap-2">
-          <span className="text-xs font-extrabold tracking-wide uppercase text-black">
-            SOLDE DÉMO - Exemple
-          </span>
-          <span className="text-[11px] font-medium text-neutral-600">
-            Compte personnel : {profile.handle}
+        <div className="flex items-center justify-between gap-2 flex-wrap border-b border-neutral-100 pb-3">
+          <div className="flex items-center gap-2">
+            <span
+              className={`w-2 h-2 rounded-full ${
+                monetizationEligible ? 'bg-emerald-500' : 'bg-[#20D5EC]'
+              }`}
+            />
+            <span className="text-xs font-semibold text-neutral-900">
+              {monetizationEligible
+                ? 'Monétisation vidéo et LIVE actifs'
+                : 'Cadeaux LIVE actifs (pays hors 15 éligibles)'}
+            </span>
+          </div>
+          <span className="text-xs text-neutral-500 tabular-nums">
+            {country.flag} {country.name} · Seuil {formatUsdAsLocal(10, country.code)}
           </span>
         </div>
 
@@ -198,12 +214,12 @@ export function CreatorEarningsView({
           </div>
 
           <div className="space-y-1">
-            <div className="font-display font-extrabold text-3xl sm:text-4xl text-black font-mono-num">
+            <div className="font-display font-extrabold text-3xl sm:text-4xl text-black tabular-nums">
               {isFcfaCountry
                 ? formatFcfaAmount(creatorLedger.balanceUsd)
                 : formatUsdAsLocal(creatorLedger.balanceUsd, country.code)}
             </div>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-semibold text-neutral-600 font-mono-num">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-semibold text-neutral-600 tabular-nums">
               <span>{formatUsdAmount(creatorLedger.balanceUsd)} USD</span>
               {!isFcfaCountry && (
                 <>
@@ -241,7 +257,7 @@ export function CreatorEarningsView({
                   >
                     <div className="text-xs font-bold">{method.name}</div>
                     <div
-                      className={`text-[11px] mt-0.5 font-mono-num ${
+                      className={`text-[11px] mt-0.5 tabular-nums ${
                         isSel ? 'text-neutral-300' : 'text-neutral-500'
                       }`}
                     >
@@ -308,39 +324,68 @@ export function CreatorEarningsView({
                 <Clapperboard className="w-4 h-4" />
               </span>
             </div>
-            <div>
-              <div className="font-display font-extrabold text-lg sm:text-xl text-black font-mono-num">
-                {isFcfaCountry
-                  ? formatFcfaAmount(creatorLedger.videoRewardsUsd)
-                  : formatUsdAsLocal(creatorLedger.videoRewardsUsd, country.code)}
+            {monetizationEligible ? (
+              <div>
+                <div className="font-display font-extrabold text-lg sm:text-xl text-black tabular-nums">
+                  {isFcfaCountry
+                    ? formatFcfaAmount(creatorLedger.videoRewardsUsd)
+                    : formatUsdAsLocal(creatorLedger.videoRewardsUsd, country.code)}
+                </div>
+                <div className="text-[11px] tabular-nums text-neutral-500">
+                  {formatUsdAmount(creatorLedger.videoRewardsUsd)} USD
+                </div>
               </div>
-              <div className="text-[11px] font-mono-num text-neutral-500">
-                {formatUsdAmount(creatorLedger.videoRewardsUsd)} USD
+            ) : (
+              <div>
+                <div className="text-xs font-bold text-neutral-500">
+                  Non disponible dans ce pays
+                </div>
+                <div className="text-[11px] text-neutral-400 mt-0.5">
+                  Réservé aux 15 pays éligibles
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           <div className="rounded-2xl border border-neutral-200 bg-white p-4 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-neutral-600">
-                Cadeaux reçus
+                Cadeaux LIVE reçus
               </span>
               <span className="w-8 h-8 rounded-lg bg-neutral-100 flex items-center justify-center text-black">
                 <Gift className="w-4 h-4" />
               </span>
             </div>
             <div>
-              <div className="font-display font-extrabold text-lg sm:text-xl text-black font-mono-num">
+              <div className="font-display font-extrabold text-lg sm:text-xl text-black tabular-nums">
                 {isFcfaCountry
                   ? formatFcfaAmount(creatorLedger.giftsReceivedUsd)
                   : formatUsdAsLocal(creatorLedger.giftsReceivedUsd, country.code)}
               </div>
-              <div className="text-[11px] font-mono-num text-neutral-500">
+              <div className="text-[11px] tabular-nums text-neutral-500">
                 {formatUsdAmount(creatorLedger.giftsReceivedUsd)} USD
               </div>
             </div>
           </div>
         </section>
+
+        {!monetizationEligible && onStartLive && creatorLedger.balanceUsd === 0 && (
+          <button
+            type="button"
+            onClick={onStartLive}
+            className="w-full h-12 rounded-xl bg-[#FE2C55] hover:bg-[#e8244b] text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <Radio className="w-4 h-4" />
+            <span>Lancer un LIVE pour recevoir des cadeaux</span>
+          </button>
+        )}
+
+        <CreatorTiersSection
+          profile={profile}
+          country={country}
+          monthlyViewsCount={profile.monthlyViewsCount}
+          compact
+        />
 
         {/* Historique personnel du créateur uniquement */}
         <section className="rounded-2xl border border-neutral-200 bg-white overflow-hidden">
@@ -394,11 +439,11 @@ export function CreatorEarningsView({
                     </div>
 
                     <div className="text-right shrink-0">
-                      <div className="font-mono-num font-bold text-sm text-black">
+                      <div className="tabular-nums font-bold text-sm text-black">
                         {isWithdrawal ? '-' : '+'}
                         {formatUsdAsLocal(item.amountUsd, country.code)}
                       </div>
-                      <div className="text-[11px] font-mono-num text-neutral-500">
+                      <div className="text-[11px] tabular-nums text-neutral-500">
                         {formatUsdAmount(item.amountUsd)} USD
                       </div>
                     </div>

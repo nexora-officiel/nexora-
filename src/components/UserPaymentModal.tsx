@@ -13,7 +13,7 @@ import {
 } from '../types/nexora';
 import {
   USD_EXCHANGE_RATES,
-  ELIGIBLE_COUNTRIES,
+  ALL_COUNTRIES,
   convertUsdToLocal,
   formatUsdAmount,
   getCountryByCode,
@@ -287,7 +287,7 @@ export function UserPaymentModal({
                   }
                   className="w-full h-11 px-3 rounded-xl border border-neutral-300 bg-white text-sm font-medium text-black focus:outline-none focus:border-black cursor-pointer"
                 >
-                  {ELIGIBLE_COUNTRIES.map((c) => (
+                  {ALL_COUNTRIES.map((c) => (
                     <option key={c.code} value={c.code}>
                       {c.flag} {c.name}
                     </option>

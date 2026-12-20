@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Check, CheckCircle2, ChevronLeft, Globe, Smartphone, User } from 'lucide-react';
 import { EligibleCountryCode, OwnerConfig } from '../types/nexora';
-import { ELIGIBLE_COUNTRIES, getCountryByCode } from '../data/countriesAndPayments';
+import { ALL_COUNTRIES, getCountryByCode } from '../data/countriesAndPayments';
 
 interface OwnerConnectPaymentsViewProps {
   config: OwnerConfig;
@@ -110,18 +110,18 @@ export function OwnerConnectPaymentsView({
           />
         </div>
 
-        {/* Mon pays (15 pays) */}
+        {/* Mon pays (tous les pays du monde) */}
         <div className="space-y-2">
           <label className="flex items-center gap-2 text-xs font-bold text-black">
             <Globe className="w-4 h-4" />
-            <span>Mon pays (15 pays disponibles)</span>
+            <span>Mon pays (disponible dans tous les pays)</span>
           </label>
           <select
             value={countryCode}
             onChange={(e) => setCountryCode(e.target.value as EligibleCountryCode)}
             className="w-full h-12 px-4 rounded-xl border border-neutral-300 bg-white text-sm font-semibold text-black focus:outline-none focus:border-black cursor-pointer"
           >
-            {ELIGIBLE_COUNTRIES.map((c) => (
+            {ALL_COUNTRIES.map((c) => (
               <option key={c.code} value={c.code}>
                 {c.flag} {c.name} ({c.currencySymbol})
               </option>

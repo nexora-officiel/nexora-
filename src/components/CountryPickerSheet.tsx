@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, Search, X } from 'lucide-react';
 import { EligibleCountryCode } from '../types/nexora';
-import { ELIGIBLE_COUNTRIES } from '../data/countriesAndPayments';
+import { ALL_COUNTRIES, ELIGIBLE_COUNTRIES, isMonetizationEligibleCountry } from '../data/countriesAndPayments';
 import { useBackHandler } from '../utils/backNavigation';
 
 interface CountryPickerSheetProps {
@@ -20,19 +20,22 @@ export function CountryPickerSheet({
   onClose,
 }: CountryPickerSheetProps) {
   const [query, setQuery] = useState('');
+  const [filterMode, setFilterMode] = useState<'all' | 'monetized'>('all');
   const listRef = useRef<HTMLDivElement | null>(null);
   const sectionRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   useBackHandler(open, onClose);
 
   const selectedCountry = useMemo(
-    () => ELIGIBLE_COUNTRIES.find((c) => c.code === selectedCode),
+    () => ALL_COUNTRIES.find((c) => c.code === selectedCode),
     [selectedCode]
   );
 
+  const sourceList = filterMode === 'monetized' ? ELIGIBLE_COUNTRIES : ALL_COUNTRIES;
+
   const grouped = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const sorted = [...ELIGIBLE_COUNTRIES].sort((a, b) =>
+    const sorted = [...sourceList].sort((a, b) =>
       COLLATOR_FR.compare(a.name, b.name)
     );
     const filtered = q
@@ -44,7 +47,7 @@ export function CountryPickerSheet({
         )
       : sorted;
 
-    const groups: Array<{ letter: string; items: typeof ELIGIBLE_COUNTRIES }> = [];
+    const groups: Array<{ letter: string; items: typeof ALL_COUNTRIES }> = [];
     for (const country of filtered) {
       const firstLetter = country.name
         .normalize('NFD')
@@ -59,7 +62,7 @@ export function CountryPickerSheet({
       }
     }
     return groups;
-  }, [query]);
+  }, [query, sourceList]);
 
   const letters = useMemo(() => grouped.map((g) => g.letter), [grouped]);
 
@@ -93,15 +96,15 @@ export function CountryPickerSheet({
         <div className="w-10" aria-hidden="true" />
       </header>
 
-      {/* Search bar */}
-      <div className="shrink-0 px-4 py-3 bg-white">
+      {/* Search bar + filter */}
+      <div className="shrink-0 px-4 py-3 bg-white space-y-2.5 border-b border-neutral-100">
         <div className="h-11 px-3.5 rounded-lg bg-[#F1F1F2] flex items-center gap-2.5">
           <Search className="w-4.5 h-4.5 text-neutral-500 shrink-0" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Rechercher"
+            placeholder="Rechercher un pays ou indicatif (+225, +33...)"
             className="flex-1 min-w-0 bg-transparent text-[15px] text-neutral-950 placeholder:text-neutral-400 focus:outline-none"
           />
           {query && (
@@ -114,6 +117,30 @@ export function CountryPickerSheet({
               <X className="w-3.5 h-3.5" />
             </button>
           )}
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setFilterMode('all')}
+            className={`h-8 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              filterMode === 'all'
+                ? 'bg-neutral-950 text-white'
+                : 'bg-[#F1F1F2] text-neutral-700 hover:bg-neutral-200'
+            }`}
+          >
+            Tous les pays ({ALL_COUNTRIES.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilterMode('monetized')}
+            className={`h-8 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              filterMode === 'monetized'
+                ? 'bg-[#FE2C55] text-white'
+                : 'bg-[#F1F1F2] text-neutral-700 hover:bg-neutral-200'
+            }`}
+          >
+            Monétisation ({ELIGIBLE_COUNTRIES.length})
+          </button>
         </div>
       </div>
 
@@ -133,10 +160,18 @@ export function CountryPickerSheet({
               }}
               className="w-full py-4 border-b border-neutral-100 flex items-center justify-between gap-3 text-left cursor-pointer"
             >
-              <span className="text-[16px] font-medium text-neutral-950 flex items-center gap-2.5">
-                <span>{selectedCountry.name}</span>
-                <span className="text-xs text-neutral-400 font-normal">
-                  {selectedCountry.dialCode}
+              <span className="min-w-0">
+                <span className="text-[16px] font-medium text-neutral-950 flex items-center gap-2">
+                  <span>{selectedCountry.flag}</span>
+                  <span className="truncate">{selectedCountry.name}</span>
+                  <span className="text-xs text-neutral-400 font-normal shrink-0">
+                    {selectedCountry.dialCode}
+                  </span>
+                </span>
+                <span className="text-[11px] font-medium text-neutral-500 mt-0.5 block">
+                  {isMonetizationEligibleCountry(selectedCountry.code)
+                    ? 'Monétisation vidéos + Cadeaux LIVE'
+                    : 'Gains via LIVE uniquement'}
                 </span>
               </span>
               <Check className="w-5 h-5 text-[#FE2C55] stroke-[2.5] shrink-0" />
@@ -161,6 +196,7 @@ export function CountryPickerSheet({
                 <div>
                   {group.items.map((country) => {
                     const isSelected = country.code === selectedCode;
+                    const eligible = isMonetizationEligibleCountry(country.code);
                     return (
                       <button
                         key={country.code}
@@ -170,12 +206,22 @@ export function CountryPickerSheet({
                           setQuery('');
                           onClose();
                         }}
-                        className="w-full py-3.5 flex items-center justify-between gap-3 text-left hover:bg-neutral-50 rounded-lg cursor-pointer"
+                        className="w-full py-3 flex items-center justify-between gap-3 text-left hover:bg-neutral-50 rounded-lg cursor-pointer"
                       >
-                        <span className="text-[15.5px] font-normal text-neutral-950 flex items-center gap-2.5">
-                          <span>{country.name}</span>
-                          <span className="text-xs text-neutral-400">
-                            {country.dialCode}
+                        <span className="min-w-0">
+                          <span className="text-[15px] font-normal text-neutral-950 flex items-center gap-2">
+                            <span>{country.flag}</span>
+                            <span className="truncate">{country.name}</span>
+                            <span className="text-xs text-neutral-400 shrink-0">
+                              {country.dialCode}
+                            </span>
+                          </span>
+                          <span
+                            className={`text-[11px] mt-0.5 block ${
+                              eligible ? 'text-emerald-700 font-medium' : 'text-neutral-400'
+                            }`}
+                          >
+                            {eligible ? 'Monétisation + LIVE' : 'LIVE uniquement'}
                           </span>
                         </span>
                         {isSelected && (

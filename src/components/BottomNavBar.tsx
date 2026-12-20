@@ -19,40 +19,55 @@ export function BottomNavBar({
 }: BottomNavBarProps) {
   const badgeText = unreadMessagesCount > 99 ? '99+' : String(unreadMessagesCount);
 
+  const isProfileGroup =
+    activeTab === 'profile' ||
+    activeTab === 'studio' ||
+    activeTab === 'monetization' ||
+    activeTab === 'payments' ||
+    activeTab === 'creator_earnings' ||
+    activeTab === 'settings';
+
+  const tabClass = (active: boolean) =>
+    `min-h-[44px] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
+      active
+        ? isDarkTheme
+          ? 'text-white font-semibold'
+          : 'text-neutral-950 font-semibold'
+        : isDarkTheme
+          ? 'text-neutral-400 hover:text-neutral-200 font-medium'
+          : 'text-neutral-500 hover:text-neutral-800 font-medium'
+    }`;
+
   return (
     <nav
       aria-label="Navigation principale"
-      className={`fixed bottom-0 left-0 right-0 z-40 border-t pb-[env(safe-area-inset-bottom)] transition-colors ${
+      className={`fixed bottom-0 left-0 right-0 z-40 border-t backdrop-blur-xl pb-[env(safe-area-inset-bottom)] transition-colors lg:hidden ${
         isDarkTheme
-          ? 'bg-black border-neutral-800 text-white'
-          : 'bg-white border-neutral-200 text-neutral-900'
+          ? 'bg-black/90 border-white/10 text-white'
+          : 'bg-white/95 border-neutral-200/80 text-neutral-950'
       }`}
     >
-      <div className="max-w-xl mx-auto h-16 px-2 grid grid-cols-5 items-center">
+      <div className="max-w-xl mx-auto h-15 px-1.5 grid grid-cols-5 items-center">
         <button
           type="button"
           onClick={() => onSelectTab('home')}
-          className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-opacity cursor-pointer ${
-            activeTab === 'home'
-              ? 'opacity-100 font-semibold'
-              : 'opacity-60 hover:opacity-90'
-          }`}
+          className={tabClass(activeTab === 'home')}
         >
-          <Home className="w-5 h-5" strokeWidth={activeTab === 'home' ? 2.5 : 1.9} />
-          <span className="text-[11px] leading-none whitespace-nowrap">Accueil</span>
+          <Home className="w-[21px] h-[21px]" strokeWidth={activeTab === 'home' ? 2.4 : 1.8} />
+          <span className="text-[10.5px] leading-none tracking-tight whitespace-nowrap">
+            Accueil
+          </span>
         </button>
 
         <button
           type="button"
           onClick={() => onSelectTab('friends')}
-          className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-opacity cursor-pointer ${
-            activeTab === 'friends'
-              ? 'opacity-100 font-semibold'
-              : 'opacity-60 hover:opacity-90'
-          }`}
+          className={tabClass(activeTab === 'friends')}
         >
-          <Users className="w-5 h-5" strokeWidth={activeTab === 'friends' ? 2.5 : 1.9} />
-          <span className="text-[11px] leading-none whitespace-nowrap">Amis</span>
+          <Users className="w-[21px] h-[21px]" strokeWidth={activeTab === 'friends' ? 2.4 : 1.8} />
+          <span className="text-[10.5px] leading-none tracking-tight whitespace-nowrap">
+            Amis
+          </span>
         </button>
 
         <div className="flex items-center justify-center">
@@ -61,21 +76,17 @@ export function BottomNavBar({
               type="button"
               onClick={() => onSelectTab('owner_earnings')}
               aria-label="Paiements et Gains"
-              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-opacity cursor-pointer ${
+              className={tabClass(
                 activeTab === 'owner_earnings' || activeTab === 'owner_connect'
-                  ? 'opacity-100 font-semibold text-[#FE2C55]'
-                  : 'opacity-80 hover:opacity-100'
-              }`}
+              )}
             >
               <Wallet
-                className="w-5 h-5"
+                className="w-[21px] h-[21px]"
                 strokeWidth={
-                  activeTab === 'owner_earnings' || activeTab === 'owner_connect'
-                    ? 2.5
-                    : 2
+                  activeTab === 'owner_earnings' || activeTab === 'owner_connect' ? 2.4 : 1.8
                 }
               />
-              <span className="text-[11px] leading-none whitespace-nowrap">
+              <span className="text-[10.5px] leading-none tracking-tight whitespace-nowrap">
                 Paiements
               </span>
             </button>
@@ -84,16 +95,16 @@ export function BottomNavBar({
               type="button"
               onClick={() => onSelectTab('create')}
               aria-label="Créer une vidéo"
-              className="relative w-12 h-8 flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
+              className="relative w-[46px] h-[30px] flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
             >
-              <span className="absolute left-0 w-9 h-8 rounded-lg bg-[#25F4EE]" />
-              <span className="absolute right-0 w-9 h-8 rounded-lg bg-[#FE2C55]" />
+              <span className="absolute left-0 w-[38px] h-[30px] rounded-[9px] bg-[#25F4EE]" />
+              <span className="absolute right-0 w-[38px] h-[30px] rounded-[9px] bg-[#FE2C55]" />
               <span
-                className={`relative z-10 w-9 h-8 rounded-lg flex items-center justify-center ${
+                className={`relative z-10 w-[38px] h-[30px] rounded-[9px] flex items-center justify-center shadow-sm ${
                   isDarkTheme ? 'bg-white text-black' : 'bg-neutral-950 text-white'
                 }`}
               >
-                <Plus className="w-5 h-5" strokeWidth={2.75} />
+                <Plus className="w-[19px] h-[19px]" strokeWidth={2.8} />
               </span>
             </button>
           )}
@@ -102,54 +113,33 @@ export function BottomNavBar({
         <button
           type="button"
           onClick={() => onSelectTab('messages')}
-          className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-opacity cursor-pointer ${
-            activeTab === 'messages'
-              ? 'opacity-100 font-semibold'
-              : 'opacity-60 hover:opacity-90'
-          }`}
+          className={`relative ${tabClass(activeTab === 'messages')}`}
         >
           <div className="relative">
             <MessageCircle
-              className="w-5 h-5"
-              strokeWidth={activeTab === 'messages' ? 2.5 : 1.9}
+              className="w-[21px] h-[21px]"
+              strokeWidth={activeTab === 'messages' ? 2.4 : 1.8}
             />
             {unreadMessagesCount > 0 && (
-              <span className="absolute -top-1.5 -right-3.5 min-w-[24px] h-4 px-1 rounded-full bg-[#FE2C55] text-white text-[10px] font-bold flex items-center justify-center leading-none">
+              <span className="absolute -top-1.5 -right-2.5 min-w-[18px] h-[16px] px-1 rounded-full bg-[#FE2C55] text-white text-[9.5px] font-bold flex items-center justify-center leading-none tabular-nums">
                 {badgeText}
               </span>
             )}
           </div>
-          <span className="text-[11px] leading-none whitespace-nowrap">Messages</span>
+          <span className="text-[10.5px] leading-none tracking-tight whitespace-nowrap">
+            Messages
+          </span>
         </button>
 
         <button
           type="button"
           onClick={() => onSelectTab('profile')}
-          className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-opacity cursor-pointer ${
-            activeTab === 'profile' ||
-            activeTab === 'studio' ||
-            activeTab === 'monetization' ||
-            activeTab === 'payments' ||
-            activeTab === 'creator_earnings' ||
-            activeTab === 'settings'
-              ? 'opacity-100 font-semibold'
-              : 'opacity-60 hover:opacity-90'
-          }`}
+          className={tabClass(isProfileGroup)}
         >
-          <User
-            className="w-5 h-5"
-            strokeWidth={
-              activeTab === 'profile' ||
-              activeTab === 'studio' ||
-              activeTab === 'monetization' ||
-              activeTab === 'payments' ||
-              activeTab === 'creator_earnings' ||
-              activeTab === 'settings'
-                ? 2.5
-                : 1.9
-            }
-          />
-          <span className="text-[11px] leading-none whitespace-nowrap">Profil</span>
+          <User className="w-[21px] h-[21px]" strokeWidth={isProfileGroup ? 2.4 : 1.8} />
+          <span className="text-[10.5px] leading-none tracking-tight whitespace-nowrap">
+            Profil
+          </span>
         </button>
       </div>
     </nav>

@@ -14,6 +14,7 @@ import {
   Eye,
   EyeOff,
   Flag,
+  Gamepad2,
   Gauge,
   Gift,
   Heart,
@@ -231,6 +232,7 @@ export function HomeFeedView({
   const [videoErrorIds, setVideoErrorIds] = useState<Record<string, boolean>>({});
   const [progressById, setProgressById] = useState<Record<string, number>>({});
   const [durationById, setDurationById] = useState<Record<string, number>>({});
+  const [landscapeById, setLandscapeById] = useState<Record<string, boolean>>({});
   const [currentTimeById, setCurrentTimeById] = useState<Record<string, number>>({});
   const [playbackSpeedById, setPlaybackSpeedById] = useState<Record<string, number>>({});
   const [hiddenVideoIds, setHiddenVideoIds] = useState<Record<string, boolean>>({});
@@ -848,9 +850,9 @@ export function HomeFeedView({
   };
 
   return (
-    <div className="relative w-full h-[calc(100dvh-64px)] bg-black text-white flex overflow-hidden">
+    <div className="relative w-full h-[calc(100dvh-60px)] lg:h-dvh bg-black text-white flex overflow-hidden">
       {/* Main Vertical Snap-Scroll Video Viewport */}
-      <div className="relative flex-1 h-full flex items-center justify-center bg-black">
+      <div className="relative flex-1 h-full flex items-center justify-center bg-neutral-950 lg:py-3">
         {/* Top Overlay Bar: [TV LIVE]  Communauté  Explorer  Suivis  Pour toi  [Loupe] */}
         {!clearDisplayMode && (
         <header className="absolute top-0 left-0 right-0 z-30 bg-gradient-to-b from-black/70 via-black/25 to-transparent pt-[max(0.75rem,env(safe-area-inset-top))] pb-5 px-3 sm:px-5">
@@ -888,7 +890,7 @@ export function HomeFeedView({
               </div>
             ) : (
               <>
-                {/* Left TikTok-style TV LIVE Icon */}
+                {/* Left TikTok-style LIVE Icon */}
                 <button
                   type="button"
                   onClick={() => {
@@ -897,49 +899,21 @@ export function HomeFeedView({
                     scrollContainerRef.current?.scrollTo({ top: 0 });
                   }}
                   aria-label="Directs LIVE"
-                  className={`relative min-w-[38px] min-h-[38px] flex items-center justify-center shrink-0 cursor-pointer transition-transform active:scale-95 ${
+                  className={`relative min-w-[40px] min-h-[38px] flex items-center justify-center shrink-0 cursor-pointer transition-transform active:scale-95 ${
                     activeFeedTab === 'LIVE' ? 'text-[#FE2C55]' : 'text-white'
                   }`}
                 >
-                  <svg
-                    width="24"
-                    height="24"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    aria-hidden="true"
-                    className="drop-shadow-[0_1px_3px_rgba(0,0,0,0.65)]"
+                  <span
+                    className={`px-1.5 py-[3px] rounded-[5px] border-[1.75px] text-[9.5px] font-extrabold leading-none tracking-tight drop-shadow-[0_1px_3px_rgba(0,0,0,0.65)] ${
+                      activeFeedTab === 'LIVE'
+                        ? 'border-[#FE2C55] bg-[#FE2C55]/20 text-[#FE2C55]'
+                        : 'border-white/95 text-white'
+                    }`}
                   >
-                    <path
-                      d="M8.5 3.5L12 6.8L15.5 3.5"
-                      stroke="currentColor"
-                      strokeWidth="1.9"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                    <rect
-                      x="3"
-                      y="6.8"
-                      width="18"
-                      height="13.2"
-                      rx="3"
-                      stroke="currentColor"
-                      strokeWidth="1.9"
-                    />
-                    <text
-                      x="12"
-                      y="15.8"
-                      textAnchor="middle"
-                      fill="currentColor"
-                      fontSize="6.4"
-                      fontWeight="800"
-                      fontFamily="system-ui, sans-serif"
-                      letterSpacing="0.2"
-                    >
-                      LIVE
-                    </text>
-                  </svg>
+                    LIVE
+                  </span>
                   {liveRooms.length > 0 && (
-                    <span className="absolute top-0.5 right-0 min-w-[15px] h-[15px] px-1 rounded-full bg-[#FE2C55] text-white text-[9px] font-bold flex items-center justify-center leading-none">
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-[#FE2C55] text-white text-[9px] font-bold flex items-center justify-center leading-none tabular-nums">
                       {liveRooms.length}
                     </span>
                   )}
@@ -1350,30 +1324,49 @@ export function HomeFeedView({
             )}
           </div>
         ) : mode === 'home' && activeFeedTab === 'LIVE' ? (
-          <div className="w-full max-w-[460px] h-full overflow-y-scroll snap-y snap-mandatory overscroll-y-contain no-scrollbar bg-black">
+          <div className="w-full md:w-[min(100%,calc((100dvh-60px)*9/16))] lg:w-[min(100%,calc((100dvh-24px)*9/16))] lg:max-w-[500px] lg:rounded-2xl lg:border lg:border-white/10 h-full overflow-y-scroll snap-y snap-mandatory overscroll-y-contain no-scrollbar bg-black shadow-2xl">
             {liveRooms.length === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center p-6 pt-28 text-center space-y-4">
-                <div className="w-16 h-16 rounded-full bg-neutral-900 border border-neutral-800 flex items-center justify-center">
-                  <Radio className="w-7 h-7 text-[#FE2C55]" />
+              <div className="relative h-full flex flex-col items-center justify-center p-6 pt-28 text-center space-y-5 overflow-hidden">
+                <img
+                  src="/assets/images/live-backdrop.jpg"
+                  alt=""
+                  aria-hidden="true"
+                  className="absolute inset-0 w-full h-full object-cover opacity-80"
+                />
+                <div className="absolute inset-0 bg-gradient-to-b from-black/75 via-black/45 to-black/90" />
+                <div className="relative z-10 flex flex-col items-center space-y-4 max-w-xs">
+                  <div className="w-16 h-16 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20 flex items-center justify-center shadow-xl">
+                    <Radio className="w-7 h-7 text-[#FE2C55]" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <h2 className="font-display font-bold text-xl text-white tracking-tight">
+                      Aucun direct en cours
+                    </h2>
+                    <p className="text-xs text-white/75 leading-relaxed">
+                      Lancez un direct Studio, un stream Jeux LIVE avec partage d’écran, un quiz interactif ou un salon audio.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-1.5 text-[10.5px] font-semibold text-white/85">
+                    <span className="px-2.5 py-1 rounded-md bg-white/10 border border-white/15 inline-flex items-center gap-1">
+                      <Gamepad2 className="w-3 h-3 text-[#25F4EE]" />
+                      Jeux LIVE
+                    </span>
+                    <span className="px-2.5 py-1 rounded-md bg-white/10 border border-white/15 inline-flex items-center gap-1">
+                      <BarChart3 className="w-3 h-3 text-[#25F4EE]" />
+                      Quiz &amp; Sondages
+                    </span>
+                  </div>
+                  {currentUserRole !== 'owner' && (
+                    <button
+                      type="button"
+                      onClick={onStartLiveClick}
+                      className="h-11 px-6 rounded-xl bg-[#FE2C55] hover:bg-[#e8244b] text-white text-sm font-semibold inline-flex items-center gap-2 shadow-lg shadow-[#FE2C55]/25 active:scale-[0.98] transition-all cursor-pointer"
+                    >
+                      <Radio className="w-4 h-4" />
+                      <span>Ouvrir le studio LIVE</span>
+                    </button>
+                  )}
                 </div>
-                <div>
-                  <p className="text-base font-semibold text-white">
-                    Aucun LIVE en direct pour le moment
-                  </p>
-                  <p className="text-xs text-neutral-400 mt-1 max-w-xs mx-auto">
-                    Seules les diffusions vidéo réelles lancées par des utilisateurs apparaissent ici.
-                  </p>
-                </div>
-                {currentUserRole !== 'owner' && (
-                  <button
-                    type="button"
-                    onClick={onStartLiveClick}
-                    className="px-5 py-2.5 rounded-xl bg-[#FE2C55] hover:bg-[#e8244b] text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
-                  >
-                    <Radio className="w-4 h-4" />
-                    <span>Lancer un LIVE</span>
-                  </button>
-                )}
               </div>
             ) : (
               liveRooms.map((room) => (
@@ -1394,25 +1387,74 @@ export function HomeFeedView({
                   )}
                   <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-black/60 pointer-events-none" />
 
-                  <div className="relative z-10 flex items-center gap-2">
+                  <div className="relative z-10 flex items-center gap-2 flex-wrap">
                     <span className="px-2.5 py-1 rounded-md bg-[#FE2C55] text-white text-xs font-bold inline-flex items-center gap-1.5">
                       <Radio className="w-3.5 h-3.5 animate-pulse" />
                       <span>EN DIRECT</span>
                     </span>
+                    {room.liveMode === 'gaming' && (
+                      <span className="px-2.5 py-1 rounded-md bg-[#20D5EC] text-black text-xs font-bold inline-flex items-center gap-1">
+                        <Gamepad2 className="w-3.5 h-3.5" />
+                        <span>{room.gameCategory || 'Jeux LIVE'}</span>
+                      </span>
+                    )}
+                    {room.liveMode === 'audio' && (
+                      <span className="px-2.5 py-1 rounded-md bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 text-xs font-bold">
+                        Salon Audio
+                      </span>
+                    )}
+                    {room.hasActiveGame && (
+                      <span className="px-2.5 py-1 rounded-md bg-amber-400/20 border border-amber-300/45 text-amber-200 text-xs font-bold">
+                        Jeu en cours
+                      </span>
+                    )}
+                    {room.hasActivePoll && (
+                      <span className="px-2.5 py-1 rounded-md bg-white/15 border border-white/25 text-white text-xs font-semibold">
+                        Sondage actif
+                      </span>
+                    )}
                     <span className="px-2.5 py-1 rounded-md bg-black/75 border border-white/15 text-xs font-mono-num text-[#25F4EE] inline-flex items-center gap-1">
                       <Eye className="w-3.5 h-3.5" />
                       <span>{room.viewerCount}</span>
                     </span>
+                    {(room.likesCount ?? 0) > 0 && (
+                      <span className="px-2.5 py-1 rounded-md bg-black/75 border border-white/15 text-xs font-mono-num text-[#FE2C55] inline-flex items-center gap-1">
+                        <Heart className="w-3.5 h-3.5 fill-[#FE2C55]" />
+                        <span>{room.likesCount}</span>
+                      </span>
+                    )}
+                    {(room.totalGiftUsd ?? 0) > 0 && (
+                      <span className="px-2.5 py-1 rounded-md bg-black/75 border border-[#25F4EE]/30 text-xs font-mono-num text-[#25F4EE] inline-flex items-center gap-1">
+                        <Gift className="w-3.5 h-3.5" />
+                        <span>
+                          ${room.totalGiftUsd?.toFixed(2)}
+                          {room.goal ? ` / $${room.goal.targetUsd}` : ''}
+                        </span>
+                      </span>
+                    )}
                   </div>
 
                   <div className="relative z-10 space-y-4">
-                    <div>
-                      <div className="font-display font-bold text-lg text-white inline-flex items-center gap-1.5">
-                        <span>{room.hostName}</span>
-                        {room.hostVerified && <VerifiedBadge size={15} />}
+                    <div className="flex items-start gap-3">
+                      {room.hostAvatar ? (
+                        <img
+                          src={room.hostAvatar}
+                          alt={room.hostName}
+                          className="w-11 h-11 rounded-full object-cover border-2 border-[#FE2C55] shrink-0"
+                        />
+                      ) : (
+                        <div className="w-11 h-11 rounded-full bg-gradient-to-br from-[#20D5EC] to-[#FE2C55] flex items-center justify-center font-extrabold text-white shrink-0">
+                          {(room.hostName || 'N').charAt(0).toUpperCase()}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="font-display font-bold text-lg text-white inline-flex items-center gap-1.5">
+                          <span className="truncate">{room.hostName}</span>
+                          {room.hostVerified && <VerifiedBadge size={15} />}
+                        </div>
+                        <p className="text-xs text-neutral-300">{room.hostHandle}</p>
+                        <p className="text-sm text-white mt-1">{room.title}</p>
                       </div>
-                      <p className="text-xs text-neutral-300">{room.hostHandle}</p>
-                      <p className="text-sm text-white mt-1.5">{room.title}</p>
                     </div>
                     <button
                       type="button"
@@ -1431,21 +1473,28 @@ export function HomeFeedView({
         <div
           ref={scrollContainerRef}
           onScroll={handleScroll}
-          className="w-full max-w-[460px] h-full overflow-y-scroll snap-y snap-mandatory overscroll-y-contain no-scrollbar bg-black scroll-smooth will-change-scroll"
+          className="w-full md:w-[min(100%,calc((100dvh-60px)*9/16))] lg:w-[min(100%,calc((100dvh-24px)*9/16))] lg:max-w-[500px] lg:rounded-2xl lg:border lg:border-white/10 h-full overflow-y-scroll snap-y snap-mandatory overscroll-y-contain no-scrollbar bg-black scroll-smooth will-change-scroll shadow-2xl"
         >
           {filteredVideos.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center p-6 pt-28 text-center space-y-4 overflow-y-auto">
-              <div>
-                <p className="text-base font-semibold text-white">
+            <div className="relative h-full flex flex-col items-center justify-center p-6 pt-28 text-center space-y-5 overflow-y-auto overflow-x-hidden">
+              <img
+                src="/assets/images/live-backdrop.jpg"
+                alt=""
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-55"
+              />
+              <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/80 via-black/60 to-black/95" />
+              <div className="relative z-10 space-y-1.5 max-w-xs">
+                <h2 className="font-display font-bold text-xl text-white tracking-tight">
                   {videos.length === 0
-                    ? 'Aucune publication pour le moment'
+                    ? 'Votre fil est prêt'
                     : activeFeedTab === 'Suivis' && mode === 'home'
                       ? 'Aucun abonnement pour le moment'
                       : 'Aucune vidéo trouvée'}
-                </p>
-                <p className="text-xs text-neutral-400 mt-1 max-w-xs mx-auto">
+                </h2>
+                <p className="text-xs text-white/70 leading-relaxed">
                   {videos.length === 0
-                    ? 'Publiez votre première vraie vidéo depuis votre téléphone ou attendez les publications d’autres utilisateurs.'
+                    ? 'Publiez votre première vidéo ou suivez des créateurs pour remplir le fil.'
                     : activeFeedTab === 'Suivis' && mode === 'home'
                       ? 'Suivez des créateurs ou ajoutez des amis pour voir leurs vidéos ici.'
                       : 'Essayez un autre mot-clé ou revenez sur Pour toi.'}
@@ -1579,8 +1628,18 @@ export function HomeFeedView({
                     {!shouldRenderMedia ? (
                       <div className="w-full h-full bg-neutral-950" />
                     ) : videoSrc && !videoErrorIds[video.id] ? (
-                      <div className="relative w-full h-full bg-neutral-950">
-                        {/* Instant Poster Layer: eliminates black screen while buffering on slow CI connections */}
+                      <div className="relative w-full h-full bg-black overflow-hidden">
+                        {/* Ambient blurred fill behind landscape videos so nothing gets clipped or looks empty */}
+                        {landscapeById[video.id] && posterSrc && (
+                          <img
+                            src={posterSrc}
+                            alt=""
+                            aria-hidden="true"
+                            referrerPolicy="no-referrer"
+                            className="absolute inset-0 w-full h-full object-cover scale-110 blur-2xl opacity-45 pointer-events-none"
+                          />
+                        )}
+                        {/* Instant Poster Layer: eliminates black screen while buffering */}
                         {posterSrc && !isVideoReady && (
                           <img
                             src={posterSrc}
@@ -1588,7 +1647,9 @@ export function HomeFeedView({
                             decoding="async"
                             referrerPolicy="no-referrer"
                             style={{ filter: video.filterCss }}
-                            className="absolute inset-0 w-full h-full object-cover"
+                            className={`absolute inset-0 w-full h-full ${
+                              landscapeById[video.id] ? 'object-contain' : 'object-cover'
+                            }`}
                           />
                         )}
                         <video
@@ -1620,9 +1681,16 @@ export function HomeFeedView({
                           preload={videoPreloadMode}
                           style={{ filter: video.filterCss }}
                           onLoadedMetadata={(e) => {
-                            const dur = e.currentTarget.duration;
+                            const vidEl = e.currentTarget;
+                            const dur = vidEl.duration;
                             if (Number.isFinite(dur) && dur > 0) {
                               setDurationById((prev) => ({ ...prev, [video.id]: dur }));
+                            }
+                            if (vidEl.videoWidth > 0 && vidEl.videoHeight > 0) {
+                              const isWide = vidEl.videoWidth / vidEl.videoHeight > 1.15;
+                              setLandscapeById((prev) =>
+                                prev[video.id] === isWide ? prev : { ...prev, [video.id]: isWide }
+                              );
                             }
                           }}
                           onLoadedData={() =>
@@ -1690,7 +1758,9 @@ export function HomeFeedView({
                           onError={() =>
                             setVideoErrorIds((prev) => ({ ...prev, [video.id]: true }))
                           }
-                          className={`w-full h-full object-cover transition-opacity duration-150 ${
+                          className={`relative z-[1] w-full h-full ${
+                            landscapeById[video.id] ? 'object-contain' : 'object-cover'
+                          } transition-opacity duration-150 ${
                             isVideoReady || !posterSrc ? 'opacity-100' : 'opacity-0'
                           }`}
                         />
@@ -1705,17 +1775,39 @@ export function HomeFeedView({
                         }}
                       />
                     ) : video.imageUrl ? (
-                      <img
-                        src={buildAdaptiveMediaUrl(video.imageUrl, effectiveQuality) || video.imageUrl}
-                        alt={video.description}
-                        loading={isCurrentSlide || isNextSlide ? 'eager' : 'lazy'}
-                        decoding="async"
-                        referrerPolicy="no-referrer"
-                        style={{ filter: video.filterCss }}
-                        className={`w-full h-full object-cover transition-transform duration-700 ${
-                          isPaused || !isCurrentSlide ? 'scale-100' : 'scale-[1.03]'
-                        }`}
-                      />
+                      <div className="relative w-full h-full bg-black overflow-hidden">
+                        {landscapeById[video.id] && (
+                          <img
+                            src={buildAdaptiveMediaUrl(video.imageUrl, 'low') || video.imageUrl}
+                            alt=""
+                            aria-hidden="true"
+                            referrerPolicy="no-referrer"
+                            className="absolute inset-0 w-full h-full object-cover scale-110 blur-2xl opacity-45 pointer-events-none"
+                          />
+                        )}
+                        <img
+                          src={buildAdaptiveMediaUrl(video.imageUrl, effectiveQuality) || video.imageUrl}
+                          alt={video.description}
+                          loading={isCurrentSlide || isNextSlide ? 'eager' : 'lazy'}
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          onLoad={(e) => {
+                            const imgEl = e.currentTarget;
+                            if (imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
+                              const isWide = imgEl.naturalWidth / imgEl.naturalHeight > 1.15;
+                              setLandscapeById((prev) =>
+                                prev[video.id] === isWide ? prev : { ...prev, [video.id]: isWide }
+                              );
+                            }
+                          }}
+                          style={{ filter: video.filterCss }}
+                          className={`relative z-[1] w-full h-full ${
+                            landscapeById[video.id] ? 'object-contain' : 'object-cover'
+                          } transition-transform duration-700 ${
+                            isPaused || !isCurrentSlide ? 'scale-100' : 'scale-[1.02]'
+                          }`}
+                        />
+                      </div>
                     ) : (
                       <div
                         className={`w-full h-full flex items-center justify-center p-8 text-center ${

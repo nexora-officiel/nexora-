@@ -1,19 +1,4 @@
-export type EligibleCountryCode =
-  | 'CI'
-  | 'ML'
-  | 'GH'
-  | 'SN'
-  | 'CM'
-  | 'MA'
-  | 'NG'
-  | 'GN'
-  | 'FR'
-  | 'ES'
-  | 'IT'
-  | 'DE'
-  | 'CA'
-  | 'US'
-  | 'BR';
+export type EligibleCountryCode = string;
 
 export interface PaymentMethodDef {
   id: string;
@@ -33,6 +18,7 @@ export interface EligibleCountry {
   currencySymbol: string;
   flag: string;
   region: string;
+  monetizationEligible?: boolean;
   paymentMethods: PaymentMethodDef[];
 }
 
@@ -131,16 +117,82 @@ export interface LiveChatMessage {
   text: string;
   time: string;
   isGift?: boolean;
+  giftEmoji?: string;
+  giftLabel?: string;
+  giftAmountUsd?: number;
+}
+
+export type LiveMode = 'cam' | 'gaming' | 'qa' | 'colive' | 'audio';
+
+export interface LiveGoalState {
+  targetUsd: number;
+  label: string;
+}
+
+export interface LivePollOption {
+  id: string;
+  label: string;
+  votes: number;
+}
+
+export interface LivePollState {
+  id: string;
+  question: string;
+  options: LivePollOption[];
+  totalVotes: number;
+  closed: boolean;
+  createdAt: number;
+  userChoiceId?: string;
+}
+
+export interface LiveLeaderboardEntry {
+  handle: string;
+  name: string;
+  score: number;
+}
+
+export interface LiveMiniGameState {
+  id: string;
+  kind: 'quiz' | 'tap_challenge';
+  title: string;
+  category?: string;
+  question?: string;
+  options?: string[];
+  correctIndex?: number;
+  targetTaps?: number;
+  currentTaps?: number;
+  endsAt: number;
+  startedAt: number;
+  status: 'active' | 'ended';
+  totalAnswers?: number;
+  leaderboard: LiveLeaderboardEntry[];
+}
+
+export interface LiveLaunchConfig {
+  title: string;
+  liveMode: LiveMode;
+  gameCategory?: string;
+  goalUsd?: number;
+  goalLabel?: string;
+  quality?: '720p' | '1080p';
 }
 
 export interface LiveRoomSummary {
   roomId: string;
   hostHandle: string;
   hostName: string;
+  hostAvatar?: string;
   hostVerified?: boolean;
   title: string;
   countryCode: EligibleCountryCode;
+  liveMode?: LiveMode;
+  gameCategory?: string;
+  goal?: LiveGoalState;
+  hasActiveGame?: boolean;
+  hasActivePoll?: boolean;
   viewerCount: number;
+  likesCount?: number;
+  totalGiftUsd?: number;
   startedAt: number;
   previewFrame?: string;
 }

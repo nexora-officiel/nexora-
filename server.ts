@@ -10,6 +10,13 @@ import zlib from 'zlib';
 import { WebSocket, WebSocketServer } from 'ws';
 import { GoogleGenAI } from '@google/genai';
 import { DEFAULT_OWNER_LEDGER } from './src/data/ownerDefaults.ts';
+import {
+  MONETIZATION_COUNTRY_CODES,
+  WORLD_COUNTRY_META_MAP,
+  isMonetizationEligibleCountry,
+  isValidWorldCountryCode,
+} from './src/data/worldCountries.ts';
+import { LIVE_GIFT_HOST_SHARE, findLiveGiftById } from './src/data/liveGifts.ts';
 import type {
   AuthSessionUser,
   CreatorDirectoryItem,
@@ -17,6 +24,11 @@ import type {
   EligibleCountryCode,
   IdentityDocType,
   LiveChatMessage,
+  LiveGoalState,
+  LiveLeaderboardEntry,
+  LiveMiniGameState,
+  LiveMode,
+  LivePollState,
   LiveRoomSummary,
   MessageThread,
   OwnerLedgerState,
@@ -52,11 +64,6 @@ if (!fs.existsSync(UPLOADS_DIR)) {
 const SESSION_SECRET =
   process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
 
-const VALID_COUNTRIES = new Set<EligibleCountryCode>([
-  'CI', 'ML', 'GH', 'SN', 'CM', 'MA', 'NG', 'GN',
-  'FR', 'ES', 'IT', 'DE', 'CA', 'US', 'BR',
-]);
-
 const CATEGORY_LABELS: Record<OwnerRevenueCategory, string> = {
   ads: 'Publicités',
   subscriptions: 'Abonnements',
@@ -64,41 +71,20 @@ const CATEGORY_LABELS: Record<OwnerRevenueCategory, string> = {
   shop: 'Boutique',
 };
 
-const COUNTRY_CURRENCY: Record<EligibleCountryCode, string> = {
-  CI: 'XOF',
-  ML: 'XOF',
-  SN: 'XOF',
-  GH: 'GHS',
-  CM: 'XAF',
-  MA: 'MAD',
-  NG: 'NGN',
-  GN: 'GNF',
-  FR: 'EUR',
-  ES: 'EUR',
-  IT: 'EUR',
-  DE: 'EUR',
-  CA: 'CAD',
-  US: 'USD',
-  BR: 'BRL',
-};
+function normalizeCountryCode(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const upper = raw.trim().toUpperCase();
+  return isValidWorldCountryCode(upper) ? upper : undefined;
+}
 
-const COUNTRY_DIAL_CODES: Record<EligibleCountryCode, string> = {
-  CI: '+225',
-  ML: '+223',
-  SN: '+221',
-  GH: '+233',
-  CM: '+237',
-  MA: '+212',
-  NG: '+234',
-  GN: '+224',
-  FR: '+33',
-  ES: '+34',
-  IT: '+39',
-  DE: '+49',
-  CA: '+1',
-  US: '+1',
-  BR: '+55',
-};
+function getCountryCurrency(code: string): string {
+  return WORLD_COUNTRY_META_MAP[code]?.currency || 'USD';
+}
+
+function getCountryDialCode(code?: string): string {
+  if (!code) return '';
+  return WORLD_COUNTRY_META_MAP[code]?.dialCode || '';
+}
 
 interface StoredUserAccount {
   handle: string;
@@ -172,17 +158,48 @@ interface InteractionsStore {
   viewedBy?: Record<string, string[]>;
 }
 
+interface LivePollInternal extends Omit<LivePollState, 'userChoiceId'> {
+  votedBy: Map<string, string>;
+}
+
+interface LiveGameInternal {
+  id: string;
+  kind: 'quiz' | 'tap_challenge';
+  title: string;
+  category?: string;
+  question?: string;
+  options?: string[];
+  correctIndex?: number;
+  targetTaps?: number;
+  currentTaps: number;
+  startedAt: number;
+  endsAt: number;
+  status: 'active' | 'ended';
+  answeredBy: Set<string>;
+  timer?: NodeJS.Timeout;
+}
+
 interface LiveRoomInternal {
   roomId: string;
   hostClientId: string;
   hostWs: WebSocket;
   hostHandle: string;
   hostName: string;
+  hostAvatar?: string;
   hostVerified?: boolean;
   title: string;
   countryCode: EligibleCountryCode;
+  liveMode: LiveMode;
+  gameCategory?: string;
+  goal?: LiveGoalState;
+  poll?: LivePollInternal;
+  activeGame?: LiveGameInternal;
+  gameScores: Map<string, { handle: string; name: string; score: number }>;
   startedAt: number;
   previewFrame?: string;
+  likesCount: number;
+  totalGiftUsd: number;
+  peakViewers: number;
   viewers: Map<string, WebSocket>;
   chatHistory: LiveChatMessage[];
 }
@@ -467,7 +484,7 @@ function verifySessionToken(token?: string | null): AuthSessionUser | null {
       role: parsed.role,
       displayName: String(parsed.displayName || 'NEXORA').slice(0, 80),
       handle: normalizeCreatorHandle(parsed.handle),
-      countryCode: VALID_COUNTRIES.has(parsed.countryCode) ? parsed.countryCode : 'CI',
+      countryCode: normalizeCountryCode(parsed.countryCode) || 'CI',
       is18Plus: Boolean(parsed.is18Plus),
     };
   } catch {
@@ -594,8 +611,9 @@ function normalizePhone(raw?: unknown, countryCode?: EligibleCountryCode): strin
   const hasPlus = trimmed.startsWith('+');
   let digits = trimmed.replace(/\D/g, '');
   if (!digits) return undefined;
-  if (!hasPlus && countryCode && COUNTRY_DIAL_CODES[countryCode]) {
-    const dialDigits = COUNTRY_DIAL_CODES[countryCode].replace(/\D/g, '');
+  const countryDial = getCountryDialCode(countryCode);
+  if (!hasPlus && countryDial) {
+    const dialDigits = countryDial.replace(/\D/g, '');
     if (digits.startsWith('00') && digits.length > 8) {
       digits = digits.slice(2);
     } else if (!digits.startsWith(dialDigits)) {
@@ -677,9 +695,7 @@ function findCreatorAccountByIdentifier(
   if (phoneCharsOnly) {
     const normalizedWithCountry = normalizePhone(trimmed, countryCode);
     const rawDigits = trimmed.replace(/\D/g, '');
-    const dialDigits = countryCode && COUNTRY_DIAL_CODES[countryCode]
-      ? COUNTRY_DIAL_CODES[countryCode].replace(/\D/g, '')
-      : '';
+    const dialDigits = getCountryDialCode(countryCode).replace(/\D/g, '');
     const strippedLocal = rawDigits.replace(/^0+/, '');
     const match = Object.values(cachedUsers.creators).find((acct) => {
       if (!acct.phone) return false;
@@ -1410,15 +1426,63 @@ function getConfiguredProviders() {
 // Live Rooms Registry (server-authoritative real-time state)
 const liveRooms = new Map<string, LiveRoomInternal>();
 
+function serializePoll(poll?: LivePollInternal): LivePollState | undefined {
+  if (!poll) return undefined;
+  return {
+    id: poll.id,
+    question: poll.question,
+    options: poll.options.map((o) => ({ id: o.id, label: o.label, votes: o.votes })),
+    totalVotes: poll.totalVotes,
+    closed: poll.closed,
+    createdAt: poll.createdAt,
+  };
+}
+
+function getRoomLeaderboard(room: LiveRoomInternal): LiveLeaderboardEntry[] {
+  return Array.from(room.gameScores.values())
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 6);
+}
+
+function serializeGame(room: LiveRoomInternal): LiveMiniGameState | undefined {
+  const g = room.activeGame;
+  if (!g) return undefined;
+  return {
+    id: g.id,
+    kind: g.kind,
+    title: g.title,
+    category: g.category,
+    question: g.question,
+    options: g.options,
+    correctIndex: g.status === 'ended' ? g.correctIndex : undefined,
+    targetTaps: g.targetTaps,
+    currentTaps: g.currentTaps,
+    endsAt: g.endsAt,
+    startedAt: g.startedAt,
+    status: g.status,
+    totalAnswers: g.answeredBy.size,
+    leaderboard: getRoomLeaderboard(room),
+  };
+}
+
+
 function getPublicLiveRooms(): LiveRoomSummary[] {
   return Array.from(liveRooms.values()).map((r) => ({
     roomId: r.roomId,
     hostHandle: r.hostHandle,
     hostName: r.hostName,
+    hostAvatar: r.hostAvatar,
     hostVerified: r.hostVerified,
     title: r.title,
     countryCode: r.countryCode,
+    liveMode: r.liveMode,
+    gameCategory: r.gameCategory,
+    goal: r.goal,
+    hasActiveGame: Boolean(r.activeGame && r.activeGame.status === 'active'),
+    hasActivePoll: Boolean(r.poll && !r.poll.closed),
     viewerCount: r.viewers.size,
+    likesCount: r.likesCount,
+    totalGiftUsd: r.totalGiftUsd,
     startedAt: r.startedAt,
     previewFrame: r.previewFrame,
   }));
@@ -1750,8 +1814,7 @@ async function createServer() {
         : '';
     const rawHandle = typeof req.body?.handle === 'string' ? req.body.handle.trim() : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    const rawCountry = req.body?.countryCode as EligibleCountryCode;
-    const countryCode: EligibleCountryCode = VALID_COUNTRIES.has(rawCountry) ? rawCountry : 'CI';
+    const countryCode: EligibleCountryCode = normalizeCountryCode(req.body?.countryCode) || 'CI';
     const authMethod =
       req.body?.authMethod === 'email'
         ? 'email'
@@ -1973,8 +2036,7 @@ async function createServer() {
               ? req.body.handle
               : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    const rawCountry = req.body?.countryCode as EligibleCountryCode;
-    const countryCode = VALID_COUNTRIES.has(rawCountry) ? rawCountry : undefined;
+    const countryCode = normalizeCountryCode(req.body?.countryCode);
 
     // Allow the authorized owner email to sign in seamlessly from the standard login form too
     const normalizedLoginEmail = normalizeEmail(rawIdentifier);
@@ -2096,8 +2158,7 @@ async function createServer() {
       });
     }
     pruneOAuthMaps();
-    const rawCountry = req.query.countryCode as EligibleCountryCode;
-    const countryCode: EligibleCountryCode = VALID_COUNTRIES.has(rawCountry) ? rawCountry : 'CI';
+    const countryCode: EligibleCountryCode = normalizeCountryCode(req.query.countryCode) || 'CI';
     const state = crypto.randomBytes(32).toString('hex');
     const nonce = crypto.randomBytes(32).toString('hex');
     const codeVerifier = crypto.randomBytes(32).toString('base64url');
@@ -2638,10 +2699,7 @@ async function createServer() {
       const sanitized = sanitizeMediaUrl(req.body.avatarUrl);
       if (sanitized) avatarUrl = sanitized;
     }
-    const rawCountry = req.body?.countryCode as EligibleCountryCode;
-    const countryCode = VALID_COUNTRIES.has(rawCountry)
-      ? rawCountry
-      : authUser.countryCode;
+    const countryCode = normalizeCountryCode(req.body?.countryCode) || authUser.countryCode;
 
     let isProfessional = Boolean(authUser.isProfessional);
     let proCategory = authUser.proCategory || 'Créateur vidéo';
@@ -3782,8 +3840,8 @@ async function createServer() {
       typeof req.body?.payerName === 'string' && req.body.payerName.trim()
         ? req.body.payerName.trim().slice(0, 80)
         : authUser?.displayName || 'Utilisateur NEXORA';
-    const rawCountry = req.body?.countryCode as EligibleCountryCode;
-    if (!VALID_COUNTRIES.has(rawCountry)) {
+    const rawCountry = normalizeCountryCode(req.body?.countryCode);
+    if (!rawCountry) {
       return res.status(400).json({ error: 'Pays de facturation non reconnu.' });
     }
     const category = req.body?.category as OwnerRevenueCategory;
@@ -3810,7 +3868,7 @@ async function createServer() {
       return res.status(400).json({ error: 'Montant invalide.' });
     }
 
-    const currencyCode = COUNTRY_CURRENCY[rawCountry] || 'USD';
+    const currencyCode = getCountryCurrency(rawCountry);
     const appOrigin = process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
     const ownerEmailForReceipt =
       cachedUsers.ownerAccount?.email ||
@@ -4008,10 +4066,9 @@ async function createServer() {
         ? req.body.ownerName.trim().slice(0, 80)
         : cachedLedger.config.ownerName;
 
-    const rawCountry = req.body?.ownerCountryCode as EligibleCountryCode;
-    const ownerCountryCode = VALID_COUNTRIES.has(rawCountry)
-      ? rawCountry
-      : cachedLedger.config.ownerCountryCode;
+    const ownerCountryCode =
+      normalizeCountryCode(req.body?.ownerCountryCode) ||
+      cachedLedger.config.ownerCountryCode;
 
     const rawAccounts =
       req.body?.payoutAccounts && typeof req.body.payoutAccounts === 'object'
@@ -4152,6 +4209,22 @@ async function createServer() {
     const targetHandle = normalizeCreatorHandle(authUser.handle);
     const amountUsd = Number(req.body?.amountUsd);
     const sourceType = req.body?.sourceType === 'gift' ? 'gift' : 'video_reward';
+
+    // Strict 15-country monetization rule: video rewards are ONLY available in the 15 eligible countries.
+    // LIVE gifts ('gift') are available and pay creators in ALL countries worldwide.
+    if (
+      sourceType === 'video_reward' &&
+      authUser.role !== 'owner' &&
+      !isMonetizationEligibleCountry(authUser.countryCode)
+    ) {
+      return res.status(403).json({
+        error:
+          'La monétisation vidéo est uniquement disponible dans les 15 pays éligibles. Dans votre pays, seuls les cadeaux LIVE rémunèrent les créateurs.',
+        monetizationEligible: false,
+        eligibleCountryCodes: MONETIZATION_COUNTRY_CODES,
+      });
+    }
+
     const sourceLabel =
       typeof req.body?.sourceLabel === 'string' && req.body.sourceLabel.trim()
         ? req.body.sourceLabel.trim().slice(0, 80)
@@ -4401,6 +4474,22 @@ async function createServer() {
     }
   }
 
+  function endRoomGame(room: LiveRoomInternal) {
+    if (!room.activeGame) return;
+    if (room.activeGame.timer) {
+      clearTimeout(room.activeGame.timer);
+      room.activeGame.timer = undefined;
+    }
+    if (room.activeGame.status === 'ended') return;
+    room.activeGame.status = 'ended';
+    broadcastRoom(room, {
+      type: 'live:game',
+      roomId: room.roomId,
+      game: serializeGame(room),
+    });
+    broadcastAll({ type: 'live:rooms', rooms: getPublicLiveRooms() });
+  }
+
   function leaveCurrentRoom(clientId: string) {
     const client = allClients.get(clientId);
     if (!client || !client.joinedRoomId) return;
@@ -4409,7 +4498,17 @@ async function createServer() {
     if (!room) return;
 
     if (room.hostClientId === clientId) {
-      broadcastRoom(room, { type: 'live:ended', roomId: room.roomId }, clientId);
+      const durationSec = Math.max(1, Math.round((Date.now() - room.startedAt) / 1000));
+      const summary = {
+        durationSec,
+        peakViewers: room.peakViewers,
+        likesCount: room.likesCount,
+        totalGiftUsd: room.totalGiftUsd,
+      };
+      if (room.activeGame?.timer) {
+        clearTimeout(room.activeGame.timer);
+      }
+      broadcastRoom(room, { type: 'live:ended', roomId: room.roomId, summary }, clientId);
       liveRooms.delete(room.roomId);
       broadcastAll({ type: 'live:rooms', rooms: getPublicLiveRooms() });
     } else if (room.viewers.delete(clientId)) {
@@ -4482,16 +4581,43 @@ async function createServer() {
           typeof msg.title === 'string' && msg.title.trim()
             ? msg.title.trim().slice(0, 120)
             : `LIVE de ${enrichedHost.displayName}`;
+        const validModes: LiveMode[] = ['cam', 'gaming', 'qa', 'colive', 'audio'];
+        const liveMode: LiveMode = validModes.includes(msg.liveMode as LiveMode)
+          ? (msg.liveMode as LiveMode)
+          : 'cam';
+        const gameCategory =
+          typeof msg.gameCategory === 'string' && msg.gameCategory.trim()
+            ? msg.gameCategory.trim().slice(0, 48)
+            : undefined;
+        const goalUsdRaw = Number(msg.goalUsd);
+        const goal: LiveGoalState | undefined =
+          Number.isFinite(goalUsdRaw) && goalUsdRaw > 0
+            ? {
+                targetUsd: Math.min(5000, Math.round(goalUsdRaw)),
+                label:
+                  typeof msg.goalLabel === 'string' && msg.goalLabel.trim()
+                    ? msg.goalLabel.trim().slice(0, 60)
+                    : 'Objectif de la communauté',
+              }
+            : undefined;
         const room: LiveRoomInternal = {
           roomId,
           hostClientId: clientId,
           hostWs: ws,
           hostHandle: enrichedHost.handle,
           hostName: enrichedHost.displayName,
+          hostAvatar: enrichedHost.avatarUrl,
           hostVerified: Boolean(enrichedHost.isVerified),
           title,
           countryCode: enrichedHost.countryCode,
+          liveMode,
+          gameCategory,
+          goal,
+          gameScores: new Map(),
           startedAt: Date.now(),
+          likesCount: 0,
+          totalGiftUsd: 0,
+          peakViewers: 0,
           viewers: new Map(),
           chatHistory: [],
         };
@@ -4502,9 +4628,20 @@ async function createServer() {
             type: 'live:state',
             roomId,
             viewerCount: 0,
+            likesCount: 0,
+            totalGiftUsd: 0,
             chatHistory: [],
             hostName: room.hostName,
             hostHandle: room.hostHandle,
+            hostAvatar: room.hostAvatar,
+            hostVerified: room.hostVerified,
+            countryCode: room.countryCode,
+            liveMode: room.liveMode,
+            gameCategory: room.gameCategory,
+            goal: room.goal,
+            poll: undefined,
+            game: undefined,
+            startedAt: room.startedAt,
             title: room.title,
           })
         );
@@ -4513,6 +4650,23 @@ async function createServer() {
       }
 
       if (type === 'live:stop') {
+        const currentRoomId = client.joinedRoomId;
+        const currentRoom = currentRoomId ? liveRooms.get(currentRoomId) : undefined;
+        if (currentRoom && currentRoom.hostClientId === clientId) {
+          const durationSec = Math.max(1, Math.round((Date.now() - currentRoom.startedAt) / 1000));
+          ws.send(
+            JSON.stringify({
+              type: 'live:ended',
+              roomId: currentRoom.roomId,
+              summary: {
+                durationSec,
+                peakViewers: currentRoom.peakViewers,
+                likesCount: currentRoom.likesCount,
+                totalGiftUsd: currentRoom.totalGiftUsd,
+              },
+            })
+          );
+        }
         leaveCurrentRoom(clientId);
         return;
       }
@@ -4525,6 +4679,9 @@ async function createServer() {
         }
         leaveCurrentRoom(clientId);
         room.viewers.set(clientId, ws);
+        if (room.viewers.size > room.peakViewers) {
+          room.peakViewers = room.viewers.size;
+        }
         client.joinedRoomId = room.roomId;
 
         ws.send(
@@ -4532,10 +4689,21 @@ async function createServer() {
             type: 'live:state',
             roomId: room.roomId,
             viewerCount: room.viewers.size,
+            likesCount: room.likesCount,
+            totalGiftUsd: room.totalGiftUsd,
             chatHistory: room.chatHistory,
             previewFrame: room.previewFrame,
             hostName: room.hostName,
             hostHandle: room.hostHandle,
+            hostAvatar: room.hostAvatar,
+            hostVerified: room.hostVerified,
+            countryCode: room.countryCode,
+            liveMode: room.liveMode,
+            gameCategory: room.gameCategory,
+            goal: room.goal,
+            poll: serializePoll(room.poll),
+            game: serializeGame(room),
+            startedAt: room.startedAt,
             title: room.title,
           })
         );
@@ -4556,6 +4724,22 @@ async function createServer() {
           viewerCount: room.viewers.size,
         });
         broadcastAll({ type: 'live:rooms', rooms: getPublicLiveRooms() });
+        return;
+      }
+
+      if (type === 'live:like' && typeof msg.roomId === 'string') {
+        const room = liveRooms.get(msg.roomId);
+        if (!room) return;
+        const rawCount = Number(msg.count);
+        const count = Number.isFinite(rawCount) ? Math.min(5, Math.max(1, Math.floor(rawCount))) : 1;
+        room.likesCount += count;
+        broadcastRoom(room, {
+          type: 'live:like',
+          roomId: room.roomId,
+          likesCount: room.likesCount,
+          count,
+          fromName: client.user?.displayName || 'Spectateur',
+        });
         return;
       }
 
@@ -4604,6 +4788,274 @@ async function createServer() {
         return;
       }
 
+      if (type === 'live:goal-update' && typeof msg.roomId === 'string') {
+        const room = liveRooms.get(msg.roomId);
+        if (!room || room.hostClientId !== clientId) return;
+        const targetRaw = Number(msg.targetUsd);
+        if (!Number.isFinite(targetRaw) || targetRaw <= 0) {
+          room.goal = undefined;
+        } else {
+          room.goal = {
+            targetUsd: Math.min(5000, Math.round(targetRaw)),
+            label:
+              typeof msg.label === 'string' && msg.label.trim()
+                ? msg.label.trim().slice(0, 60)
+                : 'Objectif de la communauté',
+          };
+        }
+        broadcastRoom(room, {
+          type: 'live:goal',
+          roomId: room.roomId,
+          goal: room.goal || null,
+        });
+        broadcastAll({ type: 'live:rooms', rooms: getPublicLiveRooms() });
+        return;
+      }
+
+      if (type === 'live:poll-create' && typeof msg.roomId === 'string') {
+        const room = liveRooms.get(msg.roomId);
+        if (!room || room.hostClientId !== clientId) return;
+        const question = typeof msg.question === 'string' ? msg.question.trim().slice(0, 140) : '';
+        const rawOptions = Array.isArray(msg.options) ? msg.options : [];
+        const cleanOptions = rawOptions
+          .map((item) => (typeof item === 'string' ? item.trim().slice(0, 60) : ''))
+          .filter(Boolean)
+          .slice(0, 4);
+        if (!question || cleanOptions.length < 2) return;
+        room.poll = {
+          id: `poll-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          question,
+          options: cleanOptions.map((label, idx) => ({
+            id: `opt-${idx}`,
+            label,
+            votes: 0,
+          })),
+          totalVotes: 0,
+          closed: false,
+          createdAt: Date.now(),
+          votedBy: new Map(),
+        };
+        broadcastRoom(room, {
+          type: 'live:poll',
+          roomId: room.roomId,
+          poll: serializePoll(room.poll),
+        });
+        broadcastAll({ type: 'live:rooms', rooms: getPublicLiveRooms() });
+        return;
+      }
+
+      if (type === 'live:poll-vote' && typeof msg.roomId === 'string' && typeof msg.optionId === 'string') {
+        const room = liveRooms.get(msg.roomId);
+        if (!room || !room.poll || room.poll.closed) return;
+        if (typeof msg.pollId === 'string' && msg.pollId !== room.poll.id) return;
+        const voterKey = client.user?.handle.toLowerCase() || clientId;
+        if (room.poll.votedBy.has(voterKey)) return;
+        const option = room.poll.options.find((o) => o.id === msg.optionId);
+        if (!option) return;
+        room.poll.votedBy.set(voterKey, option.id);
+        option.votes += 1;
+        room.poll.totalVotes += 1;
+        broadcastRoom(room, {
+          type: 'live:poll',
+          roomId: room.roomId,
+          poll: serializePoll(room.poll),
+        });
+        return;
+      }
+
+      if (type === 'live:poll-close' && typeof msg.roomId === 'string') {
+        const room = liveRooms.get(msg.roomId);
+        if (!room || room.hostClientId !== clientId || !room.poll) return;
+        room.poll.closed = true;
+        broadcastRoom(room, {
+          type: 'live:poll',
+          roomId: room.roomId,
+          poll: serializePoll(room.poll),
+        });
+        broadcastAll({ type: 'live:rooms', rooms: getPublicLiveRooms() });
+        return;
+      }
+
+      if (type === 'live:game-start' && typeof msg.roomId === 'string') {
+        const room = liveRooms.get(msg.roomId);
+        if (!room || room.hostClientId !== clientId) return;
+        if (room.activeGame?.timer) {
+          clearTimeout(room.activeGame.timer);
+        }
+        const kind = msg.kind === 'tap_challenge' ? 'tap_challenge' : 'quiz';
+        const durationSecRaw = Number(msg.durationSec);
+        const durationSec = Number.isFinite(durationSecRaw)
+          ? Math.min(90, Math.max(15, Math.round(durationSecRaw)))
+          : kind === 'quiz'
+            ? 25
+            : 30;
+        const now = Date.now();
+        if (kind === 'quiz') {
+          const question = typeof msg.question === 'string' ? msg.question.trim().slice(0, 180) : '';
+          const rawOptions = Array.isArray(msg.options) ? msg.options : [];
+          const options = rawOptions
+            .map((item) => (typeof item === 'string' ? item.trim().slice(0, 80) : ''))
+            .filter(Boolean)
+            .slice(0, 4);
+          const correctIndexRaw = Number(msg.correctIndex);
+          if (
+            !question ||
+            options.length < 2 ||
+            !Number.isInteger(correctIndexRaw) ||
+            correctIndexRaw < 0 ||
+            correctIndexRaw >= options.length
+          ) {
+            return;
+          }
+          room.activeGame = {
+            id: `game-${now}-${Math.random().toString(36).slice(2, 6)}`,
+            kind: 'quiz',
+            title:
+              typeof msg.title === 'string' && msg.title.trim()
+                ? msg.title.trim().slice(0, 60)
+                : 'Quiz Rapide LIVE',
+            category:
+              typeof msg.category === 'string' && msg.category.trim()
+                ? msg.category.trim().slice(0, 32)
+                : 'Culture',
+            question,
+            options,
+            correctIndex: correctIndexRaw,
+            currentTaps: 0,
+            startedAt: now,
+            endsAt: now + durationSec * 1000,
+            status: 'active',
+            answeredBy: new Set(),
+          };
+        } else {
+          const targetRaw = Number(msg.targetTaps);
+          const targetTaps = Number.isFinite(targetRaw)
+            ? Math.min(5000, Math.max(20, Math.round(targetRaw)))
+            : 100;
+          room.activeGame = {
+            id: `game-${now}-${Math.random().toString(36).slice(2, 6)}`,
+            kind: 'tap_challenge',
+            title:
+              typeof msg.title === 'string' && msg.title.trim()
+                ? msg.title.trim().slice(0, 60)
+                : 'Défi Cœurs Communauté',
+            targetTaps,
+            currentTaps: 0,
+            startedAt: now,
+            endsAt: now + durationSec * 1000,
+            status: 'active',
+            answeredBy: new Set(),
+          };
+        }
+        const gameId = room.activeGame.id;
+        room.activeGame.timer = setTimeout(() => {
+          if (room.activeGame?.id === gameId && room.activeGame.status === 'active') {
+            endRoomGame(room);
+          }
+        }, durationSec * 1000);
+        broadcastRoom(room, {
+          type: 'live:game',
+          roomId: room.roomId,
+          game: serializeGame(room),
+        });
+        broadcastAll({ type: 'live:rooms', rooms: getPublicLiveRooms() });
+        return;
+      }
+
+      if (type === 'live:game-answer' && typeof msg.roomId === 'string') {
+        const room = liveRooms.get(msg.roomId);
+        const game = room?.activeGame;
+        if (!room || !game || game.kind !== 'quiz' || game.status !== 'active') return;
+        if (typeof msg.gameId === 'string' && msg.gameId !== game.id) return;
+        if (Date.now() > game.endsAt) {
+          endRoomGame(room);
+          return;
+        }
+        const playerHandle = client.user?.handle || `@invite-${clientId.slice(0, 4)}`;
+        const playerName = client.user?.displayName || 'Spectateur';
+        const playerKey = playerHandle.toLowerCase();
+        if (game.answeredBy.has(playerKey)) return;
+        const choiceIndex = Number(msg.optionIndex);
+        if (!Number.isInteger(choiceIndex) || choiceIndex < 0 || !game.options || choiceIndex >= game.options.length) {
+          return;
+        }
+        game.answeredBy.add(playerKey);
+        const isCorrect = choiceIndex === game.correctIndex;
+        let pointsAwarded = 0;
+        if (isCorrect) {
+          const totalMs = Math.max(1000, game.endsAt - game.startedAt);
+          const remainingRatio = Math.max(0, Math.min(1, (game.endsAt - Date.now()) / totalMs));
+          pointsAwarded = Math.round(100 + remainingRatio * 150);
+          const existing = room.gameScores.get(playerKey);
+          room.gameScores.set(playerKey, {
+            handle: playerHandle,
+            name: playerName,
+            score: (existing?.score || 0) + pointsAwarded,
+          });
+        }
+        ws.send(
+          JSON.stringify({
+            type: 'live:game-result',
+            roomId: room.roomId,
+            gameId: game.id,
+            choiceIndex,
+            isCorrect,
+            pointsAwarded,
+            correctIndex: game.correctIndex,
+          })
+        );
+        broadcastRoom(room, {
+          type: 'live:game',
+          roomId: room.roomId,
+          game: serializeGame(room),
+        });
+        return;
+      }
+
+      if (type === 'live:game-tap' && typeof msg.roomId === 'string') {
+        const room = liveRooms.get(msg.roomId);
+        const game = room?.activeGame;
+        if (!room || !game || game.kind !== 'tap_challenge' || game.status !== 'active') return;
+        if (typeof msg.gameId === 'string' && msg.gameId !== game.id) return;
+        const rawCount = Number(msg.count);
+        const count = Number.isFinite(rawCount) ? Math.min(5, Math.max(1, Math.floor(rawCount))) : 1;
+        game.currentTaps += count;
+        room.likesCount += count;
+        const playerHandle = client.user?.handle || `@invite-${clientId.slice(0, 4)}`;
+        const playerName = client.user?.displayName || 'Spectateur';
+        const playerKey = playerHandle.toLowerCase();
+        const existing = room.gameScores.get(playerKey);
+        room.gameScores.set(playerKey, {
+          handle: playerHandle,
+          name: playerName,
+          score: (existing?.score || 0) + count,
+        });
+        if (game.targetTaps && game.currentTaps >= game.targetTaps) {
+          endRoomGame(room);
+        } else {
+          broadcastRoom(room, {
+            type: 'live:game',
+            roomId: room.roomId,
+            game: serializeGame(room),
+          });
+        }
+        broadcastRoom(room, {
+          type: 'live:like',
+          roomId: room.roomId,
+          likesCount: room.likesCount,
+          count,
+          fromName: playerName,
+        });
+        return;
+      }
+
+      if (type === 'live:game-stop' && typeof msg.roomId === 'string') {
+        const room = liveRooms.get(msg.roomId);
+        if (!room || room.hostClientId !== clientId || !room.activeGame) return;
+        endRoomGame(room);
+        return;
+      }
+
       if (
         (type === 'rtc:offer' || type === 'rtc:answer' || type === 'rtc:ice') &&
         typeof msg.roomId === 'string' &&
@@ -4632,6 +5084,128 @@ async function createServer() {
     ws.on('close', () => {
       leaveCurrentRoom(clientId);
       allClients.delete(clientId);
+    });
+  });
+
+  // Authoritative LIVE Gift endpoint: splits 50% to host (in ALL countries worldwide) and 50% to platform owner,
+  // and broadcasts the live gift banner + chat message in real time to the room.
+  app.post('/api/live/gift', (req, res) => {
+    const authUser = getAuthUser(req);
+    if (!authUser) {
+      return res.status(401).json({ error: 'Connectez-vous pour envoyer un cadeau LIVE.' });
+    }
+    const roomId = typeof req.body?.roomId === 'string' ? req.body.roomId.trim() : '';
+    const giftId = typeof req.body?.giftId === 'string' ? req.body.giftId.trim() : '';
+    const gift = findLiveGiftById(giftId);
+    if (!gift) {
+      return res.status(400).json({ error: 'Cadeau LIVE invalide.' });
+    }
+    const room = liveRooms.get(roomId);
+    if (!room) {
+      return res.status(404).json({ error: 'Ce LIVE est terminé ou introuvable.' });
+    }
+
+    const hostHandle = normalizeCreatorHandle(room.hostHandle);
+    const hostShareUsd = Math.round(gift.usd * LIVE_GIFT_HOST_SHARE * 100) / 100;
+    const ownerShareUsd = Math.round((gift.usd - hostShareUsd) * 100) / 100;
+
+    // 1. Credit the LIVE host (allowed in ALL world countries — LIVE gifts pay everywhere!)
+    const currentHostLedger = getCreatorLedgerReadOnly(
+      hostHandle,
+      room.hostName,
+      room.countryCode
+    );
+    const updatedHostLedger: CreatorEarningsState = {
+      ...currentHostLedger,
+      creatorName: room.hostName,
+      countryCode: room.countryCode,
+      balanceUsd: Math.round((currentHostLedger.balanceUsd + hostShareUsd) * 100) / 100,
+      giftsReceivedUsd:
+        Math.round((currentHostLedger.giftsReceivedUsd + hostShareUsd) * 100) / 100,
+      history: [
+        {
+          id: `lg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          date: formatNowFr(),
+          sourceLabel: `${gift.emoji} ${gift.label} · ${authUser.displayName}`,
+          amountUsd: hostShareUsd,
+          paymentMethodName: 'Cadeau LIVE (50%)',
+          kind: 'earning',
+        },
+        ...currentHostLedger.history,
+      ],
+    };
+    cachedCreatorLedgers[updatedHostLedger.creatorHandle] = updatedHostLedger;
+    saveCreatorLedgersToDisk(cachedCreatorLedgers);
+
+    // 2. Credit the platform owner ledger with the platform share
+    const updatedOwnerLedger: OwnerLedgerState = {
+      ...cachedLedger,
+      totalBalanceUsd: Math.round((cachedLedger.totalBalanceUsd + ownerShareUsd) * 100) / 100,
+      breakdownUsd: {
+        ...cachedLedger.breakdownUsd,
+        live_gifts:
+          Math.round((cachedLedger.breakdownUsd.live_gifts + ownerShareUsd) * 100) / 100,
+      },
+      history: [
+        {
+          id: `ol-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          date: formatNowFr(),
+          payerName: `${authUser.displayName} → ${room.hostName}`,
+          category: 'live_gifts',
+          categoryLabel: `Cadeau LIVE · ${gift.label}`,
+          amountUsd: ownerShareUsd,
+          originalAmount: gift.usd,
+          originalCurrencySymbol: '$',
+          paymentMethodName: 'NEXORA LIVE',
+          countryCode: authUser.countryCode,
+          kind: 'incoming',
+        },
+        ...cachedLedger.history,
+      ],
+    };
+    saveLedgerToDisk(updatedOwnerLedger);
+
+    // 3. Update room stats & broadcast gift + chat message in real time
+    room.totalGiftUsd = Math.round((room.totalGiftUsd + gift.usd) * 100) / 100;
+    const chatMsg: LiveChatMessage = {
+      id: `lc-gift-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      authorHandle: authUser.handle,
+      authorName: authUser.displayName,
+      text: `a envoyé ${gift.emoji} ${gift.label}`,
+      time: formatTimeShort(),
+      isGift: true,
+      giftEmoji: gift.emoji,
+      giftLabel: gift.label,
+      giftAmountUsd: gift.usd,
+    };
+    room.chatHistory = [...room.chatHistory.slice(-49), chatMsg];
+
+    broadcastRoom(room, {
+      type: 'live:chat',
+      roomId: room.roomId,
+      message: chatMsg,
+    });
+    broadcastRoom(room, {
+      type: 'live:gift',
+      roomId: room.roomId,
+      gift,
+      fromName: authUser.displayName,
+      fromHandle: authUser.handle,
+      hostShareUsd,
+      totalGiftUsd: room.totalGiftUsd,
+    });
+    broadcastAll({ type: 'live:rooms', rooms: getPublicLiveRooms() });
+
+    return res.json({
+      ok: true,
+      gift,
+      roomId: room.roomId,
+      hostHandle: room.hostHandle,
+      hostName: room.hostName,
+      hostShareUsd,
+      ownerShareUsd,
+      totalGiftUsd: room.totalGiftUsd,
+      message: chatMsg,
     });
   });
 
@@ -4695,10 +5269,30 @@ async function createServer() {
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: disableViteHmr ? false : { server: httpServer, path: '/__vite_hmr' },
+        hmr: disableViteHmr ? false : true,
+        ws: disableViteHmr ? false : { server: httpServer, path: '/__vite_hmr' },
       },
       appType: 'spa',
     });
+    if (disableViteHmr) {
+      app.get('/@vite/client', async (_req, res, next) => {
+        try {
+          const transformed = await vite.transformRequest('/@vite/client');
+          if (!transformed?.code) {
+            return next();
+          }
+          const patched = transformed.code.replace(
+            /const transport = normalizeModuleRunnerTransport\(\(\(\) => \{[\s\S]*?\}\)\(\)\);/,
+            'const transport = normalizeModuleRunnerTransport({ async connect() {}, async disconnect() {}, send() {} });'
+          );
+          res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-store');
+          return res.send(patched);
+        } catch {
+          return next();
+        }
+      });
+    }
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
