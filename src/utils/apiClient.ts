@@ -27,10 +27,17 @@ function writeStoredString(key: string, value: string | null): void {
 // Persistent session token & guest client ID (cleared only on explicit logout)
 let memoryAuthToken: string | null = readStoredString(AUTH_TOKEN_STORAGE_KEY);
 let memoryGuestId: string | null = readStoredString(GUEST_ID_STORAGE_KEY);
+let authEpoch = 0;
+
+export function getAuthEpoch(): number {
+  return authEpoch;
+}
 
 export function setAuthToken(token: string | null): void {
   const clean = token && token.trim() ? token.trim() : null;
   memoryAuthToken = clean;
+  authEpoch += 1;
+  lastSessionCheckAt = clean ? Date.now() : 0;
   writeStoredString(AUTH_TOKEN_STORAGE_KEY, clean);
 }
 
@@ -122,13 +129,16 @@ export async function ensureActiveSession(force = false): Promise<{
       };
     }
     lastSessionCheckAt = now;
-    if (parsed.data.sessionUser && parsed.data.token) {
-      setAuthToken(parsed.data.token);
+    if (parsed.data.sessionUser) {
+      const resolvedToken = parsed.data.token || existingToken;
+      if (parsed.data.token && parsed.data.token !== existingToken) {
+        setAuthToken(parsed.data.token);
+      }
       return {
         authenticated: true,
         networkError: false,
         isProxyRedirect: false,
-        token: parsed.data.token,
+        token: resolvedToken,
       };
     }
     return {

@@ -54,6 +54,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import {
   apiFetch,
   ensureActiveSession,
+  getAuthEpoch,
   getAuthToken,
   readJsonResponse,
   setAuthToken,
@@ -203,7 +204,9 @@ export default function App() {
       role: loaded.role === 'owner' ? 'owner' : 'creator',
     };
   });
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() =>
+    Boolean(getAuthToken())
+  );
   const [videos, setVideos] = useState<VideoPost[]>(() =>
     loadJson<VideoPost[]>(STORAGE_KEYS.videos, INITIAL_VIDEOS)
   );
@@ -509,6 +512,9 @@ export default function App() {
       // Ignore
     }
 
+    const startEpoch = getAuthEpoch();
+    const startToken = getAuthToken();
+
     apiFetch('/api/auth/status')
       .then(async (res) => {
         if (!res.ok) return null;
@@ -521,9 +527,15 @@ export default function App() {
       })
       .then((data) => {
         if (!active || !data) return;
-        if (data.sessionUser && data.token) {
-          setAuthToken(data.token);
-          liveSocket.syncAuth(data.token);
+        // Ignore stale mount response if user logged in/out while request was in flight
+        if (getAuthEpoch() !== startEpoch) return;
+        if (data.sessionUser) {
+          if (data.token) {
+            setAuthToken(data.token);
+            liveSocket.syncAuth(data.token);
+          } else if (startToken) {
+            liveSocket.syncAuth(startToken);
+          }
           setIsAuthenticated(true);
           setProfile((prev) => ({
             ...prev,
@@ -560,8 +572,8 @@ export default function App() {
               data.sessionUser!.monetizationNotifyEnabled ??
               prev.monetizationNotifyEnabled,
           }));
-        } else {
-          // Server explicitly confirmed no active session (e.g., revoked or logged out)
+        } else if (getAuthToken() === startToken) {
+          // Server explicitly confirmed no active session for the same token
           setAuthToken(null);
           liveSocket.syncAuth(null);
           setIsAuthenticated(false);

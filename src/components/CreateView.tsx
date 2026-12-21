@@ -66,10 +66,10 @@ import { NexoraAvatarCrest } from './NexoraLogo';
 import {
   captureVideoThumbnailBlob,
   ensureActiveSession,
+  getAuthToken,
   inferMediaMimeType,
   uploadMediaWithProgress,
 } from '../utils/apiClient';
-import { getMediaFitMode } from '../utils/mediaFit';
 import { useBackHandler } from '../utils/backNavigation';
 import { COVER_STYLES, StudioCoverPicker } from './StudioCoverPicker';
 import {
@@ -317,7 +317,7 @@ export function CreateView({
   const [grading, setGrading] = useState<ColorGradingState>(DEFAULT_GRADING);
   const [gradingTrayOpen, setGradingTrayOpen] = useState(false);
   const [trimTrayOpen, setTrimTrayOpen] = useState(false);
-  const [fitMode, setFitMode] = useState<'cover' | 'contain'>('contain');
+  const [fitMode, setFitMode] = useState<'cover' | 'contain'>('cover');
   const [previewPlaying, setPreviewPlaying] = useState(true);
   const [previewMuted, setPreviewMuted] = useState(false);
   const [previewCurrentTime, setPreviewCurrentTime] = useState(0);
@@ -523,16 +523,22 @@ export function CreateView({
   }, [playbackSpeed, uploadedVideoUrl, localPreviewVideo]);
 
   const uploadBinaryMedia = async (blob: Blob, contentType: string) => {
-    const sessionCheck = await ensureActiveSession();
-    if (!isAuthenticated && !sessionCheck.authenticated) {
-      lastUploadRef.current = { blob, contentType };
-      setUploadFailed(true);
-      showStatus(
-        'Connectez-vous à votre compte pour importer une vidéo ou photo.',
-        'error'
-      );
-      onRequireAuth();
-      return;
+    const hasLocalAuth = isAuthenticated || Boolean(getAuthToken());
+    if (!hasLocalAuth) {
+      const sessionCheck = await ensureActiveSession();
+      if (!sessionCheck.authenticated && !sessionCheck.networkError) {
+        lastUploadRef.current = { blob, contentType };
+        setUploadFailed(true);
+        showStatus(
+          'Connectez-vous à votre compte pour importer une vidéo ou photo.',
+          'error'
+        );
+        onRequireAuth();
+        return;
+      }
+    } else {
+      // Silently keep session fresh without ever falsely blocking a logged-in user
+      void ensureActiveSession().catch(() => {});
     }
 
     if (blob.size === 0) {
@@ -654,9 +660,7 @@ export function CreateView({
           duration: data.durationSec || prev?.duration || durationSec,
           sizeBytes: blob.size,
         }));
-        if (data.width && data.height) {
-          setFitMode(getMediaFitMode(data.width, data.height));
-        }
+        setFitMode('cover');
         showStatus('Vidéo prête ! Ajustez le montage puis publiez.', 'success', 2600);
       } else {
         setUploadedImage(data.url);
@@ -1090,7 +1094,7 @@ export function CreateView({
 
   const handlePublishClick = async () => {
     if (uploadingMedia || publishing) return;
-    if (!isAuthenticated) {
+    if (!isAuthenticated && !getAuthToken()) {
       showStatus('Veuillez vous connecter avant de publier.', 'error');
       onRequireAuth();
       return;
@@ -1261,7 +1265,7 @@ export function CreateView({
 
   const handleQuickPublishStory = async () => {
     if (uploadingMedia || publishing) return;
-    if (!isAuthenticated) {
+    if (!isAuthenticated && !getAuthToken()) {
       showStatus('Connectez-vous pour publier votre Story.', 'error');
       onRequireAuth();
       return;
@@ -1316,13 +1320,14 @@ export function CreateView({
     setMediaMeta(null);
     setCoverFrameUrl(undefined);
     setCoverTimeSec(0);
+    setFitMode('cover');
     setUploadProgress(0);
     setUploadFailed(false);
     lastUploadRef.current = null;
   };
 
   const handleLaunchRealLive = (config?: LiveLaunchConfig) => {
-    if (!isAuthenticated) {
+    if (!isAuthenticated && !getAuthToken()) {
       showStatus('Connectez-vous pour démarrer un LIVE en direct.', 'error');
       onRequireAuth();
       return;
@@ -1458,10 +1463,10 @@ export function CreateView({
           ================================================================= */}
       {isPreviewStage ? (
         <div className="relative flex-1 min-h-0 flex flex-col bg-black overflow-hidden">
-          {/* Media 9:16 Studio Viewport */}
-          <div className="relative flex-1 min-h-0 flex items-center justify-center overflow-hidden bg-neutral-950 lg:py-2">
+          {/* Full-screen 9:16 Edge-to-Edge Studio Viewport (ZERO gray bands) */}
+          <div className="relative flex-1 min-h-0 w-full h-full overflow-hidden bg-black">
             <div
-              className="relative w-full md:w-[min(100%,calc((100dvh-160px)*9/16))] lg:max-w-[460px] h-full md:rounded-2xl overflow-hidden bg-black flex items-center justify-center shadow-2xl"
+              className="relative w-full h-full overflow-hidden bg-black flex items-center justify-center"
               onClick={() => {
                 const v = uploadedPreviewVideoRef.current;
                 if (!activeVideoPreview || !v) return;
@@ -1484,7 +1489,7 @@ export function CreateView({
                       muted
                       playsInline
                       aria-hidden="true"
-                      className="absolute inset-0 w-full h-full object-cover scale-125 blur-2xl brightness-75 opacity-75 pointer-events-none"
+                      className="absolute inset-0 w-full h-full object-cover object-center scale-125 blur-2xl brightness-75 opacity-80 pointer-events-none"
                     />
                   )}
                   <video
@@ -1509,9 +1514,8 @@ export function CreateView({
                         duration: dur || prev?.duration || 0,
                         sizeBytes: prev?.sizeBytes,
                       }));
-                      if (v.videoWidth > 0 && v.videoHeight > 0) {
-                        setFitMode(getMediaFitMode(v.videoWidth, v.videoHeight));
-                      }
+                      // Always auto-zoom & fill full 9:16 screen like TikTok (zero gray bands)
+                      setFitMode('cover');
                     }}
                     onTimeUpdate={(e) => {
                       const v = e.currentTarget;
@@ -1526,7 +1530,7 @@ export function CreateView({
                     onPlay={() => setPreviewPlaying(true)}
                     onPause={() => setPreviewPlaying(false)}
                     style={{ filter: activeFilterCss }}
-                    className={`relative z-0 w-full h-full ${fitMode === 'cover' ? 'object-cover' : 'object-contain'}`}
+                    className={`relative z-0 w-full h-full object-center ${fitMode === 'cover' ? 'object-cover' : 'object-contain'}`}
                   />
                   {!previewPlaying && (
                     <div className="absolute inset-0 z-10 flex items-center justify-center pointer-events-none bg-black/20">
@@ -1544,7 +1548,7 @@ export function CreateView({
                         src={uploadedImage}
                         alt=""
                         aria-hidden="true"
-                        className="absolute inset-0 w-full h-full object-cover scale-125 blur-2xl brightness-75 opacity-75 pointer-events-none"
+                        className="absolute inset-0 w-full h-full object-cover object-center scale-125 blur-2xl brightness-75 opacity-80 pointer-events-none"
                       />
                     )}
                     <img
@@ -1559,12 +1563,11 @@ export function CreateView({
                           duration: prev?.duration || 0,
                           sizeBytes: prev?.sizeBytes,
                         }));
-                        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-                          setFitMode(getMediaFitMode(img.naturalWidth, img.naturalHeight));
-                        }
+                        // Always auto-zoom & fill full 9:16 screen like TikTok (zero gray bands)
+                        setFitMode('cover');
                       }}
                       style={{ filter: activeFilterCss }}
-                      className={`relative z-0 w-full h-full ${fitMode === 'cover' ? 'object-cover' : 'object-contain'}`}
+                      className={`relative z-0 w-full h-full object-center ${fitMode === 'cover' ? 'object-cover' : 'object-contain'}`}
                     />
                   </>
                 )
@@ -1673,13 +1676,13 @@ export function CreateView({
               )}
             </header>
 
-            {/* Right Vertical Pro Studio Rail */}
-            <div className="absolute right-3 top-18 z-20 flex flex-col items-center gap-3 max-h-[78%] overflow-y-auto no-scrollbar py-1">
+            {/* Right Vertical Pro Studio Rail — overlaid directly over the 9:16 video */}
+            <div className="absolute right-3 top-18 bottom-20 z-20 flex flex-col items-center gap-3 overflow-y-auto no-scrollbar py-1">
               <button
                 type="button"
                 onClick={() => setPublishSheetOpen(true)}
                 aria-label="Paramètres de publication"
-                className="flex flex-col items-center gap-0.5 text-white cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] active:scale-95 transition-transform"
+                className="shrink-0 flex flex-col items-center gap-0.5 text-white cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] active:scale-95 transition-transform"
               >
                 <Settings className="w-[21px] h-[21px]" strokeWidth={2} />
                 <span className="text-[10px] font-medium text-white/90">Param.</span>
@@ -1697,7 +1700,7 @@ export function CreateView({
                     setTextEditorOpen(false);
                   }}
                   aria-label="Couper et timeline"
-                  className={`flex flex-col items-center gap-0.5 cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] active:scale-95 transition-transform ${
+                  className={`shrink-0 flex flex-col items-center gap-0.5 cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] active:scale-95 transition-transform ${
                     trimTrayOpen || trimStart > 0.2 || (videoDurationReal > 0 && trimEnd < videoDurationReal - 0.2)
                       ? 'text-[#FE2C55]'
                       : 'text-white'
@@ -1720,7 +1723,7 @@ export function CreateView({
                   setStickersTrayOpen(false);
                 }}
                 aria-label="Ajouter du texte"
-                className={`flex flex-col items-center gap-0.5 cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] active:scale-95 transition-transform ${
+                className={`shrink-0 flex flex-col items-center gap-0.5 cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] active:scale-95 transition-transform ${
                   textEditorOpen || textOverlay.trim() ? 'text-[#25F4EE]' : 'text-white'
                 }`}
               >
@@ -1742,7 +1745,7 @@ export function CreateView({
                   setTextEditorOpen(false);
                 }}
                 aria-label="Modèles de vidéos"
-                className={`flex flex-col items-center gap-0.5 cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] active:scale-95 transition-transform ${
+                className={`shrink-0 flex flex-col items-center gap-0.5 cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] active:scale-95 transition-transform ${
                   templatesTrayOpen || selectedTemplateId ? 'text-[#25F4EE]' : 'text-white'
                 }`}
               >
@@ -1762,7 +1765,7 @@ export function CreateView({
                   setTextEditorOpen(false);
                 }}
                 aria-label="Étalonnage couleur"
-                className={`flex flex-col items-center gap-0.5 cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] active:scale-95 transition-transform ${
+                className={`shrink-0 flex flex-col items-center gap-0.5 cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] active:scale-95 transition-transform ${
                   gradingTrayOpen || gradingCss ? 'text-[#25F4EE]' : 'text-white'
                 }`}
               >
@@ -1782,7 +1785,7 @@ export function CreateView({
                   setTextEditorOpen(false);
                 }}
                 aria-label="Filtres"
-                className={`flex flex-col items-center gap-0.5 cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] active:scale-95 transition-transform ${
+                className={`shrink-0 flex flex-col items-center gap-0.5 cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] active:scale-95 transition-transform ${
                   selectedFilterId !== 'none' ? 'text-[#FE2C55]' : 'text-white'
                 }`}
               >
@@ -1802,7 +1805,7 @@ export function CreateView({
                   setTextEditorOpen(false);
                 }}
                 aria-label="Effets"
-                className={`flex flex-col items-center gap-0.5 cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] active:scale-95 transition-transform ${
+                className={`shrink-0 flex flex-col items-center gap-0.5 cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] active:scale-95 transition-transform ${
                   selectedEffectId !== 'none' ? 'text-[#25F4EE]' : 'text-white'
                 }`}
               >
@@ -1822,7 +1825,7 @@ export function CreateView({
                   setTextEditorOpen(false);
                 }}
                 aria-label="Stickers"
-                className={`flex flex-col items-center gap-0.5 cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] active:scale-95 transition-transform ${
+                className={`shrink-0 flex flex-col items-center gap-0.5 cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] active:scale-95 transition-transform ${
                   selectedStickers.length > 0 ? 'text-amber-400' : 'text-white'
                 }`}
               >
@@ -1834,15 +1837,17 @@ export function CreateView({
                 type="button"
                 onClick={() => setFitMode((m) => (m === 'cover' ? 'contain' : 'cover'))}
                 aria-label={fitMode === 'cover' ? 'Adapter format' : 'Remplir 9:16'}
-                className="flex flex-col items-center gap-0.5 text-white cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] active:scale-95 transition-transform"
+                className={`shrink-0 flex flex-col items-center gap-0.5 cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] active:scale-95 transition-transform ${
+                  fitMode === 'cover' ? 'text-[#25F4EE]' : 'text-white'
+                }`}
               >
                 {fitMode === 'cover' ? (
-                  <Minimize2 className="w-[21px] h-[21px]" strokeWidth={2} />
-                ) : (
                   <Maximize2 className="w-[21px] h-[21px]" strokeWidth={2} />
+                ) : (
+                  <Minimize2 className="w-[21px] h-[21px]" strokeWidth={2} />
                 )}
-                <span className="text-[10px] font-medium text-white/90">
-                  {fitMode === 'cover' ? 'Complet' : '9:16'}
+                <span className="text-[10px] font-medium">
+                  {fitMode === 'cover' ? '9:16' : 'Complet'}
                 </span>
               </button>
 
@@ -1855,7 +1860,7 @@ export function CreateView({
                   showStatus(`Vitesse : ${nextSpeed}x`, 'info', 1300);
                 }}
                 aria-label="Vitesse de lecture"
-                className="flex flex-col items-center gap-0.5 text-white cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] active:scale-95 transition-transform"
+                className="shrink-0 flex flex-col items-center gap-0.5 text-white cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] active:scale-95 transition-transform"
               >
                 <Gauge className="w-[21px] h-[21px]" strokeWidth={2} />
                 <span className="text-[10px] font-semibold tabular-nums text-white/90">
@@ -1880,7 +1885,7 @@ export function CreateView({
                   );
                 }}
                 aria-label="Mix Audio"
-                className="flex flex-col items-center gap-0.5 text-white cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] active:scale-95 transition-transform"
+                className="shrink-0 flex flex-col items-center gap-0.5 text-white cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] active:scale-95 transition-transform"
               >
                 <Mic className="w-[21px] h-[21px]" strokeWidth={2} />
                 <span className="text-[10px] font-medium text-white/90">
@@ -2088,7 +2093,7 @@ export function CreateView({
                   {resolutionLabel}
                 </span>
               )}
-              <div className="w-10 h-10 rounded-lg overflow-hidden border-2 border-white bg-neutral-900">
+              <div className="w-10 h-10 rounded-lg overflow-hidden border-2 border-white bg-black">
                 {activeVideoPreview ? (
                   <video
                     src={activeVideoPreview}
@@ -2122,7 +2127,7 @@ export function CreateView({
             </div>
           </div>
 
-          {/* Bottom Dual Actions: Ta Story | Suivant */}
+          {/* Bottom Dual Actions: Ta Story | Suivant — overlaid on pure black bar */}
           <footer className="relative z-30 bg-black px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             <div className="max-w-md mx-auto grid grid-cols-2 gap-3">
               <button
@@ -2161,7 +2166,7 @@ export function CreateView({
            ================================================================= */
         <>
           {/* Full-screen live camera background area (reaches down to the pure black bottom bar) */}
-          <div className="relative flex-1 min-h-0 w-full overflow-hidden bg-neutral-950">
+          <div className="relative flex-1 min-h-0 w-full overflow-hidden bg-black">
             {mode === 'CRÉER' ? (
               <div className="w-full h-full overflow-y-auto px-3 sm:px-6 pt-16 pb-4 bg-black">
                 <div className="max-w-3xl mx-auto rounded-2xl bg-neutral-950 border border-neutral-800 p-4 space-y-3">
@@ -2217,7 +2222,7 @@ export function CreateView({
                     filter: activeFilterCss,
                     transform: `${facingMode === 'user' ? 'scaleX(-1) ' : ''}${zoomLevel > 1 ? `scale(${zoomLevel})` : ''}`.trim() || undefined,
                   }}
-                  className="absolute inset-0 w-full h-full object-cover transition-transform duration-150 opacity-100"
+                  className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-150 opacity-100"
                 />
 
                 {/* Soft full-screen front-camera flash fill when active */}
