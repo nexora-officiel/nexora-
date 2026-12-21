@@ -8,7 +8,7 @@
 export function shouldUseContainFit(width?: number, height?: number): boolean {
   if (!width || !height || width <= 0 || height <= 0) return false;
   const ratio = width / height;
-  return ratio >= 0.78 || ratio < 0.4;
+  return ratio >= 0.72 || ratio < 0.4;
 }
 
 export function getMediaFitMode(width?: number, height?: number): 'cover' | 'contain' {

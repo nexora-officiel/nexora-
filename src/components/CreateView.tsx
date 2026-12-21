@@ -73,6 +73,7 @@ import {
   inferMediaMimeType,
   uploadMediaWithProgress,
 } from '../utils/apiClient';
+import { getMediaFitMode, shouldUseContainFit } from '../utils/mediaFit';
 import { useBackHandler } from '../utils/backNavigation';
 import { COVER_STYLES, StudioCoverPicker } from './StudioCoverPicker';
 import {
@@ -320,7 +321,8 @@ export function CreateView({
   const [grading, setGrading] = useState<ColorGradingState>(DEFAULT_GRADING);
   const [gradingTrayOpen, setGradingTrayOpen] = useState(false);
   const [trimTrayOpen, setTrimTrayOpen] = useState(false);
-  const [fitMode, setFitMode] = useState<'cover' | 'contain'>('cover');
+  const [fitMode, setFitMode] = useState<'cover' | 'contain'>('contain');
+  const [liveCameraNeedsContain, setLiveCameraNeedsContain] = useState<boolean>(false);
   const [previewPlaying, setPreviewPlaying] = useState(true);
   const [previewMuted, setPreviewMuted] = useState(false);
   const [previewCurrentTime, setPreviewCurrentTime] = useState(0);
@@ -434,6 +436,8 @@ export function CreateView({
   const [cameraError, setCameraError] = useState<boolean>(false);
   const startingCameraRef = useRef<Promise<boolean> | null>(null);
   const cameraStageRef = useRef<HTMLDivElement | null>(null);
+  const ambientCameraVideoRef = useRef<HTMLVideoElement | null>(null);
+  const ambientPreviewVideoRef = useRef<HTMLVideoElement | null>(null);
   const pinchStartDistRef = useRef<number | null>(null);
   const pinchStartZoomRef = useRef<number>(0.5);
   const zoomLevelRef = useRef<number>(0.5);
@@ -540,18 +544,16 @@ export function CreateView({
     }
   }, [playbackSpeed, uploadedVideoUrl, localPreviewVideo]);
 
-  const uploadBinaryMedia = async (blob: Blob, contentType: string) => {
+  const uploadBinaryMedia = async (blob: Blob, contentType: string, silentIfUnauth = false) => {
     const hasLocalAuth = isAuthenticated || Boolean(getAuthToken());
     if (!hasLocalAuth) {
       const sessionCheck = await ensureActiveSession();
       if (!sessionCheck.authenticated && !sessionCheck.networkError) {
         lastUploadRef.current = { blob, contentType };
-        setUploadFailed(true);
-        showStatus(
-          'Connectez-vous à votre compte pour importer une vidéo ou photo.',
-          'error'
-        );
-        onRequireAuth();
+        setUploadFailed(false);
+        if (!silentIfUnauth) {
+          onRequireAuth();
+        }
         return;
       }
     } else {
@@ -678,7 +680,9 @@ export function CreateView({
           duration: data.durationSec || prev?.duration || durationSec,
           sizeBytes: blob.size,
         }));
-        setFitMode('cover');
+        if (data.width && data.height) {
+          setFitMode(getMediaFitMode(data.width, data.height));
+        }
         showStatus('Vidéo prête ! Ajustez le montage puis publiez.', 'success', 2600);
       } else {
         setUploadedImage(data.url);
@@ -703,8 +707,21 @@ export function CreateView({
 
   const handleRetryUpload = () => {
     if (uploadingMedia || !lastUploadRef.current) return;
-    void uploadBinaryMedia(lastUploadRef.current.blob, lastUploadRef.current.contentType);
+    void uploadBinaryMedia(lastUploadRef.current.blob, lastUploadRef.current.contentType, false);
   };
+
+  // Auto-clear any stale auth error and upload pending captured media once user signs in
+  useEffect(() => {
+    if (isAuthenticated && lastUploadRef.current && !uploadingMedia && !uploadedVideoUrl && !uploadedImage?.startsWith('/api/')) {
+      setUploadFailed(false);
+      setStatusMsg(null);
+      void uploadBinaryMedia(lastUploadRef.current.blob, lastUploadRef.current.contentType, true);
+    } else if (isAuthenticated && statusTone === 'error' && statusMsg?.toLowerCase().includes('connectez')) {
+      setStatusMsg(null);
+      setUploadFailed(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthenticated]);
 
   const applyHardwareTorch = async (stream: MediaStream | null, enabled: boolean) => {
     const track = stream?.getVideoTracks?.()[0];
@@ -761,13 +778,6 @@ export function CreateView({
           streamRef.current.getTracks().forEach((t) => t.stop());
           streamRef.current = null;
         }
-        const portraitExact: MediaTrackConstraints = {
-          facingMode: { ideal: nextFacing },
-          width: { ideal: 720 },
-          height: { ideal: 1280 },
-          aspectRatio: { exact: 9 / 16 },
-          frameRate: { ideal: 30, max: 60 },
-        };
         const hdVertical: MediaTrackConstraints = {
           facingMode: { ideal: nextFacing },
           width: { ideal: 720 },
@@ -802,8 +812,6 @@ export function CreateView({
         }
 
         const attempts: MediaStreamConstraints[] = [
-          ...(micAllowed ? [{ video: portraitExact, audio: true }] : []),
-          { video: portraitExact, audio: false },
           ...(micAllowed ? [{ video: hdVertical, audio: true }] : []),
           { video: hdVertical, audio: false },
           ...(micAllowed ? [{ video: simpleFacing, audio: true }] : []),
@@ -923,7 +931,7 @@ export function CreateView({
         stopCamera();
         const dataPreview = canvas.toDataURL('image/jpeg', 0.92);
         setUploadedImage(dataPreview);
-        void uploadBinaryMedia(blob, 'image/jpeg');
+        void uploadBinaryMedia(blob, 'image/jpeg', true);
       },
       'image/jpeg',
       0.92
@@ -964,7 +972,7 @@ export function CreateView({
         const previewUrl = URL.createObjectURL(blob);
         setLocalPreviewVideo(previewUrl);
         stopCamera();
-        void uploadBinaryMedia(blob, blobMime);
+        void uploadBinaryMedia(blob, blobMime, true);
       };
       recorderRef.current = recorder;
       recorder.start(1000);
@@ -1438,7 +1446,7 @@ export function CreateView({
     setMediaMeta(null);
     setCoverFrameUrl(undefined);
     setCoverTimeSec(0);
-    setFitMode('cover');
+    setFitMode('contain');
     setUploadProgress(0);
     setUploadFailed(false);
     lastUploadRef.current = null;
@@ -1572,6 +1580,16 @@ export function CreateView({
                 Réessayer
               </button>
             )}
+            {!uploadingMedia && (
+              <button
+                type="button"
+                onClick={() => setStatusMsg(null)}
+                aria-label="Fermer le message"
+                className="shrink-0 w-5 h-5 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/80 cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -1601,13 +1619,15 @@ export function CreateView({
                 <>
                   {fitMode === 'contain' && (
                     <video
+                      ref={ambientPreviewVideoRef}
                       src={activeVideoPreview}
                       autoPlay
                       loop
                       muted
                       playsInline
                       aria-hidden="true"
-                      className="hidden"
+                      style={{ filter: `${activeFilterCss ? `${activeFilterCss} ` : ''}blur(28px) brightness(0.92)`.trim() }}
+                      className="absolute inset-0 w-full h-full object-cover object-center scale-125 pointer-events-none"
                     />
                   )}
                   <video
@@ -1632,21 +1652,36 @@ export function CreateView({
                         duration: dur || prev?.duration || 0,
                         sizeBytes: prev?.sizeBytes,
                       }));
-                      // Fill full 9:16 screen with zero black bands like TikTok
-                      setFitMode('cover');
+                      // Prevent giant forehead zoom: auto-contain + blurred backdrop for non-9:16 ratios
+                      if (v.videoWidth > 0 && v.videoHeight > 0) {
+                        setFitMode(getMediaFitMode(v.videoWidth, v.videoHeight));
+                      }
                     }}
                     onTimeUpdate={(e) => {
                       const v = e.currentTarget;
                       const t = v.currentTime;
                       if (trimEnd > trimStart + 0.5 && t >= trimEnd) {
                         v.currentTime = trimStart;
+                        if (ambientPreviewVideoRef.current) {
+                          ambientPreviewVideoRef.current.currentTime = trimStart;
+                        }
                         setPreviewCurrentTime(trimStart);
                         return;
                       }
+                      const amb = ambientPreviewVideoRef.current;
+                      if (amb && Math.abs(amb.currentTime - t) > 0.35) {
+                        amb.currentTime = t;
+                      }
                       setPreviewCurrentTime(t);
                     }}
-                    onPlay={() => setPreviewPlaying(true)}
-                    onPause={() => setPreviewPlaying(false)}
+                    onPlay={() => {
+                      setPreviewPlaying(true);
+                      void ambientPreviewVideoRef.current?.play().catch(() => {});
+                    }}
+                    onPause={() => {
+                      setPreviewPlaying(false);
+                      ambientPreviewVideoRef.current?.pause();
+                    }}
                     style={{ filter: activeFilterCss }}
                     className={`relative z-0 w-full h-full object-center ${fitMode === 'cover' ? 'object-cover' : 'object-contain'}`}
                   />
@@ -1666,7 +1701,8 @@ export function CreateView({
                         src={uploadedImage}
                         alt=""
                         aria-hidden="true"
-                        className="absolute inset-0 w-full h-full object-cover object-center scale-125 blur-2xl brightness-75 opacity-80 pointer-events-none"
+                        style={{ filter: `${activeFilterCss ? `${activeFilterCss} ` : ''}blur(28px) brightness(0.92)`.trim() }}
+                        className="absolute inset-0 w-full h-full object-cover object-center scale-125 pointer-events-none"
                       />
                     )}
                     <img
@@ -1681,8 +1717,10 @@ export function CreateView({
                           duration: prev?.duration || 0,
                           sizeBytes: prev?.sizeBytes,
                         }));
-                        // Fill full 9:16 screen with zero black bands like TikTok
-                        setFitMode('cover');
+                        // Prevent giant forehead zoom: auto-contain + blurred backdrop for non-9:16 ratios
+                        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                          setFitMode(getMediaFitMode(img.naturalWidth, img.naturalHeight));
+                        }
                       }}
                       style={{ filter: activeFilterCss }}
                       className={`relative z-0 w-full h-full object-center ${fitMode === 'cover' ? 'object-cover' : 'object-contain'}`}
@@ -2323,17 +2361,49 @@ export function CreateView({
                 />
               </div>
             ) : (
-              /* Real full-bleed vertical 9:16 live camera — zero letterbox bars inside rounded frame */
+              /* Real full-bleed live camera — auto-adapts to prevent forehead zoom while keeping zero black bands */
               <div
                 ref={cameraStageRef}
                 className="relative w-full h-full overflow-hidden bg-black touch-pan-y"
               >
+                {liveCameraNeedsContain && (
+                  <video
+                    ref={(el) => {
+                      ambientCameraVideoRef.current = el;
+                      if (el && streamRef.current && el.srcObject !== streamRef.current) {
+                        el.srcObject = streamRef.current;
+                        void el.play().catch(() => {});
+                      }
+                    }}
+                    autoPlay
+                    muted
+                    playsInline
+                    aria-hidden="true"
+                    style={{
+                      filter: `${activeFilterCss ? `${activeFilterCss} ` : ''}blur(28px) brightness(0.92)`.trim(),
+                      transform: facingMode === 'user' ? 'scaleX(-1) scale(1.25)' : 'scale(1.25)',
+                    }}
+                    className="absolute inset-0 w-full h-full z-0 object-cover object-center pointer-events-none"
+                  />
+                )}
                 <video
                   ref={(el) => {
                     videoPreviewRef.current = el;
                     if (el && streamRef.current && el.srcObject !== streamRef.current) {
                       el.srcObject = streamRef.current;
                       void el.play().catch(() => {});
+                    }
+                  }}
+                  onLoadedMetadata={(e) => {
+                    const v = e.currentTarget;
+                    if (v.videoWidth > 0 && v.videoHeight > 0) {
+                      setLiveCameraNeedsContain(shouldUseContainFit(v.videoWidth, v.videoHeight));
+                    }
+                  }}
+                  onResize={(e) => {
+                    const v = e.currentTarget;
+                    if (v.videoWidth > 0 && v.videoHeight > 0) {
+                      setLiveCameraNeedsContain(shouldUseContainFit(v.videoWidth, v.videoHeight));
                     }
                   }}
                   autoPlay
@@ -2347,18 +2417,18 @@ export function CreateView({
                       let cssScale = 1;
                       if (hwZoomActive && hasTrueUltraWide) {
                         cssScale = hwZoomRange && zoomLevel > hwZoomRange.max ? zoomLevel / hwZoomRange.max : 1;
-                      } else if (zoomLevel <= 0.5) {
+                      } else if (zoomLevel <= 1) {
                         cssScale = 1;
-                      } else if (zoomLevel < 1) {
-                        cssScale = 1 + (zoomLevel - 0.5) * 0.5;
-                      } else if (!hwZoomActive || !hasTrueUltraWide) {
-                        cssScale = 1.25 + (zoomLevel - 1) * 0.75;
+                      } else {
+                        cssScale = zoomLevel;
                       }
                       const scaleStr = cssScale > 1.001 ? `scale(${cssScale.toFixed(3)})` : '';
                       return `${mirror}${scaleStr}`.trim() || undefined;
                     })(),
                   }}
-                  className="absolute top-0 left-0 w-full h-full z-0 object-cover object-center m-0 max-h-none transition-transform duration-150 opacity-100 pointer-events-none"
+                  className={`absolute top-0 left-0 w-full h-full z-[1] ${
+                    liveCameraNeedsContain ? 'object-contain' : 'object-cover'
+                  } object-center m-0 max-h-none transition-transform duration-150 opacity-100 pointer-events-none`}
                 />
 
                 {/* Soft full-screen front-camera flash fill when active */}
