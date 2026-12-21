@@ -4,6 +4,7 @@ import {
   AlignLeft,
   ArrowUpCircle,
   AtSign,
+  BookmarkPlus,
   Camera,
   Check,
   ChevronDown,
@@ -38,6 +39,7 @@ import {
   RectangleVertical,
   RefreshCw,
   Scissors,
+  Scan,
   Send,
   Settings,
   Share2,
@@ -49,6 +51,7 @@ import {
   Target,
   Timer,
   Upload,
+  UserRound,
   Users,
   Video,
   Volume2,
@@ -352,6 +355,14 @@ export function CreateView({
   const [externalLink, setExternalLink] = useState('');
   const [disclosureOn, setDisclosureOn] = useState(false);
   const [moreToolsOpen, setMoreToolsOpen] = useState(false);
+  const [savedEffectIds, setSavedEffectIds] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('nexora_saved_effects_v1');
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
   const [textEditorOpen, setTextEditorOpen] = useState(false);
   const [liveTitle, setLiveTitle] = useState('');
 
@@ -2272,8 +2283,8 @@ export function CreateView({
            2. FULL-SCREEN TIKTOK CAMERA / LIVE / CRÉER STAGE
            ================================================================= */
         <>
-          {/* Full-screen live camera background area (transparent over fixed z-0 video) */}
-          <div className={`relative flex-1 min-h-0 w-full overflow-hidden ${mode === 'CRÉER' || mode === 'TEXTE' ? 'bg-black' : 'bg-transparent'}`}>
+          {/* Rounded Full-Screen Live Camera Frame sitting cleanly above pure black bottom bar */}
+          <div className={`relative flex-1 min-h-0 w-full overflow-hidden rounded-b-[26px] ${mode === 'CRÉER' || mode === 'TEXTE' ? 'bg-black' : 'bg-black'}`}>
             {mode === 'CRÉER' ? (
               <div className="w-full h-full overflow-y-auto px-3 sm:px-6 pt-16 pb-4 bg-black">
                 <div className="max-w-3xl mx-auto rounded-2xl bg-neutral-950 border border-neutral-800 p-4 space-y-3">
@@ -2312,10 +2323,10 @@ export function CreateView({
                 />
               </div>
             ) : (
-              /* Real fixed full-screen vertical 9:16 live camera — ZERO black bars top or bottom */
+              /* Real full-bleed vertical 9:16 live camera — zero letterbox bars inside rounded frame */
               <div
                 ref={cameraStageRef}
-                className="relative w-full h-full overflow-hidden bg-transparent touch-pan-y"
+                className="relative w-full h-full overflow-hidden bg-black touch-pan-y"
               >
                 <video
                   ref={(el) => {
@@ -2347,17 +2358,17 @@ export function CreateView({
                       return `${mirror}${scaleStr}`.trim() || undefined;
                     })(),
                   }}
-                  className="fixed top-0 left-0 w-full h-full z-0 object-cover object-center m-0 max-h-none transition-transform duration-150 opacity-100 pointer-events-none"
+                  className="absolute top-0 left-0 w-full h-full z-0 object-cover object-center m-0 max-h-none transition-transform duration-150 opacity-100 pointer-events-none"
                 />
 
                 {/* Soft full-screen front-camera flash fill when active */}
                 {screenTorch && (
-                  <div className="fixed inset-0 pointer-events-none border-[18px] border-white/90 shadow-[inset_0_0_80px_rgba(255,255,255,0.55)] z-10" />
+                  <div className="absolute inset-0 pointer-events-none border-[18px] border-white/90 shadow-[inset_0_0_80px_rgba(255,255,255,0.55)] z-10" />
                 )}
 
                 {/* Subtle edge-only legibility gradients over the live video */}
-                <div className="pointer-events-none fixed inset-x-0 top-0 h-28 z-[5] bg-gradient-to-b from-black/45 to-transparent" />
-                <div className="pointer-events-none fixed inset-x-0 bottom-0 h-60 z-[5] bg-gradient-to-t from-black/65 via-black/20 to-transparent" />
+                <div className="pointer-events-none absolute inset-x-0 top-0 h-24 z-[5] bg-gradient-to-b from-black/35 to-transparent" />
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-44 z-[5] bg-gradient-to-t from-black/45 via-black/15 to-transparent" />
 
                 {/* LIVE mode subtle overlay when no camera stream */}
                 {mode === 'LIVE' && !cameraActive && (
@@ -2520,7 +2531,7 @@ export function CreateView({
 
                 {/* Retouche Intensity Slider (only when Retouche active & no tray covering) */}
                 {beautyEnabled && mode !== 'LIVE' && !filtersTrayOpen && !effectsTrayOpen && !stickersTrayOpen && !isRecording && (
-                  <div className="absolute bottom-[216px] left-1/2 -translate-x-1/2 z-20 w-[68%] max-w-[260px] flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-black/50 backdrop-blur-md">
+                  <div className="absolute bottom-[168px] left-1/2 -translate-x-1/2 z-20 w-[68%] max-w-[260px] flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-black/50 backdrop-blur-md">
                     <span className="text-[11px] font-semibold text-white shrink-0">Retouche</span>
                     <input
                       type="range"
@@ -2640,8 +2651,8 @@ export function CreateView({
               </div>
             )}
 
-            {/* Floating Top Header: [X]   [♪ Ajouter un son]   [Flip / Flash] */}
-            <header className="absolute top-0 inset-x-0 z-30 pt-[max(0.75rem,env(safe-area-inset-top))] px-3.5 flex items-start justify-between pointer-events-none">
+            {/* Floating Top Header: [X]   [♪ Ajouter un son]   [Right icon-only vertical column] */}
+            <header className="absolute top-0 inset-x-0 z-30 pt-[max(0.9rem,env(safe-area-inset-top))] px-4 flex items-start justify-between pointer-events-none">
               <button
                 type="button"
                 onClick={() => {
@@ -2649,13 +2660,13 @@ export function CreateView({
                   onClose();
                 }}
                 aria-label="Fermer la caméra"
-                className="pointer-events-auto w-10 h-10 flex items-center justify-center text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.8)] cursor-pointer active:scale-90 transition-transform"
+                className="pointer-events-auto w-9 h-9 flex items-center justify-center text-white drop-shadow-[0_1px_5px_rgba(0,0,0,0.65)] cursor-pointer active:scale-90 transition-transform"
               >
                 <X className="w-7 h-7" strokeWidth={2.2} />
               </button>
 
               {mode === 'LIVE' ? (
-                <span className="mt-1.5 h-8 px-3 rounded-full bg-black/50 backdrop-blur-md text-xs font-semibold text-white inline-flex items-center gap-1.5">
+                <span className="mt-1 h-8 px-3 rounded-full bg-black/50 backdrop-blur-md text-xs font-semibold text-white inline-flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full bg-[#FE2C55] animate-pulse" />
                   <span>{getLiveModeDef(liveMode).label}</span>
                 </span>
@@ -2663,7 +2674,7 @@ export function CreateView({
                 <button
                   type="button"
                   onClick={() => setSoundPickerOpen(true)}
-                  className="pointer-events-auto mt-0.5 h-9 px-4 rounded-full bg-black/45 hover:bg-black/60 backdrop-blur-md text-white text-[13.5px] font-semibold inline-flex items-center gap-1.5 max-w-[205px] shadow cursor-pointer"
+                  className="pointer-events-auto h-10 px-4 rounded-full bg-black/45 hover:bg-black/60 backdrop-blur-md text-white text-[14px] font-semibold inline-flex items-center gap-2 max-w-[215px] shadow-sm cursor-pointer"
                 >
                   <Music className="w-3.5 h-3.5 text-white shrink-0" strokeWidth={2.4} />
                   <span className="truncate">
@@ -2674,264 +2685,221 @@ export function CreateView({
                 <div />
               )}
 
-              {/* Top-Right Stack: Flip Camera, then Flash Off/On */}
+              {/* Top-Right Clean Icon-Only Column matching TikTok screenshots */}
               {mode !== 'CRÉER' ? (
-                <div className="pointer-events-auto flex flex-col items-center gap-4 pt-1 pr-0.5">
+                <div className="pointer-events-auto flex flex-col items-center gap-4 pt-0.5 max-h-[68vh] overflow-y-auto no-scrollbar">
                   <button
                     type="button"
                     onClick={() => void handleFlipCamera()}
                     aria-label="Retourner la caméra"
-                    className="w-9 h-9 flex items-center justify-center text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] cursor-pointer active:scale-90 transition-transform"
+                    title="Retourner la caméra"
+                    className="shrink-0 w-9 h-9 flex items-center justify-center text-white drop-shadow-[0_1px_5px_rgba(0,0,0,0.7)] cursor-pointer active:scale-90 transition-transform"
                   >
-                    <RefreshCw className="w-6 h-6" strokeWidth={2.1} />
+                    <RefreshCw className="w-[26px] h-[26px]" strokeWidth={2} />
                   </button>
 
                   <button
                     type="button"
                     onClick={() => void handleToggleFlash()}
                     aria-label={flashOn ? 'Désactiver le flash' : 'Activer le flash'}
-                    className={`w-9 h-9 flex items-center justify-center drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] cursor-pointer active:scale-90 transition-transform ${
+                    title="Flash"
+                    className={`shrink-0 w-9 h-9 flex items-center justify-center drop-shadow-[0_1px_5px_rgba(0,0,0,0.7)] cursor-pointer active:scale-90 transition-transform ${
                       flashOn ? 'text-amber-300' : 'text-white'
                     }`}
                   >
                     {flashOn ? (
-                      <Zap className="w-6 h-6 fill-amber-300" strokeWidth={2.1} />
+                      <Zap className="w-[25px] h-[25px] fill-amber-300" strokeWidth={2} />
                     ) : (
-                      <ZapOff className="w-6 h-6" strokeWidth={2.1} />
+                      <ZapOff className="w-[25px] h-[25px]" strokeWidth={2} />
                     )}
                   </button>
+
+                  {mode !== 'LIVE' && mode !== 'TEXTE' && (
+                    <>
+                      <div className="shrink-0 w-5 h-px bg-white/35" aria-hidden="true" />
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTimerSec((t) => (t === 0 ? 3 : t === 3 ? 10 : 0))
+                        }
+                        aria-label="Minuterie"
+                        title="Minuterie"
+                        className={`shrink-0 relative w-9 h-9 flex items-center justify-center drop-shadow-[0_1px_5px_rgba(0,0,0,0.7)] cursor-pointer active:scale-90 transition-transform ${
+                          timerSec > 0 ? 'text-[#25F4EE]' : 'text-white'
+                        }`}
+                      >
+                        <Timer className="w-[25px] h-[25px]" strokeWidth={2} />
+                        {timerSec > 0 && (
+                          <span className="absolute -bottom-1 right-0 text-[9px] font-extrabold bg-[#25F4EE] text-black px-1 rounded-full leading-tight">
+                            {timerSec}s
+                          </span>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLayoutMode((m) => {
+                            const next = m === 'off' ? 'grid' : m === 'grid' ? 'split' : 'off';
+                            setGridEnabled(next === 'grid');
+                            return next;
+                          });
+                        }}
+                        aria-label="Disposition"
+                        title="Disposition"
+                        className={`shrink-0 w-9 h-9 flex items-center justify-center drop-shadow-[0_1px_5px_rgba(0,0,0,0.7)] cursor-pointer active:scale-90 transition-transform ${
+                          layoutMode !== 'off' ? 'text-[#25F4EE]' : 'text-white'
+                        }`}
+                      >
+                        <LayoutGrid className="w-[24px] h-[24px]" strokeWidth={2} />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCaptureRatio((r) => (r === '9:16' ? '3:4' : r === '3:4' ? '1:1' : '9:16'))
+                        }
+                        aria-label="Format"
+                        title="Format"
+                        className={`shrink-0 w-9 h-9 flex items-center justify-center drop-shadow-[0_1px_5px_rgba(0,0,0,0.7)] cursor-pointer active:scale-90 transition-transform ${
+                          captureRatio !== '9:16' ? 'text-[#25F4EE]' : 'text-white'
+                        }`}
+                      >
+                        <Minimize2 className="w-[24px] h-[24px]" strokeWidth={2} />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setBeautyEnabled((v) => !v)}
+                        aria-label="Retouche"
+                        title="Retouche"
+                        className="shrink-0 relative w-9 h-9 flex items-center justify-center text-white drop-shadow-[0_1px_5px_rgba(0,0,0,0.7)] cursor-pointer active:scale-90 transition-transform"
+                      >
+                        <UserRound className="w-[25px] h-[25px]" strokeWidth={2} />
+                        <span
+                          className={`absolute bottom-0.5 right-0 w-4 h-4 rounded-full flex items-center justify-center border border-black/25 ${
+                            beautyEnabled ? 'bg-[#25F4EE]' : 'bg-[#FE2C55]'
+                          }`}
+                        >
+                          <Check className={`w-2.5 h-2.5 stroke-[3.5] ${beautyEnabled ? 'text-black' : 'text-white'}`} />
+                        </span>
+                      </button>
+
+                      {moreToolsOpen && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setTeleprompterOpen((v) => !v)}
+                            aria-label="Téléprompteur"
+                            title="Téléprompteur"
+                            className={`shrink-0 w-9 h-9 flex items-center justify-center drop-shadow-[0_1px_5px_rgba(0,0,0,0.7)] cursor-pointer ${
+                              teleprompterOpen ? 'text-[#25F4EE]' : 'text-white'
+                            }`}
+                          >
+                            <AlignLeft className="w-[22px] h-[22px]" strokeWidth={2} />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setStickersTrayOpen((v) => !v);
+                              setFiltersTrayOpen(false);
+                              setEffectsTrayOpen(false);
+                            }}
+                            aria-label="Stickers"
+                            title="Stickers"
+                            className={`shrink-0 w-9 h-9 flex items-center justify-center drop-shadow-[0_1px_5px_rgba(0,0,0,0.7)] cursor-pointer ${
+                              selectedStickers.length > 0 ? 'text-amber-300' : 'text-white'
+                            }`}
+                          >
+                            <Smile className="w-[22px] h-[22px]" strokeWidth={2} />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFiltersTrayOpen((v) => !v);
+                              setEffectsTrayOpen(false);
+                              setStickersTrayOpen(false);
+                            }}
+                            aria-label="Filtres"
+                            title="Filtres"
+                            className={`shrink-0 w-9 h-9 flex items-center justify-center drop-shadow-[0_1px_5px_rgba(0,0,0,0.7)] cursor-pointer ${
+                              selectedFilterId !== 'none' ? 'text-[#25F4EE]' : 'text-white'
+                            }`}
+                          >
+                            <SlidersHorizontal className="w-[21px] h-[21px]" strokeWidth={2} />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const idx = SPEEDS.indexOf(playbackSpeed);
+                              setPlaybackSpeed(SPEEDS[(idx + 1) % SPEEDS.length]);
+                            }}
+                            aria-label="Vitesse"
+                            title="Vitesse"
+                            className="shrink-0 w-9 h-9 flex items-center justify-center text-white text-[11px] font-bold tabular-nums drop-shadow-[0_1px_5px_rgba(0,0,0,0.7)] cursor-pointer"
+                          >
+                            {playbackSpeed}×
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setDraftsDrawerOpen(true)}
+                            aria-label="Brouillons"
+                            title="Brouillons"
+                            className="shrink-0 w-9 h-9 flex items-center justify-center text-white drop-shadow-[0_1px_5px_rgba(0,0,0,0.7)] cursor-pointer"
+                          >
+                            <FileArchive className="w-[21px] h-[21px]" strokeWidth={2} />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setMode(mode === 'MODÈLES' ? 'CAMÉRA' : 'MODÈLES')}
+                            aria-label="Modèles"
+                            title="Modèles"
+                            className={`shrink-0 w-9 h-9 flex items-center justify-center drop-shadow-[0_1px_5px_rgba(0,0,0,0.7)] cursor-pointer ${
+                              mode === 'MODÈLES' ? 'text-[#25F4EE]' : 'text-white'
+                            }`}
+                          >
+                            <LayoutTemplate className="w-[21px] h-[21px]" strokeWidth={2} />
+                          </button>
+                        </>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setMoreToolsOpen((v) => !v)}
+                        aria-label="Plus d'options"
+                        title="Plus d'options"
+                        className="shrink-0 w-8 h-8 flex items-center justify-center text-white drop-shadow-[0_1px_5px_rgba(0,0,0,0.7)] cursor-pointer active:scale-90 transition-transform"
+                      >
+                        {moreToolsOpen ? (
+                          <ChevronUp className="w-6 h-6" strokeWidth={2.4} />
+                        ) : (
+                          <ChevronDown className="w-6 h-6" strokeWidth={2.4} />
+                        )}
+                      </button>
+                    </>
+                  )}
                 </div>
               ) : (
-                <div className="w-10" />
+                <div className="w-9" />
               )}
             </header>
 
-            {/* Right Vertical Labeled Rail (strictly 1 item per line, shrink-0 so labels NEVER overlap) */}
-            {mode !== 'LIVE' && mode !== 'CRÉER' && mode !== 'TEXTE' && (
-              <div className="absolute right-3.5 top-[118px] bottom-[224px] z-20 flex flex-col items-end gap-3 overflow-y-auto no-scrollbar py-1">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setTimerSec((t) => (t === 0 ? 3 : t === 3 ? 10 : 0))
-                  }
-                  aria-label="Minuterie"
-                  className={`shrink-0 h-8 flex items-center justify-end gap-2.5 whitespace-nowrap cursor-pointer active:scale-95 transition-transform drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] ${
-                    timerSec > 0 ? 'text-[#25F4EE]' : 'text-white'
-                  }`}
-                >
-                  <span className="text-[12.5px] font-semibold leading-normal whitespace-nowrap">
-                    {timerSec > 0 ? `${timerSec} s` : 'Minuterie'}
-                  </span>
-                  <Timer className="w-6 h-6 shrink-0" strokeWidth={2} />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLayoutMode((m) => {
-                      const next = m === 'off' ? 'grid' : m === 'grid' ? 'split' : 'off';
-                      setGridEnabled(next === 'grid');
-                      return next;
-                    });
-                  }}
-                  aria-label="Disposition"
-                  className={`shrink-0 h-8 flex items-center justify-end gap-2.5 whitespace-nowrap cursor-pointer active:scale-95 transition-transform drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] ${
-                    layoutMode !== 'off' ? 'text-[#25F4EE]' : 'text-white'
-                  }`}
-                >
-                  <span className="text-[12.5px] font-semibold leading-normal whitespace-nowrap">
-                    {layoutMode === 'grid'
-                      ? 'Grille'
-                      : layoutMode === 'split'
-                        ? 'Duo'
-                        : 'Disposition'}
-                  </span>
-                  <LayoutGrid className="w-6 h-6 shrink-0" strokeWidth={2} />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCaptureRatio((r) => (r === '9:16' ? '3:4' : r === '3:4' ? '1:1' : '9:16'))
-                  }
-                  aria-label="Format"
-                  className={`shrink-0 h-8 flex items-center justify-end gap-2.5 whitespace-nowrap cursor-pointer active:scale-95 transition-transform drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] ${
-                    captureRatio !== '9:16' ? 'text-[#25F4EE]' : 'text-white'
-                  }`}
-                >
-                  <span className="text-[12.5px] font-semibold leading-normal whitespace-nowrap">
-                    {captureRatio !== '9:16' ? captureRatio : 'Format'}
-                  </span>
-                  <RectangleVertical className="w-6 h-6 shrink-0" strokeWidth={2} />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setBeautyEnabled((v) => !v)}
-                  aria-label="Retouche"
-                  className={`shrink-0 h-8 flex items-center justify-end gap-2.5 whitespace-nowrap cursor-pointer active:scale-95 transition-transform drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] ${
-                    beautyEnabled ? 'text-[#FE2C55]' : 'text-white'
-                  }`}
-                >
-                  <span className="text-[12.5px] font-semibold leading-normal whitespace-nowrap">
-                    Retouche
-                  </span>
-                  <span className="relative flex items-center justify-center shrink-0">
-                    <Wand2 className="w-6 h-6 shrink-0" strokeWidth={2} />
-                    <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#FE2C55] border border-black/40" />
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setTeleprompterOpen((v) => !v)}
-                  aria-label="Téléprompteur"
-                  className={`shrink-0 h-8 flex items-center justify-end gap-2.5 whitespace-nowrap cursor-pointer active:scale-95 transition-transform drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] ${
-                    teleprompterOpen ? 'text-[#25F4EE]' : 'text-white'
-                  }`}
-                >
-                  <span className="text-[12.5px] font-semibold leading-normal whitespace-nowrap">
-                    Téléprompteur
-                  </span>
-                  <AlignLeft className="w-6 h-6 shrink-0" strokeWidth={2} />
-                </button>
-
-                {moreToolsOpen && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setStickersTrayOpen((v) => !v);
-                        setFiltersTrayOpen(false);
-                        setEffectsTrayOpen(false);
-                      }}
-                      aria-label="Stickers"
-                      className={`shrink-0 h-8 flex items-center justify-end gap-2.5 whitespace-nowrap cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] ${
-                        selectedStickers.length > 0 ? 'text-amber-300' : 'text-white'
-                      }`}
-                    >
-                      <span className="text-[12.5px] font-semibold leading-normal whitespace-nowrap">
-                        Stickers
-                      </span>
-                      <Smile className="w-5 h-5 shrink-0" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFiltersTrayOpen((v) => !v);
-                        setEffectsTrayOpen(false);
-                        setStickersTrayOpen(false);
-                      }}
-                      aria-label="Filtres"
-                      className={`shrink-0 h-8 flex items-center justify-end gap-2.5 whitespace-nowrap cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] ${
-                        selectedFilterId !== 'none' ? 'text-[#25F4EE]' : 'text-white'
-                      }`}
-                    >
-                      <span className="text-[12.5px] font-semibold leading-normal whitespace-nowrap">
-                        Filtres
-                      </span>
-                      <SlidersHorizontal className="w-5 h-5 shrink-0" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const idx = SPEEDS.indexOf(playbackSpeed);
-                        setPlaybackSpeed(SPEEDS[(idx + 1) % SPEEDS.length]);
-                      }}
-                      aria-label="Vitesse"
-                      className="shrink-0 h-8 flex items-center justify-end gap-2.5 whitespace-nowrap text-white cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]"
-                    >
-                      <span className="text-[12.5px] font-semibold leading-normal whitespace-nowrap">
-                        Vitesse {playbackSpeed}×
-                      </span>
-                      <Gauge className="w-5 h-5 shrink-0" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setDraftsDrawerOpen(true)}
-                      aria-label="Brouillons"
-                      className="shrink-0 h-8 flex items-center justify-end gap-2.5 whitespace-nowrap text-white cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]"
-                    >
-                      <span className="text-[12.5px] font-semibold leading-normal whitespace-nowrap">
-                        Brouillons{drafts.length > 0 ? ` (${drafts.length})` : ''}
-                      </span>
-                      <FileArchive className="w-5 h-5 shrink-0" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setMode(mode === 'MODÈLES' ? 'CAMÉRA' : 'MODÈLES')}
-                      aria-label="Modèles"
-                      className={`shrink-0 h-8 flex items-center justify-end gap-2.5 whitespace-nowrap cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] ${
-                        mode === 'MODÈLES' ? 'text-[#25F4EE]' : 'text-white'
-                      }`}
-                    >
-                      <span className="text-[12.5px] font-semibold leading-normal whitespace-nowrap">
-                        Modèles
-                      </span>
-                      <LayoutTemplate className="w-5 h-5 shrink-0" />
-                    </button>
-                  </>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => setMoreToolsOpen((v) => !v)}
-                  aria-label="Plus d'options"
-                  className="shrink-0 w-7 h-7 flex items-center justify-center text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] cursor-pointer active:scale-90 transition-transform"
-                >
-                  {moreToolsOpen ? (
-                    <ChevronDown className="w-5 h-5" strokeWidth={2.5} />
-                  ) : (
-                    <ChevronUp className="w-5 h-5" strokeWidth={2.5} />
-                  )}
-                </button>
-              </div>
-            )}
-
-            {/* Floating Bottom Controls over Live Camera:
-                [10 min  60 s  15 s  PHOTO  TEXTE]  +  [Shutter centered]  +  [Circular face effects right] */}
+            {/* Floating Bottom Controls over Live Camera — EXACT match to both screenshots:
+                Mode Strip [10 min  60 s  15 s  PHOTO  TEXTE] + Shutter Row (normal OR effect-centered!) */}
             {mode !== 'LIVE' && mode !== 'CRÉER' && (
               <div
-                className="absolute inset-x-0 bottom-4 z-20 flex flex-col items-center gap-3.5 px-3"
+                className="absolute inset-x-0 bottom-5 z-20 flex flex-col items-center gap-4 px-2"
                 onTouchStart={(e) => handleModeSwipeStart(e.touches[0].clientX)}
                 onTouchEnd={(e) => handleModeSwipeEnd(e.changedTouches[0].clientX)}
               >
-                {/* TikTok-style Zoom Pills: 0,5x · 1x · 2x (default 0,5x widest view) */}
-                {mode !== 'TEXTE' && mode !== 'MODÈLES' && !filtersTrayOpen && !effectsTrayOpen && !stickersTrayOpen && (
-                  <div className="flex items-center gap-1 px-1.5 py-1 rounded-full bg-black/45 backdrop-blur-md border border-white/10">
-                    {([0.5, 1, 2] as const).map((z) => {
-                      const active =
-                        z === 0.5
-                          ? zoomLevel < 0.85
-                          : z === 1
-                            ? zoomLevel >= 0.85 && zoomLevel < 1.5
-                            : zoomLevel >= 1.5;
-                      const label = z === 0.5 ? '0,5x' : `${z}x`;
-                      return (
-                        <button
-                          key={z}
-                          type="button"
-                          onClick={() => applyCameraZoom(z)}
-                          aria-label={`Zoom ${label}`}
-                          className={`min-w-[38px] h-7 px-2 rounded-full text-[11px] font-bold tabular-nums transition-all cursor-pointer ${
-                            active
-                              ? 'bg-white text-black shadow-sm'
-                              : 'text-white/90 hover:text-white'
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* Swipeable Duration / Mode Strip */}
-                <div className="w-full max-w-md flex items-center justify-center gap-2 overflow-x-auto no-scrollbar">
+                {/* Swipeable Duration / Mode Strip (clean, no zoom pill clutter over face/chest) */}
+                <div className="w-full max-w-md flex items-center justify-center gap-2 overflow-x-auto no-scrollbar px-1">
                   {CAMERA_SUB_STRIP.map((sub) => {
                     const isSel =
                       sub.mode === 'CAMÉRA'
@@ -2945,10 +2913,10 @@ export function CreateView({
                           setMode(sub.mode);
                           if (sub.sec) setDurationSec(sub.sec);
                         }}
-                        className={`px-3 py-1 rounded-full text-[13.5px] font-bold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+                        className={`px-3.5 py-1 rounded-full text-[13.5px] font-bold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
                           isSel
                             ? 'bg-white text-black shadow-md'
-                            : 'text-white/95 drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)] hover:text-white'
+                            : 'text-white/95 drop-shadow-[0_1px_4px_rgba(0,0,0,0.75)] hover:text-white'
                         }`}
                       >
                         {sub.label}
@@ -2957,123 +2925,237 @@ export function CreateView({
                   })}
                 </div>
 
-                {/* Shutter Row: [Left zoom indicator while recording] | [Big White/Red Round Shutter] | [Circular face effects right] */}
-                <div className="w-full max-w-md grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-                  {/* Left slot: quick live zoom indicator while recording */}
-                  <div className="flex items-center justify-end pr-3">
-                    {isRecording ? (
-                      <span className="px-2.5 h-8 rounded-full bg-black/55 backdrop-blur-md border border-white/25 text-white text-[11px] font-bold tabular-nums flex items-center justify-center">
-                        {String(zoomLevel).replace('.', ',')}x
-                      </span>
-                    ) : null}
+                {/* Shutter Row */}
+                {selectedEffectId !== 'none' && !isRecording && mode !== 'TEXTE' ? (
+                  /* Screenshot 1 (5a9e1015): [White Camera btn] [Left effect] [SELECTED EFFECT inside BIG RING] [Right effect] */
+                  <div className="w-full max-w-md flex items-center justify-center gap-3 px-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedEffectId('none');
+                        setSelectedFilterId('none');
+                      }}
+                      aria-label="Retirer l'effet"
+                      className="w-12 h-12 rounded-full bg-white text-neutral-700 flex items-center justify-center shadow-lg shrink-0 cursor-pointer active:scale-90 transition-transform"
+                    >
+                      <Camera className="w-6 h-6" strokeWidth={2.2} />
+                    </button>
+
+                    {(() => {
+                      const effectList = QUICK_EFFECT_CIRCLES.slice(1);
+                      const activeIdx = Math.max(
+                        0,
+                        effectList.findIndex((fx) => fx.id === selectedEffectId)
+                      );
+                      const activeFx = effectList[activeIdx] ?? effectList[0];
+                      const prevFx =
+                        effectList[(activeIdx - 1 + effectList.length) % effectList.length];
+                      const nextFx = effectList[(activeIdx + 1) % effectList.length];
+                      const afterNextFx = effectList[(activeIdx + 2) % effectList.length];
+
+                      const selectFx = (fx: (typeof effectList)[number]) => {
+                        setSelectedEffectId(fx.id);
+                        if (fx.filterId) {
+                          setSelectedFilterId(fx.filterId);
+                          setFilterIntensity(75);
+                        }
+                      };
+
+                      return (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => selectFx(prevFx)}
+                            aria-label={`Effet ${prevFx.label}`}
+                            className="w-12 h-12 rounded-full overflow-hidden shrink-0 border-2 border-white/75 cursor-pointer active:scale-90 transition-transform shadow-md"
+                          >
+                            <img
+                              src={currentUserAvatar || prevFx.image}
+                              alt={prevFx.label}
+                              style={{
+                                objectPosition: currentUserAvatar ? '50% 30%' : prevFx.objectPos,
+                                filter: prevFx.css || undefined,
+                              }}
+                              className="w-full h-full object-cover"
+                            />
+                          </button>
+
+                          {/* Active effect enlarged inside big white capture ring */}
+                          <button
+                            type="button"
+                            onClick={() => void handleShutterClick()}
+                            aria-label={
+                              mode === 'PHOTO'
+                                ? 'Prendre une photo avec cet effet'
+                                : 'Filmer avec cet effet'
+                            }
+                            className="relative w-[84px] h-[84px] rounded-full p-1 bg-white/95 shadow-xl shrink-0 cursor-pointer active:scale-95 transition-transform"
+                          >
+                            <span className="block w-full h-full rounded-full overflow-hidden border-2 border-black/10">
+                              <img
+                                src={currentUserAvatar || activeFx.image}
+                                alt={activeFx.label}
+                                style={{
+                                  objectPosition: currentUserAvatar ? '50% 30%' : activeFx.objectPos,
+                                  filter: activeFx.css || undefined,
+                                }}
+                                className="w-full h-full object-cover"
+                              />
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => selectFx(nextFx)}
+                            aria-label={`Effet ${nextFx.label}`}
+                            className="w-12 h-12 rounded-full overflow-hidden shrink-0 border-2 border-white/75 cursor-pointer active:scale-90 transition-transform shadow-md"
+                          >
+                            <img
+                              src={currentUserAvatar || nextFx.image}
+                              alt={nextFx.label}
+                              style={{
+                                objectPosition: currentUserAvatar ? '50% 30%' : nextFx.objectPos,
+                                filter: nextFx.css || undefined,
+                              }}
+                              className="w-full h-full object-cover"
+                            />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => selectFx(afterNextFx)}
+                            aria-label={`Effet ${afterNextFx.label}`}
+                            className="hidden sm:block w-11 h-11 rounded-full overflow-hidden shrink-0 border-2 border-white/60 opacity-85 cursor-pointer active:scale-90 transition-transform"
+                          >
+                            <img
+                              src={currentUserAvatar || afterNextFx.image}
+                              alt={afterNextFx.label}
+                              style={{
+                                objectPosition: currentUserAvatar ? '50% 30%' : afterNextFx.objectPos,
+                                filter: afterNextFx.css || undefined,
+                              }}
+                              className="w-full h-full object-cover"
+                            />
+                          </button>
+                        </>
+                      );
+                    })()}
                   </div>
-
-                  {/* Center Big Round Shutter Button (White in PHOTO/TEXTE, RED in video modes!) */}
-                  <button
-                    type="button"
-                    onClick={() => void handleShutterClick()}
-                    aria-label={
-                      mode === 'PHOTO'
-                        ? 'Prendre une photo'
-                        : isRecording
-                          ? 'Arrêter la vidéo'
-                          : mode === 'TEXTE'
-                            ? 'Continuer'
-                            : 'Filmer la vidéo'
-                    }
-                    className="relative w-[82px] h-[82px] rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
-                  >
-                    {/* Crisp outer white ring + live red recording progress arc */}
-                    <svg className="absolute inset-0 w-full h-full -rotate-90" viewBox="0 0 82 82">
-                      <circle
-                        cx="41"
-                        cy="41"
-                        r="38"
-                        fill="none"
-                        stroke="rgba(255,255,255,0.95)"
-                        strokeWidth="4.5"
-                      />
-                      {isRecording && (
-                        <circle
-                          cx="41"
-                          cy="41"
-                          r="38"
-                          fill="none"
-                          stroke="#FE2C55"
-                          strokeWidth="4.5"
-                          strokeLinecap="round"
-                          strokeDasharray={2 * Math.PI * 38}
-                          strokeDashoffset={
-                            2 *
-                            Math.PI *
-                            38 *
-                            (1 - Math.min(1, recordingSec / Math.max(15, durationSec)))
+                ) : (
+                  /* Screenshot 2 (955e5005): [Empty/recording zoom] | [Big White/Red Shutter] | [Circular Face Effects] */
+                  <div className="w-full max-w-md grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-1">
+                    <div className="flex items-center justify-end pr-3">
+                      {(isRecording || zoomLevel > 0.65) && mode !== 'TEXTE' ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            applyCameraZoom(
+                              zoomLevel < 0.85 ? 1 : zoomLevel < 1.5 ? 2 : 0.5
+                            )
                           }
-                        />
-                      )}
-                    </svg>
-                    {isRecording ? (
-                      <span className="w-7 h-7 rounded-md bg-[#FE2C55] shadow-md" />
-                    ) : mode === 'PHOTO' || mode === 'TEXTE' ? (
-                      <span className="w-[66px] h-[66px] rounded-full bg-white shadow-inner" />
-                    ) : (
-                      <span className="w-[66px] h-[66px] rounded-full bg-[#FE2C55] shadow-inner" />
-                    )}
-                  </button>
+                          aria-label="Zoom caméra"
+                          className="px-2.5 h-8 rounded-full bg-black/45 backdrop-blur-md border border-white/25 text-white text-[11px] font-bold tabular-nums flex items-center justify-center cursor-pointer"
+                        >
+                          {String(zoomLevel).replace('.', ',')}x
+                        </button>
+                      ) : null}
+                    </div>
 
-                  {/* Right slot: Circular Face Effects carousel like TikTok (or Pause/Resume while recording) */}
-                  <div className="flex items-center justify-start pl-2 overflow-hidden">
-                    {isRecording ? (
-                      <button
-                        type="button"
-                        onClick={handleTogglePauseRecording}
-                        aria-label={isPausedRecording ? 'Reprendre' : 'Mettre en pause'}
-                        className={`w-11 h-11 rounded-full backdrop-blur-md border flex items-center justify-center cursor-pointer shrink-0 ${
-                          isPausedRecording
-                            ? 'border-amber-400 text-amber-400 bg-black/60'
-                            : 'border-white/35 text-white bg-black/50'
-                        }`}
-                      >
-                        {isPausedRecording ? (
-                          <Play className="w-5 h-5 fill-current ml-0.5" />
-                        ) : (
-                          <Pause className="w-5 h-5 fill-current" />
+                    {/* Center Big Round Shutter Button */}
+                    <button
+                      type="button"
+                      onClick={() => void handleShutterClick()}
+                      aria-label={
+                        mode === 'PHOTO'
+                          ? 'Prendre une photo'
+                          : isRecording
+                            ? 'Arrêter la vidéo'
+                            : mode === 'TEXTE'
+                              ? 'Continuer'
+                              : 'Filmer la vidéo'
+                      }
+                      className="relative w-[84px] h-[84px] rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
+                    >
+                      <svg className="absolute inset-0 w-full h-full -rotate-90" viewBox="0 0 84 84">
+                        <circle
+                          cx="42"
+                          cy="42"
+                          r="39"
+                          fill="none"
+                          stroke="rgba(255,255,255,0.95)"
+                          strokeWidth="4.2"
+                        />
+                        {isRecording && (
+                          <circle
+                            cx="42"
+                            cy="42"
+                            r="39"
+                            fill="none"
+                            stroke="#FE2C55"
+                            strokeWidth="4.2"
+                            strokeLinecap="round"
+                            strokeDasharray={2 * Math.PI * 39}
+                            strokeDashoffset={
+                              2 *
+                              Math.PI *
+                              39 *
+                              (1 - Math.min(1, recordingSec / Math.max(15, durationSec)))
+                            }
+                          />
                         )}
-                      </button>
-                    ) : mode === 'TEXTE' && textOverlay.trim() ? (
-                      <button
-                        type="button"
-                        onClick={() => setPublishSheetOpen(true)}
-                        className="h-10 px-3.5 rounded-full bg-[#FE2C55] text-white text-xs font-bold cursor-pointer shrink-0"
-                      >
-                        Suivant
-                      </button>
-                    ) : (
-                      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pr-1">
-                        {QUICK_EFFECT_CIRCLES.slice(1).map((fx) => {
-                          const isActive = selectedEffectId === fx.id;
-                          return (
+                      </svg>
+                      {isRecording ? (
+                        <span className="w-7 h-7 rounded-md bg-[#FE2C55] shadow-md" />
+                      ) : mode === 'PHOTO' || mode === 'TEXTE' ? (
+                        <span className="w-[68px] h-[68px] rounded-full bg-white shadow-inner" />
+                      ) : (
+                        <span className="w-[68px] h-[68px] rounded-full bg-[#FE2C55] shadow-inner" />
+                      )}
+                    </button>
+
+                    {/* Right slot: Circular Face Effects carousel matching TikTok */}
+                    <div className="flex items-center justify-start pl-3 overflow-hidden">
+                      {isRecording ? (
+                        <button
+                          type="button"
+                          onClick={handleTogglePauseRecording}
+                          aria-label={isPausedRecording ? 'Reprendre' : 'Mettre en pause'}
+                          className={`w-11 h-11 rounded-full backdrop-blur-md border flex items-center justify-center cursor-pointer shrink-0 ${
+                            isPausedRecording
+                              ? 'border-amber-400 text-amber-400 bg-black/60'
+                              : 'border-white/35 text-white bg-black/50'
+                          }`}
+                        >
+                          {isPausedRecording ? (
+                            <Play className="w-5 h-5 fill-current ml-0.5" />
+                          ) : (
+                            <Pause className="w-5 h-5 fill-current" />
+                          )}
+                        </button>
+                      ) : mode === 'TEXTE' && textOverlay.trim() ? (
+                        <button
+                          type="button"
+                          onClick={() => setPublishSheetOpen(true)}
+                          className="h-10 px-3.5 rounded-full bg-[#FE2C55] text-white text-xs font-bold cursor-pointer shrink-0"
+                        >
+                          Suivant
+                        </button>
+                      ) : (
+                        <div className="flex items-center gap-3 overflow-x-auto no-scrollbar pr-1">
+                          {QUICK_EFFECT_CIRCLES.slice(1).map((fx) => (
                             <button
                               key={fx.id}
                               type="button"
                               onClick={() => {
-                                if (isActive) {
-                                  setSelectedEffectId('none');
-                                } else {
-                                  setSelectedEffectId(fx.id);
-                                  if (fx.filterId) {
-                                    setSelectedFilterId(fx.filterId);
-                                    setFilterIntensity(75);
-                                  }
+                                setSelectedEffectId(fx.id);
+                                if (fx.filterId) {
+                                  setSelectedFilterId(fx.filterId);
+                                  setFilterIntensity(75);
                                 }
                               }}
                               aria-label={`Effet ${fx.label}`}
                               title={fx.label}
-                              className={`relative w-11 h-11 rounded-full overflow-hidden shrink-0 cursor-pointer transition-transform active:scale-90 ${
-                                isActive
-                                  ? 'ring-2 ring-white ring-offset-1 ring-offset-black/40 scale-105'
-                                  : 'border-2 border-white/75'
-                              }`}
+                              className="relative w-12 h-12 rounded-full overflow-hidden shrink-0 border-2 border-white/80 cursor-pointer transition-transform active:scale-90 shadow-md"
                             >
                               <img
                                 src={currentUserAvatar || fx.image}
@@ -3085,84 +3167,153 @@ export function CreateView({
                                 className="w-full h-full object-cover"
                               />
                             </button>
-                          );
-                        })}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEffectsTrayOpen((v) => !v);
-                            setFiltersTrayOpen(false);
-                            setStickersTrayOpen(false);
-                          }}
-                          aria-label="Tous les effets"
-                          className="w-10 h-10 rounded-full bg-black/50 backdrop-blur-md border border-white/60 text-white flex items-center justify-center shrink-0 cursor-pointer"
-                        >
-                          <Sparkles className="w-4 h-4" />
-                        </button>
-                      </div>
-                    )}
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
             )}
           </div>
 
-          {/* Very Bottom Floating Bar overlaid over full-screen camera video: [Gallery thumbnail left]   LIVE   CAMÉRA   CRÉER */}
-          <footer className="relative z-30 shrink-0 bg-gradient-to-t from-black/75 via-black/45 to-transparent pt-3 pb-[max(0.9rem,env(safe-area-inset-bottom))] px-5">
-            <div className="max-w-md mx-auto grid grid-cols-[44px_1fr_44px] items-center">
-              {/* Small gallery thumbnail button on the left to import video/photo */}
-              <label
-                title="Importer depuis la galerie"
-                aria-label="Importer depuis la galerie"
-                className="relative w-9 h-9 rounded-lg overflow-hidden border border-white/65 bg-neutral-900 flex items-center justify-center cursor-pointer active:scale-90 transition-transform"
-              >
-                {uploadingMedia ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-[#25F4EE]" />
-                ) : (
-                  <>
+          {/* Very Bottom Pure Black Bar matching BOTH TikTok screenshots */}
+          <footer className="relative z-30 shrink-0 bg-black pt-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] px-5">
+            {selectedEffectId !== 'none' && mode !== 'LIVE' && mode !== 'CRÉER' && !isRecording ? (
+              /* Screenshot 1 (5a9e1015): [Gallery]  [Bookmark | Effets | Scan pill]  [White X close] */
+              <div className="max-w-md mx-auto flex items-center justify-between gap-3">
+                <label
+                  title="Importer depuis la galerie"
+                  aria-label="Importer depuis la galerie"
+                  className="relative w-10 h-10 rounded-lg overflow-hidden border-2 border-white/85 bg-neutral-900 flex items-center justify-center shrink-0 cursor-pointer active:scale-90 transition-transform"
+                >
+                  {uploadingMedia ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-[#25F4EE]" />
+                  ) : (
                     <img
                       src={currentUserAvatar || '/assets/images/creator-filming.jpg'}
                       alt=""
-                      className="w-full h-full object-cover opacity-80"
+                      className="w-full h-full object-cover"
                     />
-                    <span className="absolute inset-0 bg-black/20 flex items-center justify-center">
-                      <ImageIcon className="w-3.5 h-3.5 text-white drop-shadow" />
-                    </span>
-                  </>
-                )}
-                <input
-                  type="file"
-                  accept="image/*,video/*"
-                  disabled={uploadingMedia}
-                  onChange={handleFileChange}
-                  className="hidden"
-                />
-              </label>
+                  )}
+                  <input
+                    type="file"
+                    accept="image/*,video/*"
+                    disabled={uploadingMedia}
+                    onChange={handleFileChange}
+                    className="hidden"
+                  />
+                </label>
 
-              {/* Center Tabs: LIVE · CAMÉRA · CRÉER (CAMÉRA white, others gray) */}
-              <div
-                ref={bottomModesRef}
-                className="flex items-center justify-center gap-7"
-              >
-                {MAIN_TABS.map((tab) => {
-                  const isActive = activeMainTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => switchMainTab(tab.id)}
-                      className={`text-[14px] font-bold tracking-wide whitespace-nowrap cursor-pointer transition-colors ${
-                        isActive ? 'text-white' : 'text-neutral-500 hover:text-neutral-300'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
+                <div className="flex-1 h-11 rounded-full bg-neutral-900 border border-white/10 px-4 flex items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSavedEffectIds((prev) => {
+                        const next = prev.includes(selectedEffectId)
+                          ? prev.filter((id) => id !== selectedEffectId)
+                          : [...prev, selectedEffectId];
+                        try {
+                          window.localStorage.setItem('nexora_saved_effects_v1', JSON.stringify(next));
+                        } catch {}
+                        return next;
+                      });
+                    }}
+                    aria-label="Enregistrer l'effet"
+                    className={`w-8 h-8 flex items-center justify-center cursor-pointer active:scale-90 transition-transform ${
+                      savedEffectIds.includes(selectedEffectId) ? 'text-[#25F4EE]' : 'text-white'
+                    }`}
+                  >
+                    <BookmarkPlus className="w-5 h-5" strokeWidth={2} />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEffectsTrayOpen((v) => !v);
+                      setFiltersTrayOpen(false);
+                      setStickersTrayOpen(false);
+                    }}
+                    className="text-[15px] font-bold text-white cursor-pointer"
+                  >
+                    Effets
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setEffectsTrayOpen(true)}
+                    aria-label="Explorer tous les effets"
+                    className="w-8 h-8 flex items-center justify-center text-white cursor-pointer active:scale-90 transition-transform"
+                  >
+                    <Scan className="w-5 h-5" strokeWidth={2} />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedEffectId('none');
+                    setSelectedFilterId('none');
+                    setEffectsTrayOpen(false);
+                  }}
+                  aria-label="Fermer les effets"
+                  className="w-10 h-10 rounded-full bg-white text-black flex items-center justify-center shrink-0 cursor-pointer active:scale-90 transition-transform"
+                >
+                  <X className="w-5 h-5" strokeWidth={2.6} />
+                </button>
               </div>
+            ) : (
+              /* Screenshot 2 (955e5005): [Gallery]   LIVE   CAMÉRA   CRÉER */
+              <div className="max-w-md mx-auto grid grid-cols-[44px_1fr_44px] items-center">
+                <label
+                  title="Importer depuis la galerie"
+                  aria-label="Importer depuis la galerie"
+                  className="relative w-10 h-10 rounded-lg overflow-hidden border-2 border-white/85 bg-neutral-900 flex items-center justify-center cursor-pointer active:scale-90 transition-transform"
+                >
+                  {uploadingMedia ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-[#25F4EE]" />
+                  ) : (
+                    <>
+                      <img
+                        src={currentUserAvatar || '/assets/images/creator-filming.jpg'}
+                        alt=""
+                        className="w-full h-full object-cover"
+                      />
+                    </>
+                  )}
+                  <input
+                    type="file"
+                    accept="image/*,video/*"
+                    disabled={uploadingMedia}
+                    onChange={handleFileChange}
+                    className="hidden"
+                  />
+                </label>
 
-              <div aria-hidden="true" />
-            </div>
+                <div
+                  ref={bottomModesRef}
+                  className="flex items-center justify-center gap-7"
+                >
+                  {MAIN_TABS.map((tab) => {
+                    const isActive = activeMainTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => switchMainTab(tab.id)}
+                        className={`text-[14.5px] font-bold tracking-wide whitespace-nowrap cursor-pointer transition-colors ${
+                          isActive ? 'text-white' : 'text-neutral-500 hover:text-neutral-300'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div aria-hidden="true" />
+              </div>
+            )}
           </footer>
         </>
       )}
