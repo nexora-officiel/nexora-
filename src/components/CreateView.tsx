@@ -317,7 +317,7 @@ export function CreateView({
   const [grading, setGrading] = useState<ColorGradingState>(DEFAULT_GRADING);
   const [gradingTrayOpen, setGradingTrayOpen] = useState(false);
   const [trimTrayOpen, setTrimTrayOpen] = useState(false);
-  const [fitMode, setFitMode] = useState<'cover' | 'contain'>('contain');
+  const [fitMode, setFitMode] = useState<'cover' | 'contain'>('cover');
   const [previewPlaying, setPreviewPlaying] = useState(true);
   const [previewMuted, setPreviewMuted] = useState(false);
   const [previewCurrentTime, setPreviewCurrentTime] = useState(0);
@@ -333,7 +333,7 @@ export function CreateView({
   const [textPosition, setTextPosition] = useState<'top' | 'center' | 'bottom'>('center');
   const [textStyle, setTextStyle] = useState<'box' | 'plain' | 'accent'>('box');
   const [textColor, setTextColor] = useState<string>('#FFFFFF');
-  const [zoomLevel, setZoomLevel] = useState<number>(1);
+  const [zoomLevel, setZoomLevel] = useState<number>(0.5);
   const [hwZoomRange, setHwZoomRange] = useState<{ min: number; max: number } | null>(null);
   const [hwZoomActive, setHwZoomActive] = useState<boolean>(false);
   const [screenTorch, setScreenTorch] = useState(false);
@@ -424,8 +424,8 @@ export function CreateView({
   const startingCameraRef = useRef<Promise<boolean> | null>(null);
   const cameraStageRef = useRef<HTMLDivElement | null>(null);
   const pinchStartDistRef = useRef<number | null>(null);
-  const pinchStartZoomRef = useRef<number>(1);
-  const zoomLevelRef = useRef<number>(1);
+  const pinchStartZoomRef = useRef<number>(0.5);
+  const zoomLevelRef = useRef<number>(0.5);
   const hwZoomRangeRef = useRef<{ min: number; max: number } | null>(null);
 
   const activeFilter =
@@ -667,7 +667,7 @@ export function CreateView({
           duration: data.durationSec || prev?.duration || durationSec,
           sizeBytes: blob.size,
         }));
-        setFitMode('contain');
+        setFitMode('cover');
         showStatus('Vidéo prête ! Ajustez le montage puis publiez.', 'success', 2600);
       } else {
         setUploadedImage(data.url);
@@ -750,6 +750,13 @@ export function CreateView({
           streamRef.current.getTracks().forEach((t) => t.stop());
           streamRef.current = null;
         }
+        const portraitExact: MediaTrackConstraints = {
+          facingMode: { ideal: nextFacing },
+          width: { ideal: 720 },
+          height: { ideal: 1280 },
+          aspectRatio: { exact: 9 / 16 },
+          frameRate: { ideal: 30, max: 60 },
+        };
         const hdVertical: MediaTrackConstraints = {
           facingMode: { ideal: nextFacing },
           width: { ideal: 720 },
@@ -784,6 +791,8 @@ export function CreateView({
         }
 
         const attempts: MediaStreamConstraints[] = [
+          ...(micAllowed ? [{ video: portraitExact, audio: true }] : []),
+          { video: portraitExact, audio: false },
           ...(micAllowed ? [{ video: hdVertical, audio: true }] : []),
           { video: hdVertical, audio: false },
           ...(micAllowed ? [{ video: simpleFacing, audio: true }] : []),
@@ -811,7 +820,7 @@ export function CreateView({
         } catch {}
 
         streamRef.current = stream;
-        // Reset hardware zoom to normal 1x wide view so the person is never zoomed in
+        // Start at widest available lens (0.5x ultra-wide or sensor minimum) so framing matches TikTok
         const videoTrack = stream.getVideoTracks?.()[0];
         let detectedRange: { min: number; max: number } | null = null;
         let hwApplied = false;
@@ -831,7 +840,7 @@ export function CreateView({
               detectedRange = { min: caps.zoom.min, max: caps.zoom.max };
               const initialHwZoom = Math.min(
                 caps.zoom.max,
-                Math.max(caps.zoom.min, 1)
+                Math.max(caps.zoom.min, 0.5)
               );
               await videoTrack.applyConstraints({
                 advanced: [{ zoom: initialHwZoom } as MediaTrackConstraintSet],
@@ -845,8 +854,8 @@ export function CreateView({
         hwZoomRangeRef.current = detectedRange;
         setHwZoomRange(detectedRange);
         setHwZoomActive(hwApplied);
-        zoomLevelRef.current = 1;
-        setZoomLevel(1);
+        zoomLevelRef.current = 0.5;
+        setZoomLevel(0.5);
 
         setCameraError(false);
         setCameraActive(true);
@@ -1418,7 +1427,7 @@ export function CreateView({
     setMediaMeta(null);
     setCoverFrameUrl(undefined);
     setCoverTimeSec(0);
-    setFitMode('contain');
+    setFitMode('cover');
     setUploadProgress(0);
     setUploadFailed(false);
     lastUploadRef.current = null;
@@ -1612,8 +1621,8 @@ export function CreateView({
                         duration: dur || prev?.duration || 0,
                         sizeBytes: prev?.sizeBytes,
                       }));
-                      // Keep exact same normal uncropped distance as during filming (never zoomed in)
-                      setFitMode('contain');
+                      // Fill full 9:16 screen with zero black bands like TikTok
+                      setFitMode('cover');
                     }}
                     onTimeUpdate={(e) => {
                       const v = e.currentTarget;
@@ -1661,8 +1670,8 @@ export function CreateView({
                           duration: prev?.duration || 0,
                           sizeBytes: prev?.sizeBytes,
                         }));
-                        // Keep exact same normal uncropped distance as during filming
-                        setFitMode('contain');
+                        // Fill full 9:16 screen with zero black bands like TikTok
+                        setFitMode('cover');
                       }}
                       style={{ filter: activeFilterCss }}
                       className={`relative z-0 w-full h-full object-center ${fitMode === 'cover' ? 'object-cover' : 'object-contain'}`}
@@ -2263,8 +2272,8 @@ export function CreateView({
            2. FULL-SCREEN TIKTOK CAMERA / LIVE / CRÉER STAGE
            ================================================================= */
         <>
-          {/* Full-screen live camera background area (reaches down to the pure black bottom bar) */}
-          <div className="relative flex-1 min-h-0 w-full overflow-hidden bg-black">
+          {/* Full-screen live camera background area (transparent over fixed z-0 video) */}
+          <div className={`relative flex-1 min-h-0 w-full overflow-hidden ${mode === 'CRÉER' || mode === 'TEXTE' ? 'bg-black' : 'bg-transparent'}`}>
             {mode === 'CRÉER' ? (
               <div className="w-full h-full overflow-y-auto px-3 sm:px-6 pt-16 pb-4 bg-black">
                 <div className="max-w-3xl mx-auto rounded-2xl bg-neutral-950 border border-neutral-800 p-4 space-y-3">
@@ -2303,10 +2312,10 @@ export function CreateView({
                 />
               </div>
             ) : (
-              /* Real uncropped full-sensor live camera feed — 1x normal distance, pinch-to-zoom enabled */
+              /* Real fixed full-screen vertical 9:16 live camera — ZERO black bars top or bottom */
               <div
                 ref={cameraStageRef}
-                className="relative w-full h-full flex items-center justify-center overflow-hidden bg-black touch-pan-y"
+                className="relative w-full h-full overflow-hidden bg-transparent touch-pan-y"
               >
                 <video
                   ref={(el) => {
@@ -2321,22 +2330,34 @@ export function CreateView({
                   playsInline
                   style={{
                     filter: activeFilterCss,
-                    transform:
-                      `${facingMode === 'user' ? 'scaleX(-1) ' : ''}${
-                        !hwZoomActive && zoomLevel > 1 ? `scale(${zoomLevel})` : ''
-                      }`.trim() || undefined,
+                    transform: (() => {
+                      const mirror = facingMode === 'user' ? 'scaleX(-1) ' : '';
+                      const hasTrueUltraWide = Boolean(hwZoomRange && hwZoomRange.min < 1);
+                      let cssScale = 1;
+                      if (hwZoomActive && hasTrueUltraWide) {
+                        cssScale = hwZoomRange && zoomLevel > hwZoomRange.max ? zoomLevel / hwZoomRange.max : 1;
+                      } else if (zoomLevel <= 0.5) {
+                        cssScale = 1;
+                      } else if (zoomLevel < 1) {
+                        cssScale = 1 + (zoomLevel - 0.5) * 0.5;
+                      } else if (!hwZoomActive || !hasTrueUltraWide) {
+                        cssScale = 1.25 + (zoomLevel - 1) * 0.75;
+                      }
+                      const scaleStr = cssScale > 1.001 ? `scale(${cssScale.toFixed(3)})` : '';
+                      return `${mirror}${scaleStr}`.trim() || undefined;
+                    })(),
                   }}
-                  className="absolute inset-0 w-full h-full object-contain object-center transition-transform duration-150 opacity-100"
+                  className="fixed top-0 left-0 w-full h-full z-0 object-cover object-center m-0 max-h-none transition-transform duration-150 opacity-100 pointer-events-none"
                 />
 
                 {/* Soft full-screen front-camera flash fill when active */}
                 {screenTorch && (
-                  <div className="absolute inset-0 pointer-events-none border-[18px] border-white/90 shadow-[inset_0_0_80px_rgba(255,255,255,0.55)] z-10" />
+                  <div className="fixed inset-0 pointer-events-none border-[18px] border-white/90 shadow-[inset_0_0_80px_rgba(255,255,255,0.55)] z-10" />
                 )}
 
                 {/* Subtle edge-only legibility gradients over the live video */}
-                <div className="pointer-events-none absolute inset-x-0 top-0 h-28 z-[5] bg-gradient-to-b from-black/45 to-transparent" />
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-56 z-[5] bg-gradient-to-t from-black/65 via-black/20 to-transparent" />
+                <div className="pointer-events-none fixed inset-x-0 top-0 h-28 z-[5] bg-gradient-to-b from-black/45 to-transparent" />
+                <div className="pointer-events-none fixed inset-x-0 bottom-0 h-60 z-[5] bg-gradient-to-t from-black/65 via-black/20 to-transparent" />
 
                 {/* LIVE mode subtle overlay when no camera stream */}
                 {mode === 'LIVE' && !cameraActive && (
@@ -2879,7 +2900,7 @@ export function CreateView({
                 onTouchStart={(e) => handleModeSwipeStart(e.touches[0].clientX)}
                 onTouchEnd={(e) => handleModeSwipeEnd(e.changedTouches[0].clientX)}
               >
-                {/* TikTok-style Zoom Pills: 0,5x · 1x · 2x (default 1x normal, uncropped) */}
+                {/* TikTok-style Zoom Pills: 0,5x · 1x · 2x (default 0,5x widest view) */}
                 {mode !== 'TEXTE' && mode !== 'MODÈLES' && !filtersTrayOpen && !effectsTrayOpen && !stickersTrayOpen && (
                   <div className="flex items-center gap-1 px-1.5 py-1 rounded-full bg-black/45 backdrop-blur-md border border-white/10">
                     {([0.5, 1, 2] as const).map((z) => {
@@ -2890,8 +2911,6 @@ export function CreateView({
                             ? zoomLevel >= 0.85 && zoomLevel < 1.5
                             : zoomLevel >= 1.5;
                       const label = z === 0.5 ? '0,5x' : `${z}x`;
-                      const canShowUltra = z !== 0.5 || !hwZoomRange || hwZoomRange.min <= 1;
-                      if (!canShowUltra) return null;
                       return (
                         <button
                           key={z}
@@ -3088,8 +3107,8 @@ export function CreateView({
             )}
           </div>
 
-          {/* Very Bottom Pure Black Bar: [Gallery thumbnail left]   LIVE   CAMÉRA   CRÉER */}
-          <footer className="relative z-30 shrink-0 bg-black pt-3 pb-[max(0.9rem,env(safe-area-inset-bottom))] px-5">
+          {/* Very Bottom Floating Bar overlaid over full-screen camera video: [Gallery thumbnail left]   LIVE   CAMÉRA   CRÉER */}
+          <footer className="relative z-30 shrink-0 bg-gradient-to-t from-black/75 via-black/45 to-transparent pt-3 pb-[max(0.9rem,env(safe-area-inset-bottom))] px-5">
             <div className="max-w-md mx-auto grid grid-cols-[44px_1fr_44px] items-center">
               {/* Small gallery thumbnail button on the left to import video/photo */}
               <label
