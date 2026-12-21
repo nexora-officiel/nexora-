@@ -74,7 +74,11 @@ export interface VideoPost {
   liveViewers?: number;
   imageUrl?: string;
   videoUrl?: string;
+  thumbnailUrl?: string;
   videoDataUrl?: string;
+  title?: string;
+  hashtags?: string[];
+  createdAt?: number;
   svgMarkup?: string;
   textOverlay?: string;
   bgGradient?: string;
@@ -431,5 +435,15 @@ export interface AppSettings {
   blockedHandles: string[];
 }
 
-
-
+export interface AppNotification {
+  id: string;
+  targetHandle: string;
+  actorHandle: string;
+  actorName: string;
+  actorAvatar?: string;
+  kind: 'like' | 'comment' | 'follow' | 'new_post';
+  videoId?: string;
+  message: string;
+  createdAt: number;
+  read: boolean;
+}

@@ -12,6 +12,7 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  AppNotification,
   CreatorDirectoryItem,
   MessageThread,
   StoryItem,
@@ -35,9 +36,12 @@ interface MessagesViewProps {
   onToggleFollowHandle?: (handle: string, followed: boolean) => void;
   onToggleFriendHandle?: (handle: string, isFriend: boolean) => void;
   onStartChatWithPerson?: (person: CreatorDirectoryItem) => void;
+  notifications?: AppNotification[];
+  onMarkAllNotificationsRead?: () => void;
+  onOpenNotificationVideo?: (videoId: string) => void;
 }
 
-type MessagesPanelTab = 'chats' | 'friends' | 'following';
+type MessagesPanelTab = 'chats' | 'friends' | 'following' | 'notifications';
 
 export function MessagesView({
   threads,
@@ -55,8 +59,12 @@ export function MessagesView({
   onToggleFollowHandle,
   onToggleFriendHandle,
   onStartChatWithPerson,
+  notifications = [],
+  onMarkAllNotificationsRead,
+  onOpenNotificationVideo,
 }: MessagesViewProps) {
   const [panelTab, setPanelTab] = useState<MessagesPanelTab>('chats');
+  const unreadNotifCount = notifications.filter((n) => !n.read).length;
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
   const [draftMsg, setDraftMsg] = useState('');
@@ -365,22 +373,39 @@ export function MessagesView({
         >
           {/* Sub-tabs & Search */}
           <div className="p-3 border-b border-neutral-100 space-y-2.5 bg-white">
-            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-neutral-100">
+            <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-neutral-100">
               <button
                 type="button"
                 onClick={() => setPanelTab('chats')}
-                className={`h-8 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                className={`h-8 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
                   panelTab === 'chats'
                     ? 'bg-white text-black shadow-xs'
                     : 'text-neutral-600 hover:text-black'
                 }`}
               >
-                Discussions
+                Chats
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPanelTab('notifications');
+                  onMarkAllNotificationsRead?.();
+                }}
+                className={`h-8 rounded-lg text-[11px] font-bold transition-colors cursor-pointer inline-flex items-center justify-center gap-1 ${
+                  panelTab === 'notifications'
+                    ? 'bg-white text-black shadow-xs'
+                    : 'text-neutral-600 hover:text-black'
+                }`}
+              >
+                <Bell className="w-3 h-3" />
+                <span>
+                  Alertes{unreadNotifCount > 0 ? ` (${unreadNotifCount})` : ''}
+                </span>
               </button>
               <button
                 type="button"
                 onClick={() => setPanelTab('friends')}
-                className={`h-8 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                className={`h-8 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
                   panelTab === 'friends'
                     ? 'bg-white text-black shadow-xs'
                     : 'text-neutral-600 hover:text-black'
@@ -391,7 +416,7 @@ export function MessagesView({
               <button
                 type="button"
                 onClick={() => setPanelTab('following')}
-                className={`h-8 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                className={`h-8 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
                   panelTab === 'following'
                     ? 'bg-white text-black shadow-xs'
                     : 'text-neutral-600 hover:text-black'
@@ -591,6 +616,50 @@ export function MessagesView({
                     {filteredFollowing.map(renderPersonRow)}
                   </div>
                 </div>
+              )}
+            </div>
+          )}
+
+          {panelTab === 'notifications' && (
+            <div className="divide-y divide-neutral-100 flex-1 overflow-y-auto">
+              {notifications.length === 0 ? (
+                <div className="p-8 text-center text-xs text-neutral-500 space-y-1.5">
+                  <Bell className="w-6 h-6 mx-auto text-neutral-300" />
+                  <p className="font-semibold text-neutral-700">Aucune notification</p>
+                  <p>Les likes, commentaires et nouveaux abonnés apparaîtront ici en direct.</p>
+                </div>
+              ) : (
+                notifications.map((n) => (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={() => {
+                      if (n.videoId && onOpenNotificationVideo) {
+                        onOpenNotificationVideo(n.videoId);
+                      }
+                    }}
+                    className={`w-full px-4 py-3 flex items-start gap-3 text-left transition-colors cursor-pointer ${
+                      n.read ? 'bg-white hover:bg-neutral-50' : 'bg-[#FE2C55]/5 hover:bg-[#FE2C55]/10'
+                    }`}
+                  >
+                    <div className="w-9 h-9 rounded-full overflow-hidden bg-neutral-100 flex items-center justify-center shrink-0">
+                      {n.actorAvatar ? (
+                        <img src={n.actorAvatar} alt={n.actorName} className="w-full h-full object-cover" />
+                      ) : (
+                        <span className="text-xs font-bold text-neutral-700">
+                          {n.actorName.slice(0, 2).toUpperCase()}
+                        </span>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs text-neutral-900 leading-snug">
+                        <span className="font-bold">{n.actorName}</span>{' '}
+                        <span className="text-neutral-600">{n.message}</span>
+                      </p>
+                      <p className="text-[10px] text-neutral-400 mt-0.5">{n.actorHandle}</p>
+                    </div>
+                  </button>
+                ))
               )}
             </div>
           )}

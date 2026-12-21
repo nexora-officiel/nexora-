@@ -65,8 +65,9 @@ export function apiFetch(
   headers.set('X-Requested-With', 'NEXORA');
   headers.set('X-Nexora-Client-Id', getGuestClientId());
 
-  if (memoryAuthToken && !headers.has('Authorization')) {
-    headers.set('Authorization', `Bearer ${memoryAuthToken}`);
+  const activeToken = getAuthToken();
+  if (activeToken && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${activeToken}`);
   }
 
   return fetch(input, {
@@ -74,6 +75,76 @@ export function apiFetch(
     headers,
     credentials: 'same-origin',
   });
+}
+
+let lastSessionCheckAt = 0;
+
+/**
+ * Silently refreshes the active session token & cookie before sensitive actions
+ * (video/image uploads, publishing). Never logs the user out on transient network errors.
+ */
+export async function ensureActiveSession(force = false): Promise<{
+  authenticated: boolean;
+  networkError: boolean;
+  isProxyRedirect: boolean;
+  token: string | null;
+}> {
+  const existingToken = getAuthToken();
+  const now = Date.now();
+  if (!force && existingToken && now - lastSessionCheckAt < 60_000) {
+    return {
+      authenticated: true,
+      networkError: false,
+      isProxyRedirect: false,
+      token: existingToken,
+    };
+  }
+  try {
+    const res = await apiFetch('/api/auth/status');
+    const parsed = await readJsonResponse<{
+      sessionUser?: { handle?: string } | null;
+      token?: string | null;
+    }>(res);
+    if (parsed.isProxyRedirect) {
+      return {
+        authenticated: Boolean(existingToken),
+        networkError: false,
+        isProxyRedirect: true,
+        token: existingToken,
+      };
+    }
+    if (!res.ok || !parsed.isJson || !parsed.data) {
+      return {
+        authenticated: Boolean(existingToken),
+        networkError: true,
+        isProxyRedirect: false,
+        token: existingToken,
+      };
+    }
+    lastSessionCheckAt = now;
+    if (parsed.data.sessionUser && parsed.data.token) {
+      setAuthToken(parsed.data.token);
+      return {
+        authenticated: true,
+        networkError: false,
+        isProxyRedirect: false,
+        token: parsed.data.token,
+      };
+    }
+    return {
+      authenticated: false,
+      networkError: false,
+      isProxyRedirect: false,
+      token: null,
+    };
+  } catch {
+    return {
+      authenticated: Boolean(existingToken),
+      networkError: true,
+      isProxyRedirect: false,
+      token: existingToken,
+    };
+  }
 }
 
 export interface SafeJsonResult<T> {
@@ -146,6 +217,8 @@ export function inferMediaMimeType(file: File): string {
   return 'application/octet-stream';
 }
 
+export type MediaBucket = 'videos' | 'thumbnails' | 'avatars';
+
 export interface MediaUploadProgressResult {
   status: number;
   ok: boolean;
@@ -153,7 +226,14 @@ export interface MediaUploadProgressResult {
   data: {
     ok?: boolean;
     url?: string;
+    bucket?: MediaBucket;
+    thumbnailUrl?: string;
     mediaType?: 'video' | 'image';
+    durationSec?: number;
+    width?: number;
+    height?: number;
+    size?: number;
+    compressed?: boolean;
     error?: string;
   } | null;
 }
@@ -161,21 +241,27 @@ export interface MediaUploadProgressResult {
 export function uploadMediaWithProgress(
   blob: Blob,
   contentType: string,
-  onProgress?: (percent: number) => void
+  onProgress?: (percent: number) => void,
+  options?: { bucket?: MediaBucket }
 ): Promise<MediaUploadProgressResult> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/media/upload', true);
+    const bucketParam = options?.bucket
+      ? `?bucket=${encodeURIComponent(options.bucket)}`
+      : '';
+    xhr.open('POST', `/api/media/upload${bucketParam}`, true);
     xhr.withCredentials = true;
-    xhr.timeout = 120_000;
+    // Allow up to 10 minutes for large/long video uploads on slow connections
+    xhr.timeout = 600_000;
 
     const normalizedType =
       contentType.split(';')[0].trim().toLowerCase() || 'application/octet-stream';
     xhr.setRequestHeader('Content-Type', normalizedType);
     xhr.setRequestHeader('X-Requested-With', 'NEXORA');
     xhr.setRequestHeader('X-Nexora-Client-Id', getGuestClientId());
-    if (memoryAuthToken) {
-      xhr.setRequestHeader('Authorization', `Bearer ${memoryAuthToken}`);
+    const activeToken = getAuthToken();
+    if (activeToken) {
+      xhr.setRequestHeader('Authorization', `Bearer ${activeToken}`);
     }
 
     if (xhr.upload && onProgress) {
@@ -215,5 +301,83 @@ export function uploadMediaWithProgress(
     xhr.onabort = () => reject(new Error('upload_aborted'));
     xhr.ontimeout = () => reject(new Error('upload_timeout'));
     xhr.send(blob);
+  });
+}
+
+/**
+ * Generates a lightweight crisp JPEG thumbnail blob from a local video File/Blob.
+ * Never throws: resolves null if browser codec cannot decode the frame.
+ */
+export function captureVideoThumbnailBlob(
+  videoBlob: Blob,
+  seekSec = 0.25,
+  maxWidth = 540
+): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    if (typeof document === 'undefined') {
+      resolve(null);
+      return;
+    }
+    const url = URL.createObjectURL(videoBlob);
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = 'metadata';
+    let settled = false;
+    const finish = (result: Blob | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+      URL.revokeObjectURL(url);
+      resolve(result);
+    };
+    const timer = window.setTimeout(() => finish(null), 5000);
+
+    video.onerror = () => finish(null);
+    video.onloadeddata = () => {
+      const targetTime =
+        Number.isFinite(video.duration) && video.duration > 0
+          ? Math.min(seekSec, Math.max(0, video.duration * 0.2))
+          : 0;
+      if (targetTime > 0.05) {
+        video.onseeked = () => drawFrame();
+        try {
+          video.currentTime = targetTime;
+        } catch {
+          drawFrame();
+        }
+      } else {
+        drawFrame();
+      }
+    };
+
+    const drawFrame = () => {
+      try {
+        const vw = video.videoWidth;
+        const vh = video.videoHeight;
+        if (!vw || !vh) {
+          finish(null);
+          return;
+        }
+        const scale = Math.min(1, maxWidth / vw);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(vw * scale));
+        canvas.height = Math.max(1, Math.round(vh * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          finish(null);
+          return;
+        }
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob((blob) => finish(blob), 'image/jpeg', 0.82);
+      } catch {
+        finish(null);
+      }
+    };
+
+    video.src = url;
   });
 }

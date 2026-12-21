@@ -18,6 +18,7 @@ import {
 } from './src/data/worldCountries.ts';
 import { LIVE_GIFT_HOST_SHARE, findLiveGiftById } from './src/data/liveGifts.ts';
 import type {
+  AppNotification,
   AuthSessionUser,
   CreatorDirectoryItem,
   CreatorEarningsState,
@@ -55,10 +56,17 @@ const STORIES_FILE_PATH = path.resolve(DATA_DIR, '.nexora-stories.json');
 const INTERACTIONS_FILE_PATH = path.resolve(DATA_DIR, '.nexora-interactions.json');
 const MESSAGES_FILE_PATH = path.resolve(DATA_DIR, '.nexora-messages.json');
 const USERS_FILE_PATH = path.resolve(DATA_DIR, '.nexora-users.json');
+const NOTIFICATIONS_FILE_PATH = path.resolve(DATA_DIR, '.nexora-notifications.json');
 const UPLOADS_DIR = path.resolve(DATA_DIR, '.nexora-uploads');
+const MEDIA_BUCKETS = new Set(['videos', 'thumbnails', 'avatars']);
+const VIDEOS_BUCKET_DIR = path.resolve(UPLOADS_DIR, 'videos');
+const THUMBNAILS_BUCKET_DIR = path.resolve(UPLOADS_DIR, 'thumbnails');
+const AVATARS_BUCKET_DIR = path.resolve(UPLOADS_DIR, 'avatars');
 
-if (!fs.existsSync(UPLOADS_DIR)) {
-  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+for (const dir of [UPLOADS_DIR, VIDEOS_BUCKET_DIR, THUMBNAILS_BUCKET_DIR, AVATARS_BUCKET_DIR]) {
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
 }
 
 const SESSION_SECRET_FILE_PATH = path.resolve(DATA_DIR, '.nexora-session-secret');
@@ -980,33 +988,209 @@ function detectMimeExtension(buf: Buffer, contentType: string): { ext: string; m
 
 const transcodingInFlight = new Set<string>();
 
-function runFfmpeg(args: string[]): Promise<boolean> {
+function runFfmpeg(args: string[], timeoutMs = 120_000): Promise<boolean> {
   return new Promise((resolve) => {
-    execFile('ffmpeg', args, { timeout: 90_000 }, (err) => {
+    execFile('ffmpeg', args, { timeout: timeoutMs }, (err) => {
       resolve(!err);
     });
   });
 }
 
-function getMediaVariantPaths(filename: string) {
+function probeVideoMeta(filePath: string): Promise<{ durationSec: number; width: number; height: number } | null> {
+  return new Promise((resolve) => {
+    execFile(
+      'ffprobe',
+      [
+        '-v', 'error',
+        '-select_streams', 'v:0',
+        '-show_entries', 'stream=width,height:format=duration',
+        '-of', 'json',
+        filePath,
+      ],
+      { timeout: 10_000 },
+      (err, stdout) => {
+        if (err || !stdout) {
+          resolve(null);
+          return;
+        }
+        try {
+          const parsed = JSON.parse(stdout) as {
+            streams?: Array<{ width?: number; height?: number }>;
+            format?: { duration?: string };
+          };
+          const stream = parsed.streams?.[0];
+          const dur = Number(parsed.format?.duration);
+          resolve({
+            durationSec: Number.isFinite(dur) && dur > 0 ? Math.round(dur) : 0,
+            width: Number(stream?.width) || 0,
+            height: Number(stream?.height) || 0,
+          });
+        } catch {
+          resolve(null);
+        }
+      }
+    );
+  });
+}
+
+async function generateThumbnailInBucket(originalVideoPath: string): Promise<string | undefined> {
+  const thumbFilename = `${crypto.randomUUID()}.jpg`;
+  const thumbPath = path.resolve(THUMBNAILS_BUCKET_DIR, thumbFilename);
+  const tmpPath = `${thumbPath}.tmp.jpg`;
+  const ok = await runFfmpeg(
+    [
+      '-y', '-ss', '0.25', '-i', originalVideoPath,
+      '-vframes', '1', '-vf', "scale='min(720,iw)':-2", '-q:v', '4',
+      tmpPath,
+    ],
+    15_000
+  );
+  if (ok && fs.existsSync(tmpPath) && fs.statSync(tmpPath).size > 0) {
+    fs.renameSync(tmpPath, thumbPath);
+    return `/api/media/thumbnails/${thumbFilename}`;
+  }
+  if (fs.existsSync(tmpPath)) {
+    try { fs.unlinkSync(tmpPath); } catch {}
+  }
+  // Fallback at frame 0 for ultra-short videos
+  const okFallback = await runFfmpeg(
+    [
+      '-y', '-ss', '0', '-i', originalVideoPath,
+      '-vframes', '1', '-vf', "scale='min(720,iw)':-2", '-q:v', '4',
+      tmpPath,
+    ],
+    15_000
+  );
+  if (okFallback && fs.existsSync(tmpPath) && fs.statSync(tmpPath).size > 0) {
+    fs.renameSync(tmpPath, thumbPath);
+    return `/api/media/thumbnails/${thumbFilename}`;
+  }
+  if (fs.existsSync(tmpPath)) {
+    try { fs.unlinkSync(tmpPath); } catch {}
+  }
+  return undefined;
+}
+
+function getBucketDir(bucket?: string): string {
+  if (bucket === 'videos') return VIDEOS_BUCKET_DIR;
+  if (bucket === 'thumbnails') return THUMBNAILS_BUCKET_DIR;
+  if (bucket === 'avatars') return AVATARS_BUCKET_DIR;
+  return UPLOADS_DIR;
+}
+
+function getMediaVariantPaths(filename: string, bucket?: string) {
+  const dir = getBucketDir(bucket);
   const dotIdx = filename.lastIndexOf('.');
   const base = dotIdx > 0 ? filename.slice(0, dotIdx) : filename;
   return {
     base,
-    lowVideo: path.resolve(UPLOADS_DIR, `${base}_low.mp4`),
-    medVideo: path.resolve(UPLOADS_DIR, `${base}_med.mp4`),
-    poster: path.resolve(UPLOADS_DIR, `${base}_poster.jpg`),
-    lowImage: path.resolve(UPLOADS_DIR, `${base}_low.jpg`),
-    medImage: path.resolve(UPLOADS_DIR, `${base}_med.jpg`),
+    lowVideo: path.resolve(dir, `${base}_low.mp4`),
+    medVideo: path.resolve(dir, `${base}_med.mp4`),
+    poster: path.resolve(dir, `${base}_poster.jpg`),
+    lowImage: path.resolve(dir, `${base}_low.jpg`),
+    medImage: path.resolve(dir, `${base}_med.jpg`),
   };
 }
 
-async function transcodeVideoVariants(originalPath: string, filename: string): Promise<void> {
-  const variants = getMediaVariantPaths(filename);
-  const lockKey = `video:${variants.base}`;
+async function compressLargeVideoIfNeeded(originalPath: string, filename: string, bucket?: string): Promise<void> {
+  try {
+    const stat = fs.statSync(originalPath);
+    // Automatically optimize videos > 10 MB for fast global playback with crisp 720p/1080p H.264 +faststart
+    if (stat.size <= 10 * 1024 * 1024) return;
+    const dir = getBucketDir(bucket);
+    const tmpCompressed = path.resolve(dir, `${filename}.opt.mp4`);
+    const ok = await runFfmpeg(
+      [
+        '-y', '-i', originalPath,
+        '-map', '0:v:0', '-map', '0:a:0?',
+        '-vf', "scale='min(1080,iw)':-2",
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24',
+        '-maxrate', '2500k', '-bufsize', '5000k',
+        '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
+        '-c:a', 'aac', '-b:a', '96k',
+        tmpCompressed,
+      ],
+      180_000
+    );
+    if (ok && fs.existsSync(tmpCompressed)) {
+      const optStat = fs.statSync(tmpCompressed);
+      if (optStat.size > 0 && optStat.size < stat.size) {
+        fs.renameSync(tmpCompressed, originalPath);
+      } else {
+        fs.unlinkSync(tmpCompressed);
+      }
+    } else if (fs.existsSync(tmpCompressed)) {
+      fs.unlinkSync(tmpCompressed);
+    }
+  } catch {
+    // Non-fatal: keep original playable file
+  }
+}
+
+function extractHashtags(...sources: Array<string | undefined>): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const src of sources) {
+    if (!src) continue;
+    const matches = src.match(/#[\p{L}\p{N}_]{2,40}/gu);
+    if (!matches) continue;
+    for (const raw of matches) {
+      const tag = raw.toLowerCase();
+      if (!seen.has(tag)) {
+        seen.add(tag);
+        out.push(raw.slice(0, 41));
+        if (out.length >= 12) return out;
+      }
+    }
+  }
+  return out;
+}
+
+function computeFeedEngagementScore(v: VideoPost, nowMs: number): number {
+  const baseEngagement =
+    (v.likesCount || 0) * 3 +
+    (v.commentsCount || 0) * 4 +
+    (v.sharesCount || 0) * 5 +
+    (v.bookmarksCount || 0) * 4 +
+    (v.viewsCount || 0) * 1;
+  const ageHours = v.createdAt ? Math.max(0, (nowMs - v.createdAt) / 3_600_000) : 72;
+  // Strong freshness boost so new daily videos appear prominently for everyone immediately
+  const freshnessBoost =
+    ageHours <= 6 ? 120 : ageHours <= 24 ? 60 : ageHours <= 72 ? 25 : 0;
+  return baseEngagement + freshnessBoost;
+}
+
+function loadNotificationsFromDisk(): AppNotification[] {
+  try {
+    if (!fs.existsSync(NOTIFICATIONS_FILE_PATH)) return [];
+    const parsed = JSON.parse(fs.readFileSync(NOTIFICATIONS_FILE_PATH, 'utf-8'));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+let cachedNotifications: AppNotification[] = loadNotificationsFromDisk();
+
+function saveNotificationsToDisk(next: AppNotification[]): void {
+  const trimmed = next.slice(0, 400);
+  cachedNotifications = trimmed;
+  try {
+    const tmp = `${NOTIFICATIONS_FILE_PATH}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(trimmed), 'utf-8');
+    fs.renameSync(tmp, NOTIFICATIONS_FILE_PATH);
+  } catch {
+    // Best-effort
+  }
+}
+
+async function transcodeVideoVariants(originalPath: string, filename: string, bucket?: string): Promise<void> {
+  const variants = getMediaVariantPaths(filename, bucket);
+  const lockKey = `video:${bucket || 'root'}:${variants.base}`;
   if (transcodingInFlight.has(lockKey) || !fs.existsSync(originalPath)) return;
   transcodingInFlight.add(lockKey);
   try {
+    await compressLargeVideoIfNeeded(originalPath, filename, bucket);
     // 1. Lightweight faststart poster thumbnail (instant visual on slow Côte d'Ivoire networks)
     if (!fs.existsSync(variants.poster)) {
       const tmpPoster = `${variants.poster}.tmp.jpg`;
@@ -1066,9 +1250,9 @@ async function transcodeVideoVariants(originalPath: string, filename: string): P
   }
 }
 
-async function transcodeImageVariants(originalPath: string, filename: string): Promise<void> {
-  const variants = getMediaVariantPaths(filename);
-  const lockKey = `image:${variants.base}`;
+async function transcodeImageVariants(originalPath: string, filename: string, bucket?: string): Promise<void> {
+  const variants = getMediaVariantPaths(filename, bucket);
+  const lockKey = `image:${bucket || 'root'}:${variants.base}`;
   if (transcodingInFlight.has(lockKey) || !fs.existsSync(originalPath)) return;
   transcodingInFlight.add(lockKey);
   try {
@@ -1346,11 +1530,23 @@ function renderOAuthCallbackHtml(
 
 function removeUploadedMediaFile(url?: string): void {
   if (!url || !url.startsWith('/api/media/')) return;
-  const filename = url.slice('/api/media/'.length).split('?')[0];
+  const rel = url.slice('/api/media/'.length).split('?')[0];
+  const parts = rel.split('/');
+  let bucket: string | undefined;
+  let filename = '';
+  if (parts.length === 2 && MEDIA_BUCKETS.has(parts[0])) {
+    bucket = parts[0];
+    filename = parts[1];
+  } else if (parts.length === 1) {
+    filename = parts[0];
+  } else {
+    return;
+  }
   if (!/^[a-f0-9-]+\.(mp4|webm|mov|jpg|png|webp|gif)$/.test(filename)) return;
-  const resolved = path.resolve(UPLOADS_DIR, filename);
+  const dir = getBucketDir(bucket);
+  const resolved = path.resolve(dir, filename);
   if (!resolved.startsWith(UPLOADS_DIR + path.sep)) return;
-  const variants = getMediaVariantPaths(filename);
+  const variants = getMediaVariantPaths(filename, bucket);
   const candidates = [
     resolved,
     variants.lowVideo,
@@ -1556,91 +1752,214 @@ async function createServer() {
     next();
   });
 
-  // Binary media upload endpoint (must precede express.json)
-  app.post(
-    '/api/media/upload',
-    express.raw({
-      type: [
-        'video/mp4',
-        'video/webm',
-        'video/quicktime',
-        'video/x-m4v',
-        'video/3gpp',
-        'video/x-matroska',
-        'image/jpeg',
-        'image/jpg',
-        'image/pjpeg',
-        'image/png',
-        'image/x-png',
-        'image/webp',
-        'image/gif',
-        'application/octet-stream',
-      ],
-      limit: '50mb',
-    }),
-    (req, res) => {
-      const authUser = getAuthUser(req);
-      if (!authUser) {
-        return res.status(401).json({
-          error: 'Veuillez vous connecter pour importer une vidéo ou photo.',
-        });
-      }
-      const rawCt = (req.header('content-type') || '').split(';')[0].trim().toLowerCase();
-      if (!Buffer.isBuffer(req.body)) {
-        return res.status(400).json({
-          error: rawCt
-            ? `Format non pris en charge (${rawCt}). Utilisez MP4, WebM, MOV, JPG, PNG ou WebP.`
-            : 'Type de fichier manquant ou non pris en charge (MP4, WebM, MOV, JPG, PNG, WebP).',
-        });
-      }
-      if (req.body.length === 0) {
-        return res.status(400).json({ error: 'Fichier média vide ou invalide.' });
-      }
-      const detected = detectMimeExtension(
-        req.body,
-        req.header('content-type') || ''
-      );
-      if (!detected) {
-        return res.status(400).json({
-          error: 'Format non pris en charge (MP4, WebM, MOV, JPG, PNG, WebP).',
-        });
-      }
+  // Real-time event broadcast hook assigned when WebSocket server initializes below
+  let wsBroadcastAll: (payload: Record<string, unknown>) => void = () => {};
 
-      const filename = `${crypto.randomUUID()}.${detected.ext}`;
-      const targetPath = path.resolve(UPLOADS_DIR, filename);
-      if (!targetPath.startsWith(UPLOADS_DIR + path.sep)) {
-        return res.status(400).json({ error: 'Chemin invalide.' });
-      }
+  function pushRealNotification(params: {
+    targetHandle: string;
+    actor: AuthSessionUser;
+    kind: AppNotification['kind'];
+    videoId?: string;
+    message: string;
+  }) {
+    const targetLower = params.targetHandle.toLowerCase();
+    const actorLower = params.actor.handle.toLowerCase();
+    if (!targetLower || targetLower === actorLower) return;
+    const enrichedActor = enrichSessionUser(params.actor);
+    const notif: AppNotification = {
+      id: `notif-${crypto.randomUUID().slice(0, 12)}`,
+      targetHandle: params.targetHandle,
+      actorHandle: enrichedActor.handle,
+      actorName: enrichedActor.displayName,
+      actorAvatar: enrichedActor.avatarUrl,
+      kind: params.kind,
+      videoId: params.videoId,
+      message: params.message,
+      createdAt: Date.now(),
+      read: false,
+    };
+    saveNotificationsToDisk([notif, ...cachedNotifications]);
+    wsBroadcastAll({ type: 'notification:new', targetHandle: targetLower, notification: notif });
+  }
 
-      try {
-        fs.writeFileSync(targetPath, req.body);
-      } catch {
-        return res.status(500).json({ error: 'Impossible de sauvegarder le média.' });
-      }
-
-      // Trigger background ABR transcoding (360p Éco / 480p Standard / poster)
-      if (detected.kind === 'video') {
-        void transcodeVideoVariants(targetPath, filename);
-      } else if (detected.kind === 'image' && detected.ext !== 'gif') {
-        void transcodeImageVariants(targetPath, filename);
-      }
-
-      return res.json({
-        ok: true,
-        url: `/api/media/${filename}`,
-        mediaType: detected.kind,
-        size: req.body.length,
+  // Disk-streamed binary media upload endpoint (buckets: videos | thumbnails | avatars; up to 250 MB for videos)
+  app.post('/api/media/upload', (req, res) => {
+    const authUser = getAuthUser(req);
+    if (!authUser) {
+      return res.status(401).json({
+        error: 'Veuillez vous connecter pour importer une vidéo ou photo.',
       });
     }
-  );
 
-  // Adaptive HTTP 206 Range Streaming endpoint (quality=low|medium|high, Save-Data & ETag aware)
-  app.get('/api/media/:filename', (req, res) => {
-    const filename = req.params.filename;
+    const rawCt = (req.header('content-type') || '').split(';')[0].trim().toLowerCase();
+    const allowedMime =
+      rawCt.startsWith('video/') ||
+      rawCt.startsWith('image/') ||
+      rawCt === 'application/octet-stream';
+    if (!allowedMime) {
+      return res.status(400).json({
+        error: rawCt
+          ? `Format non pris en charge (${rawCt}). Utilisez MP4, WebM, MOV, JPG, PNG ou WebP.`
+          : 'Type de fichier manquant ou non pris en charge (MP4, WebM, MOV, JPG, PNG, WebP).',
+      });
+    }
+
+    const requestedBucketRaw = typeof req.query.bucket === 'string' ? req.query.bucket.trim().toLowerCase() : '';
+    const requestedBucket = MEDIA_BUCKETS.has(requestedBucketRaw) ? requestedBucketRaw : '';
+    const isLikelyVideo = rawCt.startsWith('video/') || requestedBucket === 'videos';
+    const maxBytes = isLikelyVideo ? 250 * 1024 * 1024 : 15 * 1024 * 1024;
+    const tmpPath = path.resolve(UPLOADS_DIR, `tmp-${crypto.randomUUID()}.upload`);
+
+    let totalBytes = 0;
+    let aborted = false;
+    const outStream = fs.createWriteStream(tmpPath);
+
+    const cleanupTmp = () => {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // Ignore cleanup errors
+      }
+    };
+
+    req.on('data', (chunk: Buffer) => {
+      if (aborted) return;
+      totalBytes += chunk.length;
+      if (totalBytes > maxBytes) {
+        aborted = true;
+        outStream.destroy();
+        cleanupTmp();
+        req.pause();
+        if (!res.headersSent) {
+          res.status(413).json({
+            error: isLikelyVideo
+              ? 'Fichier vidéo trop volumineux (maximum 250 Mo).'
+              : 'Image trop volumineuse (maximum 15 Mo).',
+          });
+        }
+        return;
+      }
+      if (!outStream.write(chunk)) {
+        req.pause();
+        outStream.once('drain', () => req.resume());
+      }
+    });
+
+    req.on('error', () => {
+      if (aborted) return;
+      aborted = true;
+      outStream.destroy();
+      cleanupTmp();
+      if (!res.headersSent) {
+        res.status(400).json({ error: 'Erreur de transfert du fichier.' });
+      }
+    });
+
+    req.on('end', () => {
+      if (aborted) return;
+      outStream.end(async () => {
+        if (totalBytes === 0) {
+          cleanupTmp();
+          return res.status(400).json({ error: 'Fichier média vide ou invalide.' });
+        }
+
+        // Read magic bytes from first 32 bytes without loading whole file into memory
+        let headerBuf = Buffer.alloc(0);
+        try {
+          const fd = fs.openSync(tmpPath, 'r');
+          const buf = Buffer.alloc(32);
+          const bytesRead = fs.readSync(fd, buf, 0, 32, 0);
+          fs.closeSync(fd);
+          headerBuf = buf.subarray(0, bytesRead);
+        } catch {
+          cleanupTmp();
+          return res.status(500).json({ error: 'Impossible de lire le fichier importé.' });
+        }
+
+        const detected = detectMimeExtension(headerBuf, req.header('content-type') || '');
+        if (!detected) {
+          cleanupTmp();
+          return res.status(400).json({
+            error: 'Format non pris en charge (MP4, WebM, MOV, JPG, PNG, WebP).',
+          });
+        }
+
+        // Resolve final storage bucket: videos | thumbnails | avatars
+        const bucket =
+          requestedBucket && (detected.kind === 'video' ? requestedBucket === 'videos' : true)
+            ? requestedBucket
+            : detected.kind === 'video'
+              ? 'videos'
+              : 'thumbnails';
+        const bucketDir = getBucketDir(bucket);
+        const filename = `${crypto.randomUUID()}.${detected.ext}`;
+        const targetPath = path.resolve(bucketDir, filename);
+        if (!targetPath.startsWith(UPLOADS_DIR + path.sep)) {
+          cleanupTmp();
+          return res.status(400).json({ error: 'Chemin invalide.' });
+        }
+
+        try {
+          fs.renameSync(tmpPath, targetPath);
+        } catch {
+          try {
+            fs.copyFileSync(tmpPath, targetPath);
+            cleanupTmp();
+          } catch {
+            cleanupTmp();
+            return res.status(500).json({ error: 'Impossible de sauvegarder le média.' });
+          }
+        }
+
+        const publicUrl = `/api/media/${bucket}/${filename}`;
+        let thumbnailUrl: string | undefined;
+        let durationSec = 0;
+        let width = 0;
+        let height = 0;
+
+        if (detected.kind === 'video') {
+          const [meta, generatedThumb] = await Promise.all([
+            probeVideoMeta(targetPath),
+            generateThumbnailInBucket(targetPath),
+          ]);
+          if (meta) {
+            durationSec = meta.durationSec;
+            width = meta.width;
+            height = meta.height;
+          }
+          thumbnailUrl = generatedThumb;
+          // Run automatic compression (>10 MB) & adaptive 360p/480p transcoding in background
+          void transcodeVideoVariants(targetPath, filename, bucket);
+        } else if (detected.kind === 'image' && detected.ext !== 'gif') {
+          void transcodeImageVariants(targetPath, filename, bucket);
+        }
+
+        return res.json({
+          ok: true,
+          url: publicUrl,
+          bucket,
+          thumbnailUrl,
+          mediaType: detected.kind,
+          durationSec: durationSec || undefined,
+          width: width || undefined,
+          height: height || undefined,
+          size: totalBytes,
+        });
+      });
+    });
+  });
+
+  function serveMediaFile(
+    req: express.Request,
+    res: express.Response,
+    filename: string,
+    bucket?: string
+  ) {
     if (!/^[a-f0-9-]+\.(mp4|webm|mov|jpg|png|webp|gif)$/.test(filename)) {
       return res.status(400).json({ error: 'Nom de fichier invalide.' });
     }
-    const originalPath = path.resolve(UPLOADS_DIR, filename);
+    const dir = getBucketDir(bucket);
+    const originalPath = path.resolve(dir, filename);
     if (!originalPath.startsWith(UPLOADS_DIR + path.sep)) {
       return res.status(403).json({ error: 'Accès interdit.' });
     }
@@ -1660,7 +1979,7 @@ async function createServer() {
           ? 'medium'
           : 'high';
 
-    const variants = getMediaVariantPaths(filename);
+    const variants = getMediaVariantPaths(filename, bucket);
     let servePath = originalPath;
     let serveExt = ext;
     let variantTag = 'orig';
@@ -1671,7 +1990,7 @@ async function createServer() {
         serveExt = 'jpg';
         variantTag = 'poster';
       } else {
-        void transcodeVideoVariants(originalPath, filename);
+        void transcodeVideoVariants(originalPath, filename, bucket);
         return res.status(404).end();
       }
     } else if (isVideo && req.query.download !== '1') {
@@ -1684,7 +2003,7 @@ async function createServer() {
         serveExt = 'mp4';
         variantTag = 'med';
       } else if (requestedQuality !== 'high') {
-        void transcodeVideoVariants(originalPath, filename);
+        void transcodeVideoVariants(originalPath, filename, bucket);
       }
     } else if (isStaticImg && req.query.download !== '1') {
       if (requestedQuality === 'low' && fs.existsSync(variants.lowImage)) {
@@ -1696,7 +2015,7 @@ async function createServer() {
         serveExt = 'jpg';
         variantTag = 'med';
       } else if (requestedQuality !== 'high') {
-        void transcodeImageVariants(originalPath, filename);
+        void transcodeImageVariants(originalPath, filename, bucket);
       }
     }
 
@@ -1737,7 +2056,6 @@ async function createServer() {
       return res.status(304).end();
     }
 
-    // Adaptive burst window: smaller chunks on low/Save-Data prevent wasted read-ahead on swipes
     const maxBurstBytes =
       requestedQuality === 'low'
         ? 192 * 1024
@@ -1779,6 +2097,20 @@ async function createServer() {
       else res.end();
     });
     fullStream.pipe(res);
+  }
+
+  // Bucketed HTTP 206 Range Streaming endpoint (videos | thumbnails | avatars)
+  app.get('/api/media/:bucket/:filename', (req, res) => {
+    const bucket = req.params.bucket;
+    if (!MEDIA_BUCKETS.has(bucket)) {
+      return res.status(400).json({ error: 'Bucket média invalide.' });
+    }
+    return serveMediaFile(req, res, req.params.filename, bucket);
+  });
+
+  // Backwards-compatible legacy HTTP 206 Range Streaming endpoint
+  app.get('/api/media/:filename', (req, res) => {
+    return serveMediaFile(req, res, req.params.filename);
   });
 
   app.use(express.json({ limit: '15mb' }));
@@ -2903,35 +3235,59 @@ async function createServer() {
     return res.json(getPublicLiveRooms());
   });
 
-  // Shared Video Feed endpoints
+  // Real notifications endpoints (strictly authenticated per account)
+  app.get('/api/notifications', (req, res) => {
+    const authUser = getAuthUser(req);
+    if (!authUser) return res.json([]);
+    const me = authUser.handle.toLowerCase();
+    return res.json(cachedNotifications.filter((n) => n.targetHandle.toLowerCase() === me));
+  });
+
+  app.post('/api/notifications/read', (req, res) => {
+    const authUser = getAuthUser(req);
+    if (!authUser) return res.status(401).json({ error: 'Authentification requise.' });
+    const me = authUser.handle.toLowerCase();
+    const targetId = typeof req.body?.id === 'string' ? req.body.id : '';
+    const next = cachedNotifications.map((n) => {
+      if (n.targetHandle.toLowerCase() !== me) return n;
+      if (!targetId || n.id === targetId) return { ...n, read: true };
+      return n;
+    });
+    saveNotificationsToDisk(next);
+    return res.json({ ok: true });
+  });
+
+  // Shared Video Feed endpoints (engagement + freshness ranking, or sort=latest)
   app.get('/api/feed', (req, res) => {
     const authUser = getAuthUser(req);
     const actorKey = getActorKey(req, authUser);
     const actorFriends = new Set(
       (cachedInteractions.userFriends?.[actorKey] || []).map((h) => h.toLowerCase())
     );
-    return res.json(
-      cachedFeed
-        .filter((v) => {
-          const authorLower = v.authorHandle.toLowerCase();
-          if (v.visibility === 'private') {
-            return authorLower === actorKey || authUser?.role === 'owner';
-          }
-          if (v.visibility === 'friends') {
-            const authorFriends = new Set(
-              (cachedInteractions.userFriends?.[authorLower] || []).map((h) => h.toLowerCase())
-            );
-            return (
-              authorLower === actorKey ||
-              authUser?.role === 'owner' ||
-              actorFriends.has(authorLower) ||
-              authorFriends.has(actorKey)
-            );
-          }
-          return true;
-        })
-        .map((v) => projectVideoForActor(v, actorKey))
-    );
+    const sortMode = typeof req.query.sort === 'string' ? req.query.sort : '';
+    const nowMs = Date.now();
+    const visible = cachedFeed.filter((v) => {
+      const authorLower = v.authorHandle.toLowerCase();
+      if (v.visibility === 'private') {
+        return authorLower === actorKey || authUser?.role === 'owner';
+      }
+      if (v.visibility === 'friends') {
+        const authorFriends = new Set(
+          (cachedInteractions.userFriends?.[authorLower] || []).map((h) => h.toLowerCase())
+        );
+        return (
+          authorLower === actorKey ||
+          authUser?.role === 'owner' ||
+          actorFriends.has(authorLower) ||
+          authorFriends.has(actorKey)
+        );
+      }
+      return true;
+    });
+    if (sortMode !== 'latest') {
+      visible.sort((a, b) => computeFeedEngagementScore(b, nowMs) - computeFeedEngagementScore(a, nowMs));
+    }
+    return res.json(visible.map((v) => projectVideoForActor(v, actorKey)));
   });
 
   app.post('/api/feed', (req, res) => {
@@ -2968,8 +3324,20 @@ async function createServer() {
       Number.isFinite(rawSpeed) && rawSpeed >= 0.5 && rawSpeed <= 2
         ? rawSpeed
         : undefined;
+    const cleanTitle =
+      typeof body.title === 'string' && body.title.trim()
+        ? body.title.trim().slice(0, 120)
+        : undefined;
     const cleanDescription =
-      typeof body.description === 'string' ? body.description.trim().slice(0, 500) : '';
+      typeof body.description === 'string' ? body.description.trim().slice(0, 2200) : '';
+    const thumbnailUrl = sanitizeMediaUrl(body.thumbnailUrl);
+    const explicitHashtags = Array.isArray(body.hashtags)
+      ? body.hashtags
+          .filter((h: unknown): h is string => typeof h === 'string' && h.trim().length > 0)
+          .map((h: string) => (h.trim().startsWith('#') ? h.trim() : `#${h.trim()}`).slice(0, 41))
+          .slice(0, 12)
+      : [];
+    const autoHashtags = extractHashtags(cleanTitle, cleanDescription, explicitHashtags.join(' '));
 
     if (!videoUrl && !imageUrl && !svgMarkup && !textOverlay) {
       return res.status(400).json({
@@ -2990,6 +3358,10 @@ async function createServer() {
       liveViewers: undefined,
       imageUrl,
       videoUrl,
+      thumbnailUrl,
+      title: cleanTitle,
+      hashtags: autoHashtags.length > 0 ? autoHashtags : undefined,
+      createdAt: Date.now(),
       svgMarkup,
       textOverlay,
       filterCss:
@@ -3049,6 +3421,9 @@ async function createServer() {
 
     const nextFeed = [newVideo, ...cachedFeed];
     saveFeedToDisk(nextFeed);
+    if (visibility === 'everyone') {
+      wsBroadcastAll({ type: 'feed:new', video: newVideo });
+    }
     return res.json(projectVideoForActor(newVideo, authUser.handle.toLowerCase()));
   });
 
@@ -3121,6 +3496,7 @@ async function createServer() {
 
     removeUploadedMediaFile(existing.videoUrl);
     removeUploadedMediaFile(existing.imageUrl);
+    removeUploadedMediaFile(existing.thumbnailUrl);
 
     const nextFeed = cachedFeed.filter((v) => v.id !== id);
     saveFeedToDisk(nextFeed);
@@ -3132,6 +3508,7 @@ async function createServer() {
       delete cachedInteractions.viewedBy[id];
     }
     saveInteractionsToDisk(cachedInteractions);
+    wsBroadcastAll({ type: 'feed:deleted', id });
 
     return res.json({ ok: true, deletedId: id });
   });
@@ -3172,6 +3549,20 @@ async function createServer() {
       return updatedVideo;
     });
     saveFeedToDisk(nextFeed);
+    if (delta === 1 && authUser) {
+      pushRealNotification({
+        targetHandle: existing.authorHandle,
+        actor: authUser,
+        kind: 'like',
+        videoId: id,
+        message: `a aimé votre vidéo « ${existing.title || existing.description.slice(0, 40) || 'Publication'} ».`,
+      });
+    }
+    wsBroadcastAll({
+      type: 'feed:counts',
+      id,
+      likesCount: updatedVideo!.likesCount,
+    });
     return res.json(projectVideoForActor(updatedVideo!, actorKey));
   });
 
@@ -3249,6 +3640,15 @@ async function createServer() {
     cachedInteractions.userUnfollows[actorKey] = Array.from(userUnfollowSet);
 
     saveInteractionsToDisk(cachedInteractions);
+    if (followed && authUser) {
+      pushRealNotification({
+        targetHandle: existing.authorHandle,
+        actor: authUser,
+        kind: 'follow',
+        videoId: id,
+        message: `a commencé à vous suivre.`,
+      });
+    }
 
     return res.json(projectVideoForActor(existing, actorKey));
   });
@@ -3392,9 +3792,22 @@ async function createServer() {
     if (!updatedVideo) {
       return res.status(404).json({ error: 'Vidéo introuvable.' });
     }
+    const savedCommentVideo = updatedVideo as VideoPost;
     saveFeedToDisk(nextFeed);
+    pushRealNotification({
+      targetHandle: savedCommentVideo.authorHandle,
+      actor: authUser,
+      kind: 'comment',
+      videoId: id,
+      message: `a commenté : « ${text.slice(0, 60)} »`,
+    });
+    wsBroadcastAll({
+      type: 'feed:counts',
+      id,
+      commentsCount: savedCommentVideo.commentsCount,
+    });
     return res.json(
-      projectVideoForActor(updatedVideo, authUser.handle.toLowerCase())
+      projectVideoForActor(savedCommentVideo, authUser.handle.toLowerCase())
     );
   });
 
@@ -3572,6 +3985,11 @@ async function createServer() {
       return updatedVideo;
     });
     saveFeedToDisk(nextFeed);
+    wsBroadcastAll({
+      type: 'feed:counts',
+      id,
+      viewsCount: updatedVideo!.viewsCount,
+    });
     return res.json(projectVideoForActor(updatedVideo!, actorKey));
   });
 
@@ -4495,6 +4913,7 @@ async function createServer() {
       }
     }
   }
+  wsBroadcastAll = broadcastAll;
 
   function broadcastRoom(room: LiveRoomInternal, payload: Record<string, unknown>, excludeId?: string) {
     const raw = JSON.stringify(payload);

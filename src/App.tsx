@@ -10,6 +10,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import {
+  AppNotification,
   AppSettings,
   AppTab,
   AuthSessionUser,
@@ -52,6 +53,7 @@ import {
 import { OfflineIndicator } from './components/OfflineIndicator';
 import {
   apiFetch,
+  ensureActiveSession,
   getAuthToken,
   readJsonResponse,
   setAuthToken,
@@ -211,6 +213,7 @@ export default function App() {
   const [threads, setThreads] = useState<MessageThread[]>(() =>
     loadJson<MessageThread[]>(STORAGE_KEYS.messages, INITIAL_MESSAGES)
   );
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [ownerLedger, setOwnerLedger] = useState<OwnerLedgerState>(() =>
     loadJson<OwnerLedgerState>(STORAGE_KEYS.ownerLedger, DEFAULT_OWNER_LEDGER)
   );
@@ -682,7 +685,78 @@ export default function App() {
     };
   }, [isAuthenticated]);
 
-  const unreadMessagesCount = threads.reduce((acc, t) => acc + t.unreadCount, 0);
+  // Load real notifications for authenticated user
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setNotifications([]);
+      return;
+    }
+    let active = true;
+    apiFetch('/api/notifications')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: AppNotification[] | null) => {
+        if (active && Array.isArray(data)) {
+          setNotifications(data);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated, profile.handle]);
+
+  // Real-time global feed sync & instant notifications over WebSocket
+  useEffect(() => {
+    const meLower = profile.handle.trim().toLowerCase();
+    return liveSocket.subscribeAppEvent((ev) => {
+      if (ev.type === 'feed:new' && ev.video) {
+        const incoming = ev.video as unknown as VideoPost;
+        if (incoming?.id) {
+          setVideos((prev) =>
+            prev.some((v) => v.id === incoming.id) ? prev : [incoming, ...prev]
+          );
+        }
+      } else if (ev.type === 'feed:counts' && ev.id) {
+        setVideos((prev) =>
+          prev.map((v) => {
+            if (v.id !== ev.id) return v;
+            return {
+              ...v,
+              likesCount: typeof ev.likesCount === 'number' ? ev.likesCount : v.likesCount,
+              commentsCount: typeof ev.commentsCount === 'number' ? ev.commentsCount : v.commentsCount,
+              viewsCount: typeof ev.viewsCount === 'number' ? ev.viewsCount : v.viewsCount,
+            };
+          })
+        );
+      } else if (ev.type === 'feed:deleted' && ev.id) {
+        setVideos((prev) => prev.filter((v) => v.id !== ev.id));
+      } else if (
+        ev.type === 'notification:new' &&
+        ev.notification &&
+        ev.targetHandle &&
+        meLower &&
+        ev.targetHandle.toLowerCase() === meLower
+      ) {
+        const incomingNotif = ev.notification as unknown as AppNotification;
+        setNotifications((prev) =>
+          prev.some((n) => n.id === incomingNotif.id) ? prev : [incomingNotif, ...prev]
+        );
+      }
+    });
+  }, [liveSocket.subscribeAppEvent, profile.handle]);
+
+  const handleMarkAllNotificationsRead = () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    apiFetch('/api/notifications/read', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    }).catch(() => {});
+  };
+
+  const unreadNotificationsCount = notifications.filter((n) => !n.read).length;
+  const unreadMessagesCount =
+    threads.reduce((acc, t) => acc + t.unreadCount, 0) + unreadNotificationsCount;
   const activeCountry = getCountryByCode(profile.countryCode);
 
   const isDarkScreen =
@@ -1261,10 +1335,13 @@ export default function App() {
 
   const handlePublishPost = async (payload: {
     mode: CreateMode;
+    title?: string;
     description: string;
+    hashtags?: string[];
     musicTitle: string;
     imageUrl?: string;
     videoUrl?: string;
+    thumbnailUrl?: string;
     svgMarkup?: string;
     textOverlay?: string;
     filterCss?: string;
@@ -1283,43 +1360,60 @@ export default function App() {
     isSponsored?: boolean;
     durationSec: number;
   }): Promise<{ ok: boolean; error?: string }> => {
-    if (!isAuthenticated) {
+    const sessionCheck = await ensureActiveSession();
+    if (!isAuthenticated && !sessionCheck.authenticated) {
       setAccountModalOpen(true);
       return { ok: false, error: 'Veuillez vous connecter avant de publier.' };
     }
-    const res = await apiFetch('/api/feed', {
+    const postPayload = JSON.stringify({
+      isLive: payload.mode === 'LIVE',
+      liveViewers: payload.mode === 'LIVE' ? 1 : undefined,
+      imageUrl: payload.imageUrl,
+      videoUrl: payload.videoUrl,
+      thumbnailUrl: payload.thumbnailUrl,
+      title: payload.title,
+      hashtags: payload.hashtags,
+      svgMarkup: payload.svgMarkup,
+      textOverlay: payload.textOverlay,
+      filterCss: payload.filterCss,
+      templateLabel: payload.templateLabel,
+      stickers: payload.stickers,
+      playbackSpeed: payload.playbackSpeed,
+      visibility: payload.visibility,
+      allowComments: payload.allowComments,
+      allowDuet: payload.allowDuet,
+      allowStitch: payload.allowStitch,
+      coverLabel: payload.coverLabel,
+      effectLabel: payload.effectLabel,
+      duetFromHandle: payload.duetFromHandle,
+      locationLabel: payload.locationLabel,
+      externalLink: payload.externalLink,
+      isSponsored: payload.isSponsored,
+      durationSec: payload.durationSec,
+      categories:
+        payload.mode === 'LIVE'
+          ? ['LIVE', 'Pour toi', 'Communauté']
+          : ['Pour toi', 'Communauté', 'Suivis'],
+      description: payload.description,
+      musicTitle: payload.musicTitle,
+    });
+    let res = await apiFetch('/api/feed', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        isLive: payload.mode === 'LIVE',
-        liveViewers: payload.mode === 'LIVE' ? 1 : undefined,
-        imageUrl: payload.imageUrl,
-        videoUrl: payload.videoUrl,
-        svgMarkup: payload.svgMarkup,
-        textOverlay: payload.textOverlay,
-        filterCss: payload.filterCss,
-        templateLabel: payload.templateLabel,
-        stickers: payload.stickers,
-        playbackSpeed: payload.playbackSpeed,
-        visibility: payload.visibility,
-        allowComments: payload.allowComments,
-        allowDuet: payload.allowDuet,
-        allowStitch: payload.allowStitch,
-        coverLabel: payload.coverLabel,
-        effectLabel: payload.effectLabel,
-        duetFromHandle: payload.duetFromHandle,
-        locationLabel: payload.locationLabel,
-        externalLink: payload.externalLink,
-        isSponsored: payload.isSponsored,
-        durationSec: payload.durationSec,
-        categories:
-          payload.mode === 'LIVE'
-            ? ['LIVE', 'Pour toi', 'Communauté']
-            : ['Pour toi', 'Communauté', 'Suivis'],
-        description: payload.description,
-        musicTitle: payload.musicTitle,
-      }),
+      body: postPayload,
     }).catch(() => null);
+
+    // One silent session refresh retry if server returned 401
+    if (res?.status === 401) {
+      const refreshed = await ensureActiveSession(true);
+      if (refreshed.authenticated) {
+        res = await apiFetch('/api/feed', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: postPayload,
+        }).catch(() => null);
+      }
+    }
 
     if (!res) return { ok: false, error: 'Impossible de contacter le serveur.' };
     if (res.status === 401) {
@@ -1342,7 +1436,9 @@ export default function App() {
     if (!saved?.id) {
       return { ok: false, error: 'Réponse serveur invalide après publication.' };
     }
-    setVideos((prev) => [saved, ...prev]);
+    setVideos((prev) =>
+      prev.some((v) => v.id === saved.id) ? prev : [saved, ...prev]
+    );
     setActiveDraft(null);
     setDuetSource(null);
     setCreateInitialMode('CAMÉRA');
@@ -2207,6 +2303,12 @@ export default function App() {
               onToggleFollowHandle={handleToggleFollowHandle}
               onToggleFriendHandle={handleToggleFriendHandle}
               onStartChatWithPerson={handleStartChatWithPerson}
+              notifications={notifications}
+              onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
+              onOpenNotificationVideo={(videoId) => {
+                setFocusedVideoId(videoId);
+                setActiveTab('home');
+              }}
             />
           )}
 

@@ -96,11 +96,24 @@ export type LiveSignalMessage = {
   hostShareUsd?: number;
 };
 
+export type AppRealtimeEvent = {
+  type: 'feed:new' | 'feed:counts' | 'feed:deleted' | 'notification:new';
+  video?: Record<string, unknown>;
+  id?: string;
+  likesCount?: number;
+  commentsCount?: number;
+  viewsCount?: number;
+  targetHandle?: string;
+  notification?: Record<string, unknown>;
+};
+
 type SignalHandler = (msg: LiveSignalMessage) => void;
+type AppEventHandler = (ev: AppRealtimeEvent) => void;
 
 export function useLiveSocket(enabled = true) {
   const wsRef = useRef<WebSocket | null>(null);
   const signalHandlersRef = useRef<Set<SignalHandler>>(new Set());
+  const appEventHandlersRef = useRef<Set<AppEventHandler>>(new Set());
   const [rooms, setRooms] = useState<LiveRoomSummary[]>([]);
   const [connected, setConnected] = useState(false);
   const [clientId, setClientId] = useState<string | null>(null);
@@ -235,6 +248,13 @@ export function useLiveSocket(enabled = true) {
             }
             signalHandlersRef.current.forEach((fn) => fn(data));
           } else if (
+            data.type === 'feed:new' ||
+            data.type === 'feed:counts' ||
+            data.type === 'feed:deleted' ||
+            data.type === 'notification:new'
+          ) {
+            appEventHandlersRef.current.forEach((fn) => fn(data as AppRealtimeEvent));
+          } else if (
             data.type === 'rtc:offer' ||
             data.type === 'rtc:answer' ||
             data.type === 'rtc:ice' ||
@@ -274,6 +294,13 @@ export function useLiveSocket(enabled = true) {
     signalHandlersRef.current.add(handler);
     return () => {
       signalHandlersRef.current.delete(handler);
+    };
+  }, []);
+
+  const subscribeAppEvent = useCallback((handler: AppEventHandler) => {
+    appEventHandlersRef.current.add(handler);
+    return () => {
+      appEventHandlersRef.current.delete(handler);
     };
   }, []);
 
@@ -317,6 +344,7 @@ export function useLiveSocket(enabled = true) {
     endedSummary,
     sendRaw,
     subscribeSignal,
+    subscribeAppEvent,
     syncAuth,
     resetChat,
   };

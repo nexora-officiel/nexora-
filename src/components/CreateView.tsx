@@ -58,7 +58,12 @@ import { SOUND_LIBRARY } from '../data/initialFeed';
 import { GAME_CATEGORIES, getLiveModeDef } from '../data/livePresets';
 import { SvgLayerEditor } from './SvgLayerEditor';
 import { NexoraAvatarCrest } from './NexoraLogo';
-import { inferMediaMimeType, uploadMediaWithProgress } from '../utils/apiClient';
+import {
+  captureVideoThumbnailBlob,
+  ensureActiveSession,
+  inferMediaMimeType,
+  uploadMediaWithProgress,
+} from '../utils/apiClient';
 import { useBackHandler } from '../utils/backNavigation';
 import { COVER_STYLES, StudioCoverPicker } from './StudioCoverPicker';
 import {
@@ -95,10 +100,13 @@ interface CreateViewProps {
   onStartLive: (config: LiveLaunchConfig | string) => void;
   onPublish: (payload: {
     mode: CreateMode;
+    title?: string;
     description: string;
+    hashtags?: string[];
     musicTitle: string;
     imageUrl?: string;
     videoUrl?: string;
+    thumbnailUrl?: string;
     svgMarkup?: string;
     textOverlay?: string;
     filterCss?: string;
@@ -203,6 +211,8 @@ export function CreateView({
   const [countdown, setCountdown] = useState<number | null>(null);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
 
+  const [title, setTitle] = useState('');
+  const [thumbnailUrl, setThumbnailUrl] = useState<string | undefined>(undefined);
   const [description, setDescription] = useState(
     initialDraft?.description ??
       (duetSource
@@ -402,7 +412,8 @@ export function CreateView({
   }, [playbackSpeed, uploadedVideoUrl, localPreviewVideo]);
 
   const uploadBinaryMedia = async (blob: Blob, contentType: string) => {
-    if (!isAuthenticated) {
+    const sessionCheck = await ensureActiveSession();
+    if (!isAuthenticated && !sessionCheck.authenticated) {
       lastUploadRef.current = { blob, contentType };
       setUploadFailed(true);
       showStatus(
@@ -418,16 +429,25 @@ export function CreateView({
       return;
     }
 
+    const isVideoUpload = contentType.startsWith('video/');
+    const targetBucket = isVideoUpload ? 'videos' : 'thumbnails';
+
     lastUploadRef.current = { blob, contentType };
     setUploadFailed(false);
     setUploadingMedia(true);
     setUploadProgress(5);
-    showStatus('Envoi du média vers NEXORA...', 'info');
+    showStatus(
+      isVideoUpload && blob.size > 10 * 1024 * 1024
+        ? 'Envoi de votre vidéo (compression automatique activée)...'
+        : 'Envoi du média vers NEXORA...',
+      'info'
+    );
     try {
       const { status, ok, isProxyRedirect, data } = await uploadMediaWithProgress(
         blob,
         contentType,
-        (pct) => setUploadProgress(Math.max(5, pct))
+        (pct) => setUploadProgress(Math.max(5, pct)),
+        { bucket: targetBucket }
       );
 
       if (isProxyRedirect) {
@@ -440,6 +460,34 @@ export function CreateView({
       }
 
       if (status === 401) {
+        // One silent session refresh retry before asking user to sign in
+        const refreshed = await ensureActiveSession(true);
+        if (refreshed.authenticated) {
+          const retryRes = await uploadMediaWithProgress(
+            blob,
+            contentType,
+            (pct) => setUploadProgress(Math.max(5, pct)),
+            { bucket: targetBucket }
+          );
+          if (retryRes.ok && retryRes.data?.url) {
+            lastUploadRef.current = null;
+            setUploadFailed(false);
+            setUploadProgress(100);
+            if (retryRes.data.mediaType === 'video') {
+              setUploadedVideoUrl(retryRes.data.url);
+              setThumbnailUrl(retryRes.data.thumbnailUrl);
+              setUploadedImage(undefined);
+              if (retryRes.data.durationSec) setDurationSec(retryRes.data.durationSec);
+              showStatus('Vidéo prête ! Ajustez le montage puis publiez.', 'success', 2600);
+            } else {
+              setUploadedImage(retryRes.data.url);
+              setThumbnailUrl(retryRes.data.url);
+              setUploadedVideoUrl(undefined);
+              showStatus('Photo prête à être publiée !', 'success', 2600);
+            }
+            return;
+          }
+        }
         setUploadFailed(true);
         showStatus('Session expirée : connectez-vous puis appuyez sur Réessayer.', 'error');
         onRequireAuth();
@@ -449,7 +497,7 @@ export function CreateView({
       if (status === 413) {
         setUploadFailed(false);
         lastUploadRef.current = null;
-        showStatus('Fichier trop volumineux (maximum 50 Mo).', 'error');
+        showStatus('Fichier trop volumineux (maximum 250 Mo pour une vidéo).', 'error');
         return;
       }
 
@@ -468,10 +516,37 @@ export function CreateView({
       if (data.mediaType === 'video') {
         setUploadedVideoUrl(data.url);
         setUploadedImage(undefined);
-        setMediaMeta((prev) => (prev ? { ...prev, sizeBytes: blob.size } : { width: 0, height: 0, duration: durationSec, sizeBytes: blob.size }));
+        if (data.durationSec && data.durationSec > 0) {
+          setDurationSec(data.durationSec);
+          setVideoDurationReal((prev) => prev || data.durationSec!);
+        }
+        if (data.thumbnailUrl) {
+          setThumbnailUrl(data.thumbnailUrl);
+        } else {
+          // Client-side JPEG fallback thumbnail uploaded to thumbnails bucket
+          void captureVideoThumbnailBlob(blob).then(async (thumbBlob) => {
+            if (!thumbBlob) return;
+            const thumbRes = await uploadMediaWithProgress(
+              thumbBlob,
+              'image/jpeg',
+              undefined,
+              { bucket: 'thumbnails' }
+            ).catch(() => null);
+            if (thumbRes?.ok && thumbRes.data?.url) {
+              setThumbnailUrl(thumbRes.data.url);
+            }
+          });
+        }
+        setMediaMeta((prev) => ({
+          width: data.width || prev?.width || 0,
+          height: data.height || prev?.height || 0,
+          duration: data.durationSec || prev?.duration || durationSec,
+          sizeBytes: blob.size,
+        }));
         showStatus('Vidéo prête ! Ajustez le montage puis publiez.', 'success', 2600);
       } else {
         setUploadedImage(data.url);
+        setThumbnailUrl(data.url);
         setUploadedVideoUrl(undefined);
         setMediaMeta((prev) => (prev ? { ...prev, sizeBytes: blob.size } : null));
         showStatus('Photo prête à être publiée !', 'success', 2600);
@@ -713,12 +788,18 @@ export function CreateView({
       showStatus('Ce fichier est vide. Choisissez une autre vidéo ou photo.', 'error');
       return;
     }
-    if (file.size > 48 * 1024 * 1024) {
-      showStatus('Fichier trop volumineux (maximum 48 Mo).', 'error');
+    const detectedMime = inferMediaMimeType(file);
+    const isVideo = detectedMime.startsWith('video/');
+    if (isVideo && file.size > 250 * 1024 * 1024) {
+      showStatus('Vidéo trop volumineuse (maximum 250 Mo).', 'error');
+      return;
+    }
+    if (!isVideo && file.size > 15 * 1024 * 1024) {
+      showStatus('Image trop volumineuse (maximum 15 Mo).', 'error');
       return;
     }
     stopCamera();
-    const detectedMime = inferMediaMimeType(file);
+    setThumbnailUrl(undefined);
     if (localPreviewVideo && localPreviewVideo.startsWith('blob:')) {
       URL.revokeObjectURL(localPreviewVideo);
       setLocalPreviewVideo(undefined);
@@ -871,15 +952,23 @@ export function CreateView({
         videoDurationReal > 0 && trimEnd > trimStart
           ? Math.max(1, Math.round(trimEnd - trimStart))
           : durationSec;
+      const extractedHashtags = Array.from(
+        new Set(
+          (`${title} ${finalDescription}`.match(/#[\p{L}\p{N}_]{2,40}/gu) || []).slice(0, 12)
+        )
+      );
       const result = await onPublish({
         mode,
+        title: title.trim() || undefined,
         description: finalDescription,
+        hashtags: extractedHashtags.length > 0 ? extractedHashtags : undefined,
         musicTitle:
           audioMix === 'original'
             ? 'Son original · NEXORA'
             : selectedSound,
         imageUrl: mode === 'TEXTE' || mode === 'CRÉER' ? undefined : uploadedImage,
         videoUrl: mode === 'TEXTE' || mode === 'CRÉER' ? undefined : uploadedVideoUrl,
+        thumbnailUrl: mode === 'TEXTE' || mode === 'CRÉER' ? undefined : thumbnailUrl,
         svgMarkup: mode === 'CRÉER' ? svgMarkup : undefined,
         textOverlay: textOverlay.trim() || undefined,
         filterCss: activeFilterCss,
@@ -2549,7 +2638,17 @@ export function CreateView({
               <div className="max-w-2xl w-full mx-auto lg:mx-0 space-y-5">
                 {/* Description + 9:16 Vertical Cover Thumbnail */}
                 <div className="flex items-start justify-between gap-4 pb-5 border-b border-neutral-100">
-                  <div className="flex-1 min-w-0">
+                  <div className="flex-1 min-w-0 space-y-2.5">
+                    {mode !== 'STORY' && (
+                      <input
+                        type="text"
+                        maxLength={120}
+                        value={title}
+                        onChange={(e) => setTitle(e.target.value)}
+                        placeholder="Titre de la vidéo (ex : Mon nouveau son)"
+                        className="w-full h-10 px-3 rounded-xl bg-neutral-100 text-[14px] font-semibold text-neutral-950 placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#FE2C55]"
+                      />
+                    )}
                     {mode === 'STORY' ? (
                       <textarea
                         rows={5}
@@ -2561,7 +2660,7 @@ export function CreateView({
                       />
                     ) : (
                       <textarea
-                        rows={5}
+                        rows={4}
                         maxLength={2200}
                         value={description}
                         onChange={(e) => setDescription(e.target.value)}
@@ -2569,7 +2668,7 @@ export function CreateView({
                         className="w-full resize-none bg-transparent text-[15px] leading-relaxed text-neutral-950 placeholder:text-neutral-400 focus:outline-none"
                       />
                     )}
-                    <div className="pt-2 flex items-center justify-between text-[11px] text-neutral-400 tabular-nums">
+                    <div className="pt-1 flex items-center justify-between text-[11px] text-neutral-400 tabular-nums">
                       <span>
                         {audioMix === 'original' ? 'Son original' : selectedSound}
                       </span>
@@ -2581,10 +2680,10 @@ export function CreateView({
 
                   {/* Exact 9:16 Vertical Thumbnail Preview + Cover Trigger */}
                   <div className="relative aspect-[9/16] w-[96px] sm:w-[112px] rounded-xl overflow-hidden bg-neutral-950 border border-neutral-200 shrink-0 shadow-xs">
-                    {coverFrameUrl ? (
+                    {coverFrameUrl || thumbnailUrl ? (
                       <img
-                        src={coverFrameUrl}
-                        alt="Couverture sélectionnée"
+                        src={coverFrameUrl || thumbnailUrl}
+                        alt="Vignette vidéo"
                         style={{ filter: activeFilterCss }}
                         className="w-full h-full object-cover"
                       />

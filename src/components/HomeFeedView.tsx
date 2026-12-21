@@ -1590,6 +1590,7 @@ export function HomeFeedView({
               const adaptedVideoSrc = buildAdaptiveMediaUrl(rawVideoSrc, effectiveQuality);
               const videoSrc = cachedSrcById[video.id] || adaptedVideoSrc;
               const posterSrc =
+                video.thumbnailUrl ||
                 buildAdaptiveMediaUrl(video.imageUrl, effectiveQuality) ||
                 buildAdaptiveMediaUrl(video.videoUrl, effectiveQuality, { poster: true });
               const isVideoReady = !!readyVideoIds[video.id];
@@ -2165,9 +2166,34 @@ export function HomeFeedView({
                       )}
                     </div>
 
+                    {video.title && (
+                      <h3 className="text-[15px] font-display font-bold text-white leading-tight drop-shadow-sm">
+                        {video.title}
+                      </h3>
+                    )}
+
                     <p className="text-sm text-white/95 leading-snug line-clamp-3">
                       {video.description}
                     </p>
+
+                    {video.hashtags && video.hashtags.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {video.hashtags.slice(0, 5).map((tag) => (
+                          <button
+                            key={tag}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSearchQuery(tag);
+                              setSearchOpen(true);
+                            }}
+                            className="text-[11px] font-semibold text-[#25F4EE] hover:underline cursor-pointer"
+                          >
+                            {tag}
+                          </button>
+                        ))}
+                      </div>
+                    )}
 
                     <div className="flex items-center gap-3 text-xs text-white/90">
                       <div className="flex items-center gap-1.5 overflow-hidden max-w-[190px]">

@@ -278,7 +278,7 @@ export function ProfileView({
             : rawType === 'image/x-png'
               ? 'image/png'
               : rawType || 'image/jpeg';
-        const res = await apiFetch('/api/media/upload', {
+        const res = await apiFetch('/api/media/upload?bucket=avatars', {
           method: 'POST',
           headers: { 'Content-Type': normalizedType },
           body: file,
