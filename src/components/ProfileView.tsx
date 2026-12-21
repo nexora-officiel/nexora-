@@ -227,11 +227,13 @@ export function ProfileView({
   );
   const friendsCountDisplay = people.filter((p) => p.isFriend).length;
 
-  const myVideos = videos.filter(
+  const allMyVideos = videos.filter(
     (v) =>
       v.authorHandle.toLowerCase() === profile.handle.toLowerCase() ||
       (profile.role === 'owner' && v.isOwner)
   );
+  const myVideos = allMyVideos.filter((v) => v.visibility !== 'private');
+  const myPrivateVideos = allMyVideos.filter((v) => v.visibility === 'private');
   const repostedVideos = videos.filter((v) => Boolean(v.isReposted));
   const savedVideos = videos.filter((v) => v.isBookmarked);
   const likedVideos = videos.filter((v) => v.isLiked);
@@ -397,12 +399,12 @@ export function ProfileView({
           <div className="flex items-center gap-0.5 shrink-0">
             <button
               type="button"
-              onClick={onOpenStudio}
-              aria-label="NEXORA Studio"
-              title="NEXORA Studio"
+              onClick={() => void handleShareProfile()}
+              aria-label="Partager le profil"
+              title="Partager le profil"
               className="w-9 h-9 flex items-center justify-center rounded-full hover:bg-neutral-100 transition-colors cursor-pointer"
             >
-              <Calendar className="w-[19px] h-[19px] text-neutral-950" strokeWidth={2} />
+              <Share2 className="w-[19px] h-[19px] text-neutral-950" strokeWidth={2} />
             </button>
             <button
               type="button"
@@ -503,7 +505,7 @@ export function ProfileView({
             <span className="font-display font-bold text-[18px] text-neutral-950 tabular-nums leading-tight">
               {formatStat(followersCountDisplay)}
             </span>
-            <span className="text-xs text-neutral-500 mt-0.5">Abonnés</span>
+            <span className="text-xs text-neutral-500 mt-0.5">Follower</span>
           </button>
 
           <div className="flex flex-col items-center px-2">
@@ -528,7 +530,7 @@ export function ProfileView({
             onClick={() => void handleShareProfile()}
             className="flex-1 h-10 px-4 rounded-lg bg-[#F1F1F2] hover:bg-neutral-200/90 text-neutral-950 text-[13.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors"
           >
-            Partager
+            Partager le profil
           </button>
           <button
             type="button"
@@ -724,13 +726,12 @@ export function ProfileView({
         </div>
       )}
 
-      {/* 5-icon Sub-navigation Tabs matching TikTok profile */}
+      {/* 4-icon Sub-navigation Tabs matching TikTok profile: Vidéos, Privées, Favoris, J'aime */}
       <div className="border-b border-neutral-200 bg-white sticky top-12 z-10">
-        <div className="max-w-4xl mx-auto grid grid-cols-5">
+        <div className="max-w-4xl mx-auto grid grid-cols-4">
           {[
             { id: 'videos' as ProfileSubTab, label: 'Vidéos', icon: Grid3X3 },
-            { id: 'drafts' as ProfileSubTab, label: 'Privées / Brouillons', icon: Lock },
-            { id: 'reposted' as ProfileSubTab, label: 'Rediffusions', icon: Repeat2 },
+            { id: 'drafts' as ProfileSubTab, label: 'Privées', icon: Lock },
             { id: 'saved' as ProfileSubTab, label: 'Favoris', icon: Bookmark },
             { id: 'liked' as ProfileSubTab, label: "J'aime", icon: Heart },
           ].map((tab) => {
@@ -758,12 +759,59 @@ export function ProfileView({
       {/* Content Grid — exact TikTok 3:4 tight grid */}
       <div className="max-w-4xl mx-auto p-0.5 sm:p-4">
         {subTab === 'drafts' ? (
-          drafts.length === 0 ? (
+          myPrivateVideos.length === 0 && drafts.length === 0 ? (
             <div className="py-16 text-center text-sm text-neutral-500">
-              Aucun brouillon enregistré.
+              Aucune vidéo privée ou brouillon enregistré.
             </div>
           ) : (
             <div className="grid grid-cols-3 gap-0.5 sm:gap-2">
+              {myPrivateVideos.map((vid) => {
+                const videoSrc = vid.videoUrl || vid.videoDataUrl;
+                return (
+                  <div
+                    key={vid.id}
+                    className="relative aspect-[3/4] bg-neutral-950 sm:rounded-lg overflow-hidden group"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onSelectVideo(vid.id)}
+                      className="w-full h-full cursor-pointer block"
+                    >
+                      {vid.imageUrl ? (
+                        <img
+                          src={buildAdaptiveMediaUrl(vid.imageUrl, 'low') || vid.imageUrl}
+                          alt={vid.description}
+                          loading="lazy"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : videoSrc ? (
+                        <video
+                          src={buildAdaptiveMediaUrl(videoSrc, 'low') || videoSrc}
+                          poster={buildAdaptiveMediaUrl(videoSrc, 'low', { poster: true })}
+                          muted
+                          preload="none"
+                          playsInline
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full bg-neutral-900 flex items-center justify-center p-2 text-white text-xs font-semibold text-center">
+                          {vid.description}
+                        </div>
+                      )}
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/25" />
+                      <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-bold text-white inline-flex items-center gap-1">
+                        <Lock className="w-2.5 h-2.5" />
+                        Privée
+                      </span>
+                      <div className="absolute bottom-1.5 left-2 flex items-center gap-1 text-white text-[12px] font-semibold tabular-nums drop-shadow">
+                        <Play className="w-3.5 h-3.5 fill-white" />
+                        <span>{formatViews(vid.viewsCount)}</span>
+                      </div>
+                    </button>
+                  </div>
+                );
+              })}
               {drafts.map((draft) => (
                 <div
                   key={draft.id}

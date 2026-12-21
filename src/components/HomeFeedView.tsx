@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   Ban,
   BarChart3,
   Bookmark,
@@ -14,6 +15,7 @@ import {
   Eye,
   EyeOff,
   Flag,
+  Forward,
   Gamepad2,
   Gauge,
   Gift,
@@ -31,6 +33,7 @@ import {
   Send,
   Share2,
   Sparkles,
+  Star,
   Trash2,
   UserCheck,
   UserMinus,
@@ -119,7 +122,7 @@ interface HomeFeedViewProps {
 const TOP_TABS: HomeFeedTab[] = [
   'LIVE',
   'Communauté',
-  'Explorer',
+  'Paris',
   'Suivis',
   'Pour toi',
 ];
@@ -227,7 +230,8 @@ export function HomeFeedView({
   );
   const [commentInput, setCommentInput] = useState('');
   const [pausedIds, setPausedIds] = useState<Record<string, boolean>>({});
-  const [mutedVideos, setMutedVideos] = useState(true);
+  const [mutedVideos, setMutedVideos] = useState(false);
+  const [gridFullscreen, setGridFullscreen] = useState(false);
   const [bufferingIds, setBufferingIds] = useState<Record<string, boolean>>({});
   const [readyVideoIds, setReadyVideoIds] = useState<Record<string, boolean>>({});
   const [cachedSrcById, setCachedSrcById] = useState<Record<string, string>>({});
@@ -286,6 +290,7 @@ export function HomeFeedView({
   const [busyAction, setBusyAction] = useState(false);
   const lastTimeUpdateRef = useRef<Record<string, { ts: number; pct: number }>>({});
 
+  useBackHandler(gridFullscreen, () => setGridFullscreen(false));
   useBackHandler(Boolean(commentDrawerVideoId), () => setCommentDrawerVideoId(null));
   useBackHandler(Boolean(longPressVideo), () => setLongPressVideo(null));
   useBackHandler(Boolean(shareModalVideo), () => setShareModalVideo(null));
@@ -329,11 +334,30 @@ export function HomeFeedView({
           .filter((p) => p.isFollowing || p.isFriend)
           .map((p) => p.handle.toLowerCase())
       );
-      list = list.filter(
+      const matched = list.filter(
         (v) =>
           v.categories.includes('Communauté') ||
           communityHandles.has(v.authorHandle.toLowerCase())
       );
+      list = matched.length > 0 ? matched : list;
+    } else if (activeFeedTab === 'Paris' || activeFeedTab === 'Explorer') {
+      // Show Paris-tagged/located videos first while keeping all public videos visible in the grid
+      const parisFirst = [...list].sort((a, b) => {
+        const aParis =
+          a.categories.includes('Paris') ||
+          (a.locationLabel || '').toLowerCase().includes('paris') ||
+          a.description.toLowerCase().includes('paris')
+            ? 1
+            : 0;
+        const bParis =
+          b.categories.includes('Paris') ||
+          (b.locationLabel || '').toLowerCase().includes('paris') ||
+          b.description.toLowerCase().includes('paris')
+            ? 1
+            : 0;
+        return bParis - aParis;
+      });
+      list = parisFirst;
     }
 
     const q = searchQuery.trim().toLowerCase();
@@ -430,6 +454,13 @@ export function HomeFeedView({
   );
   const canPlayActiveFeed = isDocumentVisible && !hasBlockingSheet;
 
+  const isGridMode =
+    mode === 'home' &&
+    (activeFeedTab === 'Paris' ||
+      activeFeedTab === 'Explorer' ||
+      activeFeedTab === 'Communauté') &&
+    !gridFullscreen;
+
   // Enforce immediate stop of every off-screen or non-visible video element (and its blurred backdrop)
   useEffect(() => {
     const activeId = currentVideo?.id;
@@ -437,6 +468,7 @@ export function HomeFeedView({
       if (!el) continue;
       const ambientEl = ambientVideoRefs.current[id];
       const shouldPlay =
+        !isGridMode &&
         id === activeId &&
         canPlayActiveFeed &&
         !pausedIds[id] &&
@@ -445,11 +477,32 @@ export function HomeFeedView({
         if (!el.paused) el.pause();
         if (ambientEl && !ambientEl.paused) ambientEl.pause();
       } else {
-        if (el.paused) el.play().catch(() => {});
+        if (el.paused) {
+          el.play().catch((err) => {
+            // Browser blocked unmuted autoplay before first gesture: retry muted seamlessly
+            if (err?.name === 'NotAllowedError' && !el.muted) {
+              el.muted = true;
+              setMutedVideos(true);
+              el.play().catch(() => {});
+            }
+          });
+        }
         if (ambientEl && ambientEl.paused) ambientEl.play().catch(() => {});
       }
     }
-  }, [currentVideo?.id, canPlayActiveFeed, pausedIds, autoPlayVideos]);
+  }, [currentVideo?.id, canPlayActiveFeed, pausedIds, autoPlayVideos, isGridMode]);
+
+  // Turn sound ON automatically after the user's first interaction if autoplay was initially muted
+  useEffect(() => {
+    if (!mutedVideos) return;
+    const enableSound = () => {
+      setMutedVideos(false);
+    };
+    window.addEventListener('touchstart', enableSound, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('touchstart', enableSound);
+    };
+  }, [mutedVideos]);
 
   // Real IntersectionObserver: tracks slide visibility accurately and stops videos leaving viewport
   useEffect(() => {
@@ -490,7 +543,7 @@ export function HomeFeedView({
     slides.forEach((s) => observer.observe(s));
 
     return () => observer.disconnect();
-  }, [filteredVideos, mode, friendsSubView]);
+  }, [filteredVideos, mode, friendsSubView, isGridMode]);
 
   // Resolve cached Blob URL for active & next video (0 mobile bytes on repeat views)
   useEffect(() => {
@@ -869,9 +922,15 @@ export function HomeFeedView({
     <div className="relative w-full h-[calc(100dvh-60px)] lg:h-dvh bg-black text-white flex overflow-hidden">
       {/* Main Vertical Snap-Scroll Video Viewport */}
       <div className="relative flex-1 h-full flex items-center justify-center bg-black lg:py-3">
-        {/* Top Overlay Bar: [TV LIVE]  Communauté  Explorer  Suivis  Pour toi  [Loupe] */}
+        {/* Top Overlay Bar: [LIVE]  Communauté  Paris  Suivis  Pour toi  [Loupe] */}
         {!clearDisplayMode && (
-        <header className="absolute top-0 left-0 right-0 z-30 bg-gradient-to-b from-black/70 via-black/25 to-transparent pt-[max(0.75rem,env(safe-area-inset-top))] pb-5 px-3 sm:px-5">
+        <header
+          className={`absolute top-0 left-0 right-0 z-30 pt-[max(0.75rem,env(safe-area-inset-top))] px-3 sm:px-5 ${
+            isGridMode
+              ? 'bg-black/95 backdrop-blur-md pb-3 border-b border-white/10'
+              : 'bg-gradient-to-b from-black/70 via-black/25 to-transparent pb-5'
+          }`}
+        >
           <div className="max-w-lg mx-auto flex items-center justify-between gap-2">
             {mode === 'friends' ? (
               <div className="flex-1 flex items-center justify-center gap-2">
@@ -904,18 +963,33 @@ export function HomeFeedView({
                   )}
                 </button>
               </div>
+            ) : gridFullscreen ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setGridFullscreen(false)}
+                  aria-label="Retour à la grille"
+                  className="w-9 h-9 rounded-full bg-black/50 backdrop-blur-sm flex items-center justify-center text-white shrink-0 cursor-pointer active:scale-95 transition-transform"
+                >
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
+                <span className="flex-1 text-center font-display font-bold text-sm text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.65)]">
+                  {activeFeedTab === 'Explorer' ? 'Paris' : activeFeedTab}
+                </span>
+              </>
             ) : (
               <>
                 {/* Left TikTok-style LIVE Icon */}
                 <button
                   type="button"
                   onClick={() => {
+                    setGridFullscreen(false);
                     onChangeFeedTab('LIVE');
                     setActiveIndex(0);
                     scrollContainerRef.current?.scrollTo({ top: 0 });
                   }}
                   aria-label="Directs LIVE"
-                  className={`relative min-w-[40px] min-h-[38px] flex items-center justify-center shrink-0 cursor-pointer transition-transform active:scale-95 ${
+                  className={`relative min-w-[38px] min-h-[38px] flex items-center justify-center shrink-0 cursor-pointer transition-transform active:scale-95 ${
                     activeFeedTab === 'LIVE' ? 'text-[#FE2C55]' : 'text-white'
                   }`}
                 >
@@ -935,20 +1009,23 @@ export function HomeFeedView({
                   )}
                 </button>
 
-                {/* Center minimal text tabs */}
-                <div className="flex-1 flex items-center justify-center gap-3.5 sm:gap-5 overflow-x-auto no-scrollbar">
+                {/* Center minimal text tabs: Communauté  Paris  Suivis  Pour toi */}
+                <div className="flex-1 flex items-center justify-center gap-3 sm:gap-5 overflow-x-auto no-scrollbar">
                   {TOP_TABS.filter((t) => t !== 'LIVE').map((tab) => {
-                    const isActive = activeFeedTab === tab;
+                    const isActive =
+                      activeFeedTab === tab ||
+                      (tab === 'Paris' && activeFeedTab === 'Explorer');
                     return (
                       <button
                         key={tab}
                         type="button"
                         onClick={() => {
+                          setGridFullscreen(false);
                           onChangeFeedTab(tab);
                           setActiveIndex(0);
                           scrollContainerRef.current?.scrollTo({ top: 0 });
                         }}
-                        className={`relative py-2 text-[13.5px] sm:text-[15px] whitespace-nowrap shrink-0 transition-colors cursor-pointer drop-shadow-[0_1px_3px_rgba(0,0,0,0.65)] ${
+                        className={`relative py-2 text-[13px] sm:text-[15px] whitespace-nowrap shrink-0 transition-colors cursor-pointer drop-shadow-[0_1px_3px_rgba(0,0,0,0.65)] ${
                           isActive
                             ? 'text-white font-bold'
                             : 'text-white/75 font-semibold hover:text-white'
@@ -1103,56 +1180,7 @@ export function HomeFeedView({
             </div>
           )}
 
-          {/* TikTok-Style Communauté Strip when on Communauté tab */}
-          {activeFeedTab === 'Communauté' && mode === 'home' && people.length > 0 && (
-            <div className="max-w-lg mx-auto mt-2 flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-              {people
-                .filter((p) => !blockedSet.has(p.handle.toLowerCase()))
-                .slice(0, 8)
-                .map((person) => (
-                  <div
-                    key={person.handle}
-                    className="h-9 pl-1.5 pr-2.5 rounded-xl bg-black/75 border border-white/15 text-xs text-white inline-flex items-center gap-2 shrink-0"
-                  >
-                    <div className="w-6 h-6 rounded-full overflow-hidden bg-neutral-800 flex items-center justify-center shrink-0">
-                      {person.avatarUrl ? (
-                        <img
-                          src={person.avatarUrl}
-                          alt={person.displayName}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <span className="text-[10px] font-bold">
-                          {person.displayName.slice(0, 2).toUpperCase()}
-                        </span>
-                      )}
-                    </div>
-                    <span className="font-semibold max-w-[88px] truncate">
-                      {person.displayName}
-                    </span>
-                    {onToggleFollowHandle && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onToggleFollowHandle(person.handle, !person.isFollowing)
-                        }
-                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer ${
-                          person.isFollowing
-                            ? 'bg-white/15 text-white'
-                            : 'bg-[#FE2C55] text-white'
-                        }`}
-                      >
-                        {person.isFollowing
-                          ? 'Suivi'
-                          : person.isFollower
-                            ? 'Retour'
-                            : 'Suivre'}
-                      </button>
-                    )}
-                  </div>
-                ))}
-            </div>
-          )}
+          {/* Hide extra Communauté pill strip inside 2-column grid to match clean TikTok layout */}
         </header>
         )}
 
@@ -1483,6 +1511,133 @@ export function HomeFeedView({
                   </div>
                 </div>
               ))
+            )}
+          </div>
+        ) : isGridMode ? (
+          /* Paris & Communauté — TikTok 2-Column Video Grid (tapping opens fullscreen player) */
+          <div className="w-full max-w-2xl h-full overflow-y-auto pt-[calc(max(0.75rem,env(safe-area-inset-top))+56px)] pb-6 px-2 bg-black">
+            {filteredVideos.length === 0 ? (
+              <div className="py-20 text-center space-y-3">
+                <p className="font-display font-bold text-base text-white">
+                  Aucune vidéo dans {activeFeedTab === 'Explorer' ? 'Paris' : activeFeedTab}
+                </p>
+                <p className="text-xs text-white/60">
+                  Publiez une vidéo pour apparaître ici.
+                </p>
+                {onOpenCreate && (
+                  <button
+                    type="button"
+                    onClick={onOpenCreate}
+                    className="px-5 py-2.5 rounded-xl bg-[#FE2C55] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Publier</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
+                {filteredVideos.map((vid, idx) => {
+                  const rawVidSrc = vid.videoUrl || vid.videoDataUrl;
+                  const thumbSrc =
+                    vid.thumbnailUrl ||
+                    buildAdaptiveMediaUrl(vid.imageUrl, 'medium') ||
+                    buildAdaptiveMediaUrl(vid.videoUrl, 'medium', { poster: true });
+                  return (
+                    <div
+                      key={vid.id}
+                      onClick={() => {
+                        setActiveIndex(idx);
+                        setGridFullscreen(true);
+                        window.setTimeout(() => {
+                          const el = scrollContainerRef.current;
+                          if (el && el.clientHeight > 0) {
+                            el.scrollTo({ top: idx * el.clientHeight });
+                          }
+                        }, 40);
+                      }}
+                      className="relative aspect-[3/4] rounded-lg overflow-hidden bg-neutral-900 cursor-pointer group"
+                    >
+                      {thumbSrc ? (
+                        <img
+                          src={thumbSrc}
+                          alt={vid.title || vid.description}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+                        />
+                      ) : rawVidSrc ? (
+                        <video
+                          src={buildAdaptiveMediaUrl(rawVidSrc, 'low') || rawVidSrc}
+                          muted
+                          playsInline
+                          preload="metadata"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full bg-gradient-to-br from-neutral-800 to-[#FE2C55]/30 flex items-center justify-center p-3 text-white text-xs font-bold text-center">
+                          {vid.title || vid.textOverlay || vid.description}
+                        </div>
+                      )}
+
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/10 to-transparent pointer-events-none" />
+
+                      {vid.isLive && (
+                        <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-[#FE2C55] text-white text-[10px] font-bold">
+                          LIVE
+                        </span>
+                      )}
+
+                      <div className="absolute inset-x-0 bottom-0 p-2.5 space-y-1.5">
+                        <p className="text-[12.5px] font-semibold text-white leading-snug line-clamp-2 drop-shadow">
+                          {vid.title || vid.description}
+                        </p>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <div className="w-5 h-5 rounded-full overflow-hidden bg-black border border-white/40 flex items-center justify-center shrink-0">
+                              {vid.authorAvatar ? (
+                                <img
+                                  src={vid.authorAvatar}
+                                  alt={vid.authorName}
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <span className="text-[8px] font-bold text-white">
+                                  {vid.authorName.slice(0, 2).toUpperCase()}
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[11px] font-medium text-white/90 truncate">
+                              {vid.authorName}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onToggleLike(vid.id);
+                            }}
+                            aria-label="J'aime"
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-white/95 shrink-0 cursor-pointer active:scale-90 transition-transform"
+                          >
+                            <Heart
+                              className={`w-3.5 h-3.5 ${
+                                vid.isLiked
+                                  ? 'text-[#FE2C55] fill-[#FE2C55]'
+                                  : 'text-white/90'
+                              }`}
+                            />
+                            <span className="tabular-nums">
+                              {formatCompactCount(vid.likesCount)}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </div>
         ) : (
@@ -2112,13 +2267,14 @@ export function HomeFeedView({
                       </span>
                     </button>
 
-                    {/* 4. Enregistrer (Favori) */}
+                    {/* 4. Favoris (Étoile TikTok) */}
                     <button
                       type="button"
                       onClick={() => onToggleBookmark(video.id)}
+                      aria-label="Favoris"
                       className="min-w-[44px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
                     >
-                      <Bookmark
+                      <Star
                         className={`w-8 h-8 drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)] ${
                           video.isBookmarked
                             ? 'text-amber-400 fill-amber-400'
@@ -2130,34 +2286,22 @@ export function HomeFeedView({
                       </span>
                     </button>
 
-                    {/* 5. Partage enrichi TikTok */}
+                    {/* 5. Flèche partager */}
                     <button
                       type="button"
                       onClick={() => setShareModalVideo(video)}
+                      aria-label="Partager"
                       className="min-w-[44px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
                     >
-                      <Share2 className="w-7 h-7 text-white fill-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]" />
+                      <Forward className="w-8 h-8 text-white fill-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]" />
                       <span className="text-[11px] font-semibold font-mono-num drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]">
                         {formatCompactCount(video.sharesCount)}
                       </span>
                     </button>
 
-                    {/* 6. Options / Télécharger */}
-                    <button
-                      type="button"
-                      onClick={() => setLongPressVideo(video)}
-                      aria-label="Options & Télécharger cette vidéo"
-                      className="min-w-[44px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
-                    >
-                      <Download className="w-6 h-6 text-[#25F4EE] drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]" />
-                      <span className="text-[10px] font-semibold drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]">
-                        Téléch.
-                      </span>
-                    </button>
-
                     {/* Disque musical animé */}
                     <div
-                      className={`w-10 h-10 rounded-full border-[6px] border-neutral-900 bg-neutral-800 overflow-hidden flex items-center justify-center shadow-lg ${
+                      className={`mt-1 w-10 h-10 rounded-full border-[6px] border-neutral-900 bg-neutral-800 overflow-hidden flex items-center justify-center shadow-lg ${
                         isPaused ? '' : 'animate-spin-slow'
                       }`}
                     >
@@ -2174,23 +2318,24 @@ export function HomeFeedView({
                   </div>
                   )}
 
-                  {/* BOTTOM-LEFT OVERLAY: Nom, Description, Musique, Vues, Badges Duo/Effet */}
+                  {/* BOTTOM-LEFT OVERLAY: @utilisateur, Description, Hashtags, Musique */}
                   {!clearDisplayMode && (
                   <div className="absolute left-3.5 right-16 bottom-4 z-20 space-y-1.5 pointer-events-auto">
                     <div className="flex items-center gap-2 flex-wrap">
                       <button
                         type="button"
                         onClick={onOpenProfile}
-                        className="font-display font-bold text-base text-white hover:underline cursor-pointer inline-flex items-center gap-1.5"
+                        className="font-display font-bold text-[15px] text-white hover:underline cursor-pointer inline-flex items-center gap-1"
                       >
-                        <span>{video.authorName}</span>
+                        <span>
+                          {video.authorHandle.startsWith('@')
+                            ? video.authorHandle
+                            : `@${video.authorHandle}`}
+                        </span>
                         {(video.authorVerified || video.isOwner) && (
-                          <VerifiedBadge size={15} />
+                          <VerifiedBadge size={14} />
                         )}
                       </button>
-                      <span className="text-xs text-white/75">
-                        {video.authorHandle}
-                      </span>
                       {video.authorHandle.toLowerCase() !==
                         currentUserHandle.toLowerCase() && (
                         <button

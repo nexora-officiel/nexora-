@@ -66,8 +66,17 @@ export function MessagesView({
   const [panelTab, setPanelTab] = useState<MessagesPanelTab>('chats');
   const unreadNotifCount = notifications.filter((n) => !n.read).length;
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
   const [draftMsg, setDraftMsg] = useState('');
+
+  const formatLastMessagePreview = (text: string) => {
+    if (!text) return '';
+    if (text.includes('/?video=') || text.toLowerCase().includes('regarde cette vidéo')) {
+      return 'a partagé une vidéo';
+    }
+    return text;
+  };
 
   useBackHandler(Boolean(selectedThreadId), () => setSelectedThreadId(null));
 
@@ -279,7 +288,7 @@ export function MessagesView({
     <div className="min-h-[calc(100dvh-64px)] bg-white text-neutral-950 pb-20 flex flex-col">
       <header className="sticky top-0 z-20 bg-white border-b border-neutral-200">
         <div className="max-w-5xl mx-auto h-14 px-4 flex items-center justify-between">
-          <div className="w-20" />
+          <div className="w-10" />
           <h1 className="font-display font-bold text-base">
             Messages{' '}
             {unreadTotal > 0 && (
@@ -292,16 +301,12 @@ export function MessagesView({
             type="button"
             onClick={() => {
               setSelectedThreadId(null);
-              setPanelTab((prev) => (prev === 'friends' ? 'chats' : 'friends'));
+              setSearchOpen((v) => !v);
             }}
-            className={`h-8 px-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
-              panelTab === 'friends'
-                ? 'bg-[#FE2C55] text-white'
-                : 'bg-neutral-100 hover:bg-neutral-200 text-neutral-900'
-            }`}
+            aria-label="Rechercher une conversation"
+            className="w-10 h-10 rounded-full hover:bg-neutral-100 flex items-center justify-center text-neutral-900 cursor-pointer"
           >
-            <Users className="w-3.5 h-3.5" />
-            <span>Amis ({friendsList.length})</span>
+            <Search className="w-5 h-5" />
           </button>
         </div>
 
@@ -426,20 +431,23 @@ export function MessagesView({
               </button>
             </div>
 
-            <div className="relative">
-              <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={
-                  panelTab === 'chats'
-                    ? 'Rechercher une discussion...'
-                    : 'Rechercher un ami ou @identifiant...'
-                }
-                className="w-full h-9 pl-9 pr-3 rounded-xl bg-neutral-100 text-xs focus:outline-none focus:ring-2 focus:ring-[#FE2C55]"
-              />
-            </div>
+            {(searchOpen || searchQuery.trim().length > 0) && (
+              <div className="relative">
+                <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  autoFocus
+                  placeholder={
+                    panelTab === 'chats'
+                      ? 'Rechercher une discussion...'
+                      : 'Rechercher un ami ou @identifiant...'
+                  }
+                  className="w-full h-9 pl-9 pr-3 rounded-xl bg-neutral-100 text-xs focus:outline-none focus:ring-2 focus:ring-[#FE2C55]"
+                />
+              </div>
+            )}
           </div>
 
           {panelTab === 'chats' && (
@@ -548,7 +556,7 @@ export function MessagesView({
                           </span>
                         </div>
                         <p className="text-xs text-neutral-500 truncate mt-0.5">
-                          {thread.lastMessage}
+                          {formatLastMessagePreview(thread.lastMessage)}
                         </p>
                       </div>
 
@@ -782,7 +790,24 @@ export function MessagesView({
                             : 'bg-white border border-neutral-200 text-neutral-900 rounded-bl-sm'
                         }`}
                       >
-                        <p>{msg.text}</p>
+                        {(() => {
+                          const match = /video=([^&\s]+)/.exec(msg.text);
+                          if (match?.[1] && onOpenNotificationVideo) {
+                            const vidId = decodeURIComponent(match[1]);
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => onOpenNotificationVideo(vidId)}
+                                className={`text-left font-semibold underline cursor-pointer ${
+                                  msg.sender === 'me' ? 'text-white' : 'text-[#FE2C55]'
+                                }`}
+                              >
+                                Vidéo partagée · Toucher pour regarder
+                              </button>
+                            );
+                          }
+                          return <p>{msg.text}</p>;
+                        })()}
                         <span
                           className={`block text-[10px] mt-1 ${
                             msg.sender === 'me'

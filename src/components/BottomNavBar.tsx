@@ -41,10 +41,10 @@ export function BottomNavBar({
   return (
     <nav
       aria-label="Navigation principale"
-      className={`fixed bottom-0 left-0 right-0 z-40 border-t backdrop-blur-xl pb-[env(safe-area-inset-bottom)] transition-colors lg:hidden ${
+      className={`fixed bottom-0 left-0 right-0 z-40 border-t pb-[env(safe-area-inset-bottom)] transition-colors lg:hidden ${
         isDarkTheme
-          ? 'bg-black/90 border-white/10 text-white'
-          : 'bg-white/95 border-neutral-200/80 text-neutral-950'
+          ? 'bg-black border-white/10 text-white'
+          : 'bg-white border-neutral-200/80 text-neutral-950'
       }`}
     >
       <div className="max-w-xl mx-auto h-15 px-1.5 grid grid-cols-5 items-center">
@@ -99,11 +99,7 @@ export function BottomNavBar({
             >
               <span className="absolute left-0 w-[38px] h-[30px] rounded-[9px] bg-[#25F4EE]" />
               <span className="absolute right-0 w-[38px] h-[30px] rounded-[9px] bg-[#FE2C55]" />
-              <span
-                className={`relative z-10 w-[38px] h-[30px] rounded-[9px] flex items-center justify-center shadow-sm ${
-                  isDarkTheme ? 'bg-white text-black' : 'bg-neutral-950 text-white'
-                }`}
-              >
+              <span className="relative z-10 w-[38px] h-[30px] rounded-[9px] bg-white text-black flex items-center justify-center shadow-sm">
                 <Plus className="w-[19px] h-[19px]" strokeWidth={2.8} />
               </span>
             </button>

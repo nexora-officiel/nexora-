@@ -162,7 +162,7 @@ const CAMERA_SUB_STRIP: Array<{
   mode: CreateMode;
   sec?: number;
 }> = [
-  { id: '10m', label: '10 min', mode: 'CAMÉRA', sec: 600 },
+  { id: '3m', label: '3 min', mode: 'CAMÉRA', sec: 180 },
   { id: '60s', label: '60 s', mode: 'CAMÉRA', sec: 60 },
   { id: '15s', label: '15 s', mode: 'CAMÉRA', sec: 15 },
   { id: 'photo', label: 'PHOTO', mode: 'PHOTO' },
@@ -2744,7 +2744,7 @@ export function CreateView({
                 <button
                   type="button"
                   onClick={() => setSoundPickerOpen(true)}
-                  className="pointer-events-auto h-10 px-4 rounded-full bg-black/45 hover:bg-black/60 backdrop-blur-md text-white text-[14px] font-semibold inline-flex items-center gap-2 max-w-[215px] shadow-sm cursor-pointer"
+                  className="pointer-events-auto h-10 px-4 rounded-full bg-black/75 hover:bg-black/90 backdrop-blur-md text-white text-[14px] font-semibold inline-flex items-center gap-2 max-w-[215px] shadow-md cursor-pointer"
                 >
                   <Music className="w-3.5 h-3.5 text-white shrink-0" strokeWidth={2.4} />
                   <span className="truncate">
@@ -2857,17 +2857,31 @@ export function CreateView({
                       </button>
 
                       {moreToolsOpen && (
-                        <>
+                        <div className="flex flex-col items-end gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setBeautyEnabled((v) => !v)}
+                            className={`shrink-0 h-8 px-2.5 rounded-full backdrop-blur-md border text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                              beautyEnabled
+                                ? 'bg-[#25F4EE]/20 border-[#25F4EE]/60 text-[#25F4EE]'
+                                : 'bg-black/70 border-white/15 text-white'
+                            }`}
+                          >
+                            <span>Retouche</span>
+                            <Sparkles className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
+                          </button>
+
                           <button
                             type="button"
                             onClick={() => setTeleprompterOpen((v) => !v)}
-                            aria-label="Téléprompteur"
-                            title="Téléprompteur"
-                            className={`shrink-0 w-9 h-9 flex items-center justify-center drop-shadow-[0_1px_5px_rgba(0,0,0,0.7)] cursor-pointer ${
-                              teleprompterOpen ? 'text-[#25F4EE]' : 'text-white'
+                            className={`shrink-0 h-8 px-2.5 rounded-full backdrop-blur-md border text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                              teleprompterOpen
+                                ? 'bg-[#25F4EE]/20 border-[#25F4EE]/60 text-[#25F4EE]'
+                                : 'bg-black/70 border-white/15 text-white'
                             }`}
                           >
-                            <AlignLeft className="w-[22px] h-[22px]" strokeWidth={2} />
+                            <span>Téléprompteur</span>
+                            <AlignLeft className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
                           </button>
 
                           <button
@@ -2877,13 +2891,14 @@ export function CreateView({
                               setFiltersTrayOpen(false);
                               setEffectsTrayOpen(false);
                             }}
-                            aria-label="Stickers"
-                            title="Stickers"
-                            className={`shrink-0 w-9 h-9 flex items-center justify-center drop-shadow-[0_1px_5px_rgba(0,0,0,0.7)] cursor-pointer ${
-                              selectedStickers.length > 0 ? 'text-amber-300' : 'text-white'
+                            className={`shrink-0 h-8 px-2.5 rounded-full backdrop-blur-md border text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                              selectedStickers.length > 0
+                                ? 'bg-amber-400/20 border-amber-300/60 text-amber-300'
+                                : 'bg-black/70 border-white/15 text-white'
                             }`}
                           >
-                            <Smile className="w-[22px] h-[22px]" strokeWidth={2} />
+                            <span>Stickers</span>
+                            <Smile className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
                           </button>
 
                           <button
@@ -2893,13 +2908,14 @@ export function CreateView({
                               setEffectsTrayOpen(false);
                               setStickersTrayOpen(false);
                             }}
-                            aria-label="Filtres"
-                            title="Filtres"
-                            className={`shrink-0 w-9 h-9 flex items-center justify-center drop-shadow-[0_1px_5px_rgba(0,0,0,0.7)] cursor-pointer ${
-                              selectedFilterId !== 'none' ? 'text-[#25F4EE]' : 'text-white'
+                            className={`shrink-0 h-8 px-2.5 rounded-full backdrop-blur-md border text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                              selectedFilterId !== 'none'
+                                ? 'bg-[#25F4EE]/20 border-[#25F4EE]/60 text-[#25F4EE]'
+                                : 'bg-black/70 border-white/15 text-white'
                             }`}
                           >
-                            <SlidersHorizontal className="w-[21px] h-[21px]" strokeWidth={2} />
+                            <span>Filtres</span>
+                            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
                           </button>
 
                           <button
@@ -2908,35 +2924,34 @@ export function CreateView({
                               const idx = SPEEDS.indexOf(playbackSpeed);
                               setPlaybackSpeed(SPEEDS[(idx + 1) % SPEEDS.length]);
                             }}
-                            aria-label="Vitesse"
-                            title="Vitesse"
-                            className="shrink-0 w-9 h-9 flex items-center justify-center text-white text-[11px] font-bold tabular-nums drop-shadow-[0_1px_5px_rgba(0,0,0,0.7)] cursor-pointer"
+                            className="shrink-0 h-8 px-2.5 rounded-full bg-black/70 backdrop-blur-md border border-white/15 text-white text-[11px] font-semibold tabular-nums inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                           >
-                            {playbackSpeed}×
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => setDraftsDrawerOpen(true)}
-                            aria-label="Brouillons"
-                            title="Brouillons"
-                            className="shrink-0 w-9 h-9 flex items-center justify-center text-white drop-shadow-[0_1px_5px_rgba(0,0,0,0.7)] cursor-pointer"
-                          >
-                            <FileArchive className="w-[21px] h-[21px]" strokeWidth={2} />
+                            <span>Vitesse</span>
+                            <span>{playbackSpeed}×</span>
                           </button>
 
                           <button
                             type="button"
                             onClick={() => setMode(mode === 'MODÈLES' ? 'CAMÉRA' : 'MODÈLES')}
-                            aria-label="Modèles"
-                            title="Modèles"
-                            className={`shrink-0 w-9 h-9 flex items-center justify-center drop-shadow-[0_1px_5px_rgba(0,0,0,0.7)] cursor-pointer ${
-                              mode === 'MODÈLES' ? 'text-[#25F4EE]' : 'text-white'
+                            className={`shrink-0 h-8 px-2.5 rounded-full backdrop-blur-md border text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                              mode === 'MODÈLES'
+                                ? 'bg-[#25F4EE]/20 border-[#25F4EE]/60 text-[#25F4EE]'
+                                : 'bg-black/70 border-white/15 text-white'
                             }`}
                           >
-                            <LayoutTemplate className="w-[21px] h-[21px]" strokeWidth={2} />
+                            <span>Modèles</span>
+                            <LayoutTemplate className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
                           </button>
-                        </>
+
+                          <button
+                            type="button"
+                            onClick={() => setDraftsDrawerOpen(true)}
+                            className="shrink-0 h-8 px-2.5 rounded-full bg-black/70 backdrop-blur-md border border-white/15 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                          >
+                            <span>Brouillons</span>
+                            <FileArchive className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
+                          </button>
+                        </div>
                       )}
 
                       <button
@@ -3184,7 +3199,7 @@ export function CreateView({
                     </button>
 
                     {/* Right slot: Circular Face Effects carousel matching TikTok */}
-                    <div className="flex items-center justify-start pl-3 overflow-hidden">
+                    <div className="flex flex-col items-start gap-1 pl-3 overflow-hidden">
                       {isRecording ? (
                         <button
                           type="button"
@@ -3211,34 +3226,47 @@ export function CreateView({
                           Suivant
                         </button>
                       ) : (
-                        <div className="flex items-center gap-3 overflow-x-auto no-scrollbar pr-1">
-                          {QUICK_EFFECT_CIRCLES.slice(1).map((fx) => (
-                            <button
-                              key={fx.id}
-                              type="button"
-                              onClick={() => {
-                                setSelectedEffectId(fx.id);
-                                if (fx.filterId) {
-                                  setSelectedFilterId(fx.filterId);
-                                  setFilterIntensity(75);
-                                }
-                              }}
-                              aria-label={`Effet ${fx.label}`}
-                              title={fx.label}
-                              className="relative w-12 h-12 rounded-full overflow-hidden shrink-0 border-2 border-white/80 cursor-pointer transition-transform active:scale-90 shadow-md"
-                            >
-                              <img
-                                src={currentUserAvatar || fx.image}
-                                alt={fx.label}
-                                style={{
-                                  objectPosition: currentUserAvatar ? '50% 30%' : fx.objectPos,
-                                  filter: fx.css || undefined,
+                        <>
+                          <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar pr-1">
+                            {QUICK_EFFECT_CIRCLES.slice(1).map((fx) => (
+                              <button
+                                key={fx.id}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedEffectId(fx.id);
+                                  if (fx.filterId) {
+                                    setSelectedFilterId(fx.filterId);
+                                    setFilterIntensity(75);
+                                  }
                                 }}
-                                className="w-full h-full object-cover"
-                              />
-                            </button>
-                          ))}
-                        </div>
+                                aria-label={`Effet ${fx.label}`}
+                                title={fx.label}
+                                className="relative w-11 h-11 rounded-full overflow-hidden shrink-0 border-2 border-white/80 cursor-pointer transition-transform active:scale-90 shadow-md"
+                              >
+                                <img
+                                  src={currentUserAvatar || fx.image}
+                                  alt={fx.label}
+                                  style={{
+                                    objectPosition: currentUserAvatar ? '50% 30%' : fx.objectPos,
+                                    filter: fx.css || undefined,
+                                  }}
+                                  className="w-full h-full object-cover"
+                                />
+                              </button>
+                            ))}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEffectsTrayOpen((v) => !v);
+                              setFiltersTrayOpen(false);
+                              setStickersTrayOpen(false);
+                            }}
+                            className="text-[11px] font-semibold text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)] pl-1 cursor-pointer"
+                          >
+                            Effets
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
