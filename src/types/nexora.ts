@@ -75,6 +75,8 @@ export interface VideoPost {
   imageUrl?: string;
   videoUrl?: string;
   thumbnailUrl?: string;
+  videoWidth?: number;
+  videoHeight?: number;
   videoDataUrl?: string;
   title?: string;
   hashtags?: string[];

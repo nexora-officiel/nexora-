@@ -72,10 +72,13 @@ export function StudioFeedPreview({
       {fitMode === 'contain' && (
         <video
           src={videoUrl}
+          poster={coverFrameUrl}
+          autoPlay
+          loop
           muted
           playsInline
           aria-hidden="true"
-          className="absolute inset-0 w-full h-full object-cover blur-2xl opacity-45 scale-110 pointer-events-none"
+          className="absolute inset-0 w-full h-full object-cover scale-125 blur-2xl brightness-75 opacity-75 pointer-events-none"
         />
       )}
       <video
@@ -96,7 +99,7 @@ export function StudioFeedPreview({
           src={imageUrl}
           alt=""
           aria-hidden="true"
-          className="absolute inset-0 w-full h-full object-cover blur-2xl opacity-45 scale-110 pointer-events-none"
+          className="absolute inset-0 w-full h-full object-cover scale-125 blur-2xl brightness-75 opacity-75 pointer-events-none"
         />
       )}
       <img

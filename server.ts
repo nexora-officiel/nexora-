@@ -1003,7 +1003,8 @@ function probeVideoMeta(filePath: string): Promise<{ durationSec: number; width:
       [
         '-v', 'error',
         '-select_streams', 'v:0',
-        '-show_entries', 'stream=width,height:format=duration',
+        '-show_streams',
+        '-show_format',
         '-of', 'json',
         filePath,
       ],
@@ -1015,15 +1016,31 @@ function probeVideoMeta(filePath: string): Promise<{ durationSec: number; width:
         }
         try {
           const parsed = JSON.parse(stdout) as {
-            streams?: Array<{ width?: number; height?: number }>;
+            streams?: Array<{
+              width?: number;
+              height?: number;
+              tags?: { rotate?: string | number };
+              side_data_list?: Array<{ rotation?: string | number }>;
+            }>;
             format?: { duration?: string };
           };
           const stream = parsed.streams?.[0];
           const dur = Number(parsed.format?.duration);
+          let w = Number(stream?.width) || 0;
+          let h = Number(stream?.height) || 0;
+          const rawRotate =
+            stream?.tags?.rotate ??
+            stream?.side_data_list?.find((sd) => sd.rotation !== undefined)?.rotation;
+          const rotateDeg = rawRotate !== undefined ? Math.abs(Math.round(Number(rawRotate))) % 360 : 0;
+          if ((rotateDeg === 90 || rotateDeg === 270) && w > 0 && h > 0) {
+            const tmp = w;
+            w = h;
+            h = tmp;
+          }
           resolve({
             durationSec: Number.isFinite(dur) && dur > 0 ? Math.round(dur) : 0,
-            width: Number(stream?.width) || 0,
-            height: Number(stream?.height) || 0,
+            width: w,
+            height: h,
           });
         } catch {
           resolve(null);
@@ -1095,8 +1112,8 @@ function getMediaVariantPaths(filename: string, bucket?: string) {
 async function compressLargeVideoIfNeeded(originalPath: string, filename: string, bucket?: string): Promise<void> {
   try {
     const stat = fs.statSync(originalPath);
-    // Automatically optimize videos > 10 MB for fast global playback with crisp 720p/1080p H.264 +faststart
-    if (stat.size <= 10 * 1024 * 1024) return;
+    // Preserve original quality for normal uploads (<= 15 MB); gently optimize huge files without ever cropping
+    if (stat.size <= 15 * 1024 * 1024) return;
     const dir = getBucketDir(bucket);
     const tmpCompressed = path.resolve(dir, `${filename}.opt.mp4`);
     const ok = await runFfmpeg(
@@ -1104,10 +1121,10 @@ async function compressLargeVideoIfNeeded(originalPath: string, filename: string
         '-y', '-i', originalPath,
         '-map', '0:v:0', '-map', '0:a:0?',
         '-vf', "scale='min(1080,iw)':-2",
-        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24',
-        '-maxrate', '2500k', '-bufsize', '5000k',
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22',
+        '-maxrate', '4000k', '-bufsize', '8000k',
         '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
-        '-c:a', 'aac', '-b:a', '96k',
+        '-c:a', 'aac', '-b:a', '128k',
         tmpCompressed,
       ],
       180_000
@@ -1528,8 +1545,8 @@ function renderOAuthCallbackHtml(
 </html>`;
 }
 
-function removeUploadedMediaFile(url?: string): void {
-  if (!url || !url.startsWith('/api/media/')) return;
+function resolveLocalMediaPath(url?: string): { bucket?: string; filename: string; fullPath: string } | null {
+  if (!url || !url.startsWith('/api/media/')) return null;
   const rel = url.slice('/api/media/'.length).split('?')[0];
   const parts = rel.split('/');
   let bucket: string | undefined;
@@ -1540,12 +1557,19 @@ function removeUploadedMediaFile(url?: string): void {
   } else if (parts.length === 1) {
     filename = parts[0];
   } else {
-    return;
+    return null;
   }
-  if (!/^[a-f0-9-]+\.(mp4|webm|mov|jpg|png|webp|gif)$/.test(filename)) return;
+  if (!/^[a-f0-9-]+\.(mp4|webm|mov|jpg|png|webp|gif)$/.test(filename)) return null;
   const dir = getBucketDir(bucket);
-  const resolved = path.resolve(dir, filename);
-  if (!resolved.startsWith(UPLOADS_DIR + path.sep)) return;
+  const fullPath = path.resolve(dir, filename);
+  if (!fullPath.startsWith(UPLOADS_DIR + path.sep)) return null;
+  return { bucket, filename, fullPath };
+}
+
+function removeUploadedMediaFile(url?: string): void {
+  const target = resolveLocalMediaPath(url);
+  if (!target) return;
+  const { bucket, filename, fullPath: resolved } = target;
   const variants = getMediaVariantPaths(filename, bucket);
   const candidates = [
     resolved,
@@ -3290,7 +3314,7 @@ async function createServer() {
     return res.json(visible.map((v) => projectVideoForActor(v, actorKey)));
   });
 
-  app.post('/api/feed', (req, res) => {
+  app.post('/api/feed', async (req, res) => {
     const rawAuthUser = getAuthUser(req);
     if (!rawAuthUser) {
       return res.status(401).json({
@@ -3345,6 +3369,23 @@ async function createServer() {
       });
     }
 
+    const rawW = Number(body.videoWidth);
+    const rawH = Number(body.videoHeight);
+    let videoWidth =
+      Number.isFinite(rawW) && rawW > 0 && rawW <= 8000 ? Math.round(rawW) : undefined;
+    let videoHeight =
+      Number.isFinite(rawH) && rawH > 0 && rawH <= 8000 ? Math.round(rawH) : undefined;
+    if (videoUrl && (!videoWidth || !videoHeight)) {
+      const localTarget = resolveLocalMediaPath(videoUrl);
+      if (localTarget && fs.existsSync(localTarget.fullPath)) {
+        const probed = await probeVideoMeta(localTarget.fullPath);
+        if (probed && probed.width > 0 && probed.height > 0) {
+          videoWidth = probed.width;
+          videoHeight = probed.height;
+        }
+      }
+    }
+
     const newVideo: VideoPost = {
       id: `vid-${crypto.randomUUID().slice(0, 12)}`,
       authorName: authUser.displayName,
@@ -3359,6 +3400,8 @@ async function createServer() {
       imageUrl,
       videoUrl,
       thumbnailUrl,
+      videoWidth,
+      videoHeight,
       title: cleanTitle,
       hashtags: autoHashtags.length > 0 ? autoHashtags : undefined,
       createdAt: Date.now(),

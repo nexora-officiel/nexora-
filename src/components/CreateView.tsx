@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlignLeft,
   ArrowUpCircle,
   AtSign,
   Camera,
@@ -8,6 +9,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Clapperboard,
   Columns2,
   Copy,
@@ -19,6 +21,7 @@ import {
   Grid3X3,
   Hash,
   Image as ImageIcon,
+  LayoutGrid,
   LayoutTemplate,
   Loader2,
   Lock,
@@ -32,6 +35,7 @@ import {
   Plus,
   PlusSquare,
   Radio,
+  RectangleVertical,
   RefreshCw,
   Scissors,
   Send,
@@ -52,6 +56,7 @@ import {
   Wand2,
   X,
   Zap,
+  ZapOff,
 } from 'lucide-react';
 import { CreateMode, DraftPost, LiveLaunchConfig, LiveMode, VideoPost } from '../types/nexora';
 import { SOUND_LIBRARY } from '../data/initialFeed';
@@ -64,6 +69,7 @@ import {
   inferMediaMimeType,
   uploadMediaWithProgress,
 } from '../utils/apiClient';
+import { getMediaFitMode } from '../utils/mediaFit';
 import { useBackHandler } from '../utils/backNavigation';
 import { COVER_STYLES, StudioCoverPicker } from './StudioCoverPicker';
 import {
@@ -107,6 +113,8 @@ interface CreateViewProps {
     imageUrl?: string;
     videoUrl?: string;
     thumbnailUrl?: string;
+    videoWidth?: number;
+    videoHeight?: number;
     svgMarkup?: string;
     textOverlay?: string;
     filterCss?: string;
@@ -151,10 +159,59 @@ const CAMERA_SUB_STRIP: Array<{
   sec?: number;
 }> = [
   { id: '10m', label: '10 min', mode: 'CAMÉRA', sec: 600 },
-  { id: '60s', label: '60 s', mode: 'CAMÉRA', sec: 68 },
+  { id: '60s', label: '60 s', mode: 'CAMÉRA', sec: 60 },
   { id: '15s', label: '15 s', mode: 'CAMÉRA', sec: 15 },
   { id: 'photo', label: 'PHOTO', mode: 'PHOTO' },
   { id: 'texte', label: 'TEXTE', mode: 'TEXTE' },
+];
+
+const QUICK_EFFECT_CIRCLES: Array<{
+  id: string;
+  label: string;
+  image: string;
+  objectPos: string;
+  css: string;
+  filterId?: string;
+}> = [
+  {
+    id: 'none',
+    label: 'Normal',
+    image: '/assets/images/creator-filming.jpg',
+    objectPos: '58% 22%',
+    css: '',
+  },
+  {
+    id: 'golden-halo',
+    label: 'Doré',
+    image: '/assets/images/creators-collab.jpg',
+    objectPos: '42% 30%',
+    css: 'brightness(1.08) sepia(0.18) saturate(1.25)',
+    filterId: 'afro-luxe',
+  },
+  {
+    id: 'studio-glow',
+    label: 'Éclat',
+    image: '/assets/images/creators-collab.jpg',
+    objectPos: '63% 28%',
+    css: 'brightness(1.14) contrast(1.08) saturate(1.12)',
+    filterId: 'eclat-peau',
+  },
+  {
+    id: 'prism-cyan',
+    label: 'Néon',
+    image: '/assets/images/creator-filming.jpg',
+    objectPos: '58% 22%',
+    css: 'hue-rotate(16deg) saturate(1.48) contrast(1.15)',
+    filterId: 'neon-abidjan',
+  },
+  {
+    id: 'retro-grain',
+    label: 'Rétro',
+    image: '/assets/images/creators-collab.jpg',
+    objectPos: '42% 30%',
+    css: 'sepia(0.28) contrast(1.2) saturate(0.88)',
+    filterId: 'cinema-35mm',
+  },
 ];
 
 
@@ -189,7 +246,7 @@ export function CreateView({
     initialDraft?.mode ?? initialMode ?? 'CAMÉRA'
   );
   const [durationSec, setDurationSec] = useState<number>(
-    initialDraft?.durationSec ?? 68
+    initialDraft?.durationSec ?? 60
   );
   const [liveMode, setLiveMode] = useState<LiveMode>('cam');
   const [liveGameCategory, setLiveGameCategory] = useState<string>(GAME_CATEGORIES[0].label);
@@ -201,7 +258,17 @@ export function CreateView({
   const [filterIntensity, setFilterIntensity] = useState<number>(90);
   const [selectedEffectId, setSelectedEffectId] = useState('none');
   const [beautyEnabled, setBeautyEnabled] = useState(false);
+  const [retouchIntensity, setRetouchIntensity] = useState(65);
   const [gridEnabled, setGridEnabled] = useState(false);
+  const [layoutMode, setLayoutMode] = useState<'off' | 'grid' | 'split'>('off');
+  const [captureRatio, setCaptureRatio] = useState<'9:16' | '3:4' | '1:1'>('9:16');
+  const [flashOn, setFlashOn] = useState(false);
+  const [teleprompterOpen, setTeleprompterOpen] = useState(false);
+  const [teleprompterPlaying, setTeleprompterPlaying] = useState(false);
+  const [teleprompterEditing, setTeleprompterEditing] = useState(false);
+  const [teleprompterText, setTeleprompterText] = useState(
+    'Salut la communauté Nexora !\nAujourd’hui je vous montre mon astuce préférée.\nRegardez jusqu’à la fin et dites-moi ce que vous en pensez en commentaire.'
+  );
   const [audioMix, setAudioMix] = useState<'original' | 'music' | 'mix'>('mix');
   const [selectedStickers, setSelectedStickers] = useState<string[]>(
     initialDraft?.stickers ?? []
@@ -209,7 +276,7 @@ export function CreateView({
   const [playbackSpeed, setPlaybackSpeed] = useState<(typeof SPEEDS)[number]>(1);
   const [timerSec, setTimerSec] = useState<0 | 3 | 10>(0);
   const [countdown, setCountdown] = useState<number | null>(null);
-  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
+  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('user');
 
   const [title, setTitle] = useState('');
   const [thumbnailUrl, setThumbnailUrl] = useState<string | undefined>(undefined);
@@ -327,6 +394,10 @@ export function CreateView({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const bottomModesRef = useRef<HTMLDivElement | null>(null);
+  const countdownTimerRef = useRef<number | null>(null);
+  const modeSwipeStartXRef = useRef<number | null>(null);
+  const teleprompterScrollRef = useRef<HTMLDivElement | null>(null);
+  const autoStartAttemptedRef = useRef(false);
 
   const showStatus = (
     msg: string | null,
@@ -348,6 +419,7 @@ export function CreateView({
   };
 
   const [cameraError, setCameraError] = useState<boolean>(false);
+  const startingCameraRef = useRef<Promise<boolean> | null>(null);
 
   const activeFilter =
     STUDIO_FILTERS.find((f) => f.id === selectedFilterId) ?? STUDIO_FILTERS[0];
@@ -377,6 +449,9 @@ export function CreateView({
       if (statusTimerRef.current !== null) {
         window.clearTimeout(statusTimerRef.current);
       }
+      if (countdownTimerRef.current !== null) {
+        window.clearInterval(countdownTimerRef.current);
+      }
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
       }
@@ -387,23 +462,59 @@ export function CreateView({
     };
   }, []);
 
-  // Camera is started on-demand to keep CreateView instant and light on low-end phones.
-  // Release camera tracks when switching away from camera modes.
+  // Re-attach active live stream whenever the <video> mounts or switches back from TEXTE/preview.
   useEffect(() => {
-    const cameraModes: CreateMode[] = ['CAMÉRA', 'MONTAGE', 'STORY', 'PHOTO', 'LIVE'];
-    if (!cameraModes.includes(mode) && cameraActive) {
-      stopCamera();
+    if (cameraActive && streamRef.current && videoPreviewRef.current) {
+      if (videoPreviewRef.current.srcObject !== streamRef.current) {
+        videoPreviewRef.current.srcObject = streamRef.current;
+      }
+      void videoPreviewRef.current.play().catch(() => {});
+    }
+  }, [cameraActive, mode]);
+
+  // Auto-start the real full-screen phone camera immediately when entering CreateView (like TikTok),
+  // remembering granted state and keeping the stream warm while switching durations/PHOTO/TEXTE.
+  useEffect(() => {
+    const isMediaLoaded = Boolean(uploadedVideoUrl || localPreviewVideo || uploadedImage);
+    if (mode === 'CRÉER' || isMediaLoaded) {
+      if (cameraActive) stopCamera();
+      return;
+    }
+    if (!streamRef.current && !cameraActive) {
+      void startCameraStream(facingMode);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode]);
+  }, [mode, uploadedVideoUrl, localPreviewVideo, uploadedImage]);
+
+  // Smooth auto-scroll when Teleprompter is playing
+  useEffect(() => {
+    if (!teleprompterOpen || !teleprompterPlaying || teleprompterEditing) return;
+    const id = window.setInterval(() => {
+      const el = teleprompterScrollRef.current;
+      if (!el) return;
+      el.scrollTop += 1.2;
+      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) {
+        setTeleprompterPlaying(false);
+      }
+    }, 45);
+    return () => window.clearInterval(id);
+  }, [teleprompterOpen, teleprompterPlaying, teleprompterEditing]);
 
   useEffect(() => {
     if (!isRecording || isPausedRecording) return;
     const id = window.setInterval(() => {
-      setRecordingSec((s) => s + 1);
+      setRecordingSec((s) => {
+        const next = s + 1;
+        if (durationSec > 0 && next >= durationSec && recorderRef.current?.state === 'recording') {
+          recorderRef.current.stop();
+          setIsRecording(false);
+          setIsPausedRecording(false);
+        }
+        return next;
+      });
     }, 1000);
     return () => window.clearInterval(id);
-  }, [isRecording, isPausedRecording]);
+  }, [isRecording, isPausedRecording, durationSec]);
 
   useEffect(() => {
     if (uploadedPreviewVideoRef.current) {
@@ -543,6 +654,9 @@ export function CreateView({
           duration: data.durationSec || prev?.duration || durationSec,
           sizeBytes: blob.size,
         }));
+        if (data.width && data.height) {
+          setFitMode(getMediaFitMode(data.width, data.height));
+        }
         showStatus('Vidéo prête ! Ajustez le montage puis publiez.', 'success', 2600);
       } else {
         setUploadedImage(data.url);
@@ -570,48 +684,150 @@ export function CreateView({
     void uploadBinaryMedia(lastUploadRef.current.blob, lastUploadRef.current.contentType);
   };
 
-  const startCameraStream = async (nextFacing: 'environment' | 'user' = facingMode) => {
+  const applyHardwareTorch = async (stream: MediaStream | null, enabled: boolean) => {
+    const track = stream?.getVideoTracks?.()[0];
+    if (!track || typeof track.applyConstraints !== 'function') return false;
+    try {
+      await track.applyConstraints({
+        advanced: [{ torch: enabled } as MediaTrackConstraintSet],
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleToggleFlash = async () => {
+    const next = !flashOn;
+    setFlashOn(next);
+    if (facingMode === 'environment' && streamRef.current) {
+      const ok = await applyHardwareTorch(streamRef.current, next);
+      if (!ok) {
+        setScreenTorch(next);
+      } else {
+        setScreenTorch(false);
+      }
+    } else {
+      setScreenTorch(next);
+    }
+  };
+
+  const startCameraStream = async (
+    nextFacing: 'environment' | 'user' = facingMode,
+    forceRestart = false
+  ): Promise<boolean> => {
     if (!navigator.mediaDevices?.getUserMedia) {
       setCameraError(true);
       return false;
     }
-    try {
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((t) => t.stop());
+    if (!forceRestart && streamRef.current && streamRef.current.active) {
+      if (videoPreviewRef.current && videoPreviewRef.current.srcObject !== streamRef.current) {
+        videoPreviewRef.current.srcObject = streamRef.current;
+        void videoPreviewRef.current.play().catch(() => {});
       }
-      let stream: MediaStream;
-      const lightVideoConstraints: MediaTrackConstraints = {
-        facingMode: nextFacing,
-        width: { ideal: 640 },
-        height: { ideal: 1136 },
-        frameRate: { ideal: 24, max: 30 },
-      };
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: lightVideoConstraints,
-          audio: true,
-        });
-      } catch {
-        // Fallback to video-only if microphone permission is unavailable
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: lightVideoConstraints,
-          audio: false,
-        });
-      }
-      streamRef.current = stream;
-      setCameraError(false);
       setCameraActive(true);
-      setUploadedVideoUrl(undefined);
-      setTimeout(() => {
-        if (videoPreviewRef.current) {
-          videoPreviewRef.current.srcObject = stream;
-        }
-      }, 60);
+      setCameraError(false);
       return true;
-    } catch {
-      setCameraError(true);
-      return false;
     }
+    if (startingCameraRef.current) {
+      return startingCameraRef.current;
+    }
+
+    const runner = (async () => {
+      try {
+        if (streamRef.current) {
+          streamRef.current.getTracks().forEach((t) => t.stop());
+          streamRef.current = null;
+        }
+        const hdVertical: MediaTrackConstraints = {
+          facingMode: { ideal: nextFacing },
+          width: { ideal: 1080 },
+          height: { ideal: 1920 },
+          frameRate: { ideal: 30, max: 60 },
+        };
+        const simpleFacing: MediaTrackConstraints = {
+          facingMode: { ideal: nextFacing },
+        };
+
+        // Check permission API once so we remember previous grants cleanly
+        let micAllowed = true;
+        try {
+          if (navigator.permissions?.query) {
+            const camPerm = await navigator.permissions.query({
+              name: 'camera' as PermissionName,
+            });
+            if (camPerm.state === 'granted') {
+              try {
+                window.localStorage.setItem('nexora_camera_granted_v1', '1');
+              } catch {}
+            }
+            const micPerm = await navigator.permissions.query({
+              name: 'microphone' as PermissionName,
+            });
+            if (micPerm.state === 'denied') micAllowed = false;
+          }
+        } catch {
+          // Permissions API not supported on all browsers (e.g. Safari)
+        }
+
+        const attempts: MediaStreamConstraints[] = [
+          ...(micAllowed ? [{ video: hdVertical, audio: true }] : []),
+          { video: hdVertical, audio: false },
+          ...(micAllowed ? [{ video: simpleFacing, audio: true }] : []),
+          { video: simpleFacing, audio: false },
+          { video: true, audio: false },
+        ];
+
+        let stream: MediaStream | null = null;
+        for (const constraints of attempts) {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia(constraints);
+            if (stream) break;
+          } catch {
+            // Try next less-strict constraint set
+          }
+        }
+
+        if (!stream) {
+          setCameraError(true);
+          return false;
+        }
+
+        try {
+          window.localStorage.setItem('nexora_camera_granted_v1', '1');
+        } catch {}
+
+        streamRef.current = stream;
+        setCameraError(false);
+        setCameraActive(true);
+        setUploadedVideoUrl(undefined);
+        if (flashOn) {
+          if (nextFacing === 'environment') {
+            const ok = await applyHardwareTorch(stream, true);
+            setScreenTorch(!ok);
+          } else {
+            setScreenTorch(true);
+          }
+        }
+        const attach = () => {
+          if (videoPreviewRef.current && streamRef.current === stream) {
+            videoPreviewRef.current.srcObject = stream;
+            void videoPreviewRef.current.play().catch(() => {});
+          }
+        };
+        attach();
+        window.setTimeout(attach, 60);
+        return true;
+      } catch {
+        setCameraError(true);
+        return false;
+      } finally {
+        startingCameraRef.current = null;
+      }
+    })();
+
+    startingCameraRef.current = runner;
+    return runner;
   };
 
   const capturePhotoFromCamera = async () => {
@@ -626,12 +842,16 @@ export function CreateView({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     if (activeFilterCss) ctx.filter = activeFilterCss;
+    if (facingMode === 'user') {
+      ctx.translate(canvas.width, 0);
+      ctx.scale(-1, 1);
+    }
     ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
     canvas.toBlob(
       (blob) => {
         if (!blob) return;
         stopCamera();
-        const dataPreview = canvas.toDataURL('image/jpeg', 0.9);
+        const dataPreview = canvas.toDataURL('image/jpeg', 0.92);
         setUploadedImage(dataPreview);
         void uploadBinaryMedia(blob, 'image/jpeg');
       },
@@ -647,8 +867,8 @@ export function CreateView({
       let recorder: MediaRecorder;
       try {
         recorder = new MediaRecorder(streamRef.current, {
-          videoBitsPerSecond: 650_000,
-          audioBitsPerSecond: 48_000,
+          videoBitsPerSecond: 1_500_000,
+          audioBitsPerSecond: 96_000,
         });
       } catch {
         recorder = new MediaRecorder(streamRef.current);
@@ -664,7 +884,7 @@ export function CreateView({
             : 'video/webm';
         const blob = new Blob(chunksRef.current, { type: blobMime });
         if (blob.size === 0) {
-          showStatus('Enregistrement vide. Maintenez ou filmez au moins 1 seconde.', 'error');
+          showStatus('Enregistrement vide. Filmez au moins 1 seconde.', 'error');
           stopCamera();
           return;
         }
@@ -718,33 +938,44 @@ export function CreateView({
     }
   };
 
+  const runWithOptionalTimer = (action: () => void) => {
+    if (countdown !== null) {
+      if (countdownTimerRef.current !== null) {
+        window.clearInterval(countdownTimerRef.current);
+        countdownTimerRef.current = null;
+      }
+      setCountdown(null);
+      return;
+    }
+    if (timerSec > 0) {
+      setCountdown(timerSec);
+      let remaining = timerSec;
+      countdownTimerRef.current = window.setInterval(() => {
+        remaining -= 1;
+        if (remaining <= 0) {
+          if (countdownTimerRef.current !== null) {
+            window.clearInterval(countdownTimerRef.current);
+            countdownTimerRef.current = null;
+          }
+          setCountdown(null);
+          action();
+        } else {
+          setCountdown(remaining);
+        }
+      }, 1000);
+    } else {
+      action();
+    }
+  };
+
   const handleShutterClick = async () => {
     if (mode === 'LIVE') {
       handleLaunchRealLive();
       return;
     }
-    if (mode === 'PHOTO') {
-      if (cameraActive) {
-        await capturePhotoFromCamera();
-      } else {
-        const ok = await startCameraStream();
-        if (!ok) {
-          showStatus('Autorisez la caméra ou utilisez Importer pour choisir une photo.', 'error');
-        }
-      }
-      return;
-    }
     if (mode === 'MODÈLES' || mode === 'TEXTE' || mode === 'CRÉER') {
       setPublishSheetOpen(true);
       return;
-    }
-
-    if (!cameraActive) {
-      const ok = await startCameraStream();
-      if (!ok) {
-        showStatus('Autorisez la caméra ou importez une vidéo depuis votre galerie.', 'error');
-        return;
-      }
     }
 
     if (isRecording && recorderRef.current) {
@@ -754,30 +985,52 @@ export function CreateView({
       return;
     }
 
-    if (timerSec > 0) {
-      setCountdown(timerSec);
-      let remaining = timerSec;
-      const tId = window.setInterval(() => {
-        remaining -= 1;
-        if (remaining <= 0) {
-          window.clearInterval(tId);
-          setCountdown(null);
-          beginRecordingNow();
-        } else {
-          setCountdown(remaining);
-        }
-      }, 1000);
-    } else {
-      beginRecordingNow();
+    if (!streamRef.current || !streamRef.current.active) {
+      const ok = await startCameraStream(facingMode, true);
+      if (!ok) return;
     }
+
+    if (mode === 'PHOTO') {
+      runWithOptionalTimer(() => void capturePhotoFromCamera());
+      return;
+    }
+
+    runWithOptionalTimer(() => beginRecordingNow());
   };
 
   const handleFlipCamera = async () => {
     const next = facingMode === 'environment' ? 'user' : 'environment';
     setFacingMode(next);
-    if (cameraActive) {
-      await startCameraStream(next);
-    }
+    await startCameraStream(next, true);
+  };
+
+  const getCurrentSubIndex = () => {
+    return CAMERA_SUB_STRIP.findIndex((sub) =>
+      sub.mode === 'CAMÉRA'
+        ? mode === 'CAMÉRA' && durationSec === sub.sec
+        : mode === sub.mode
+    );
+  };
+
+  const selectSubIndex = (idx: number) => {
+    const clamped = Math.max(0, Math.min(CAMERA_SUB_STRIP.length - 1, idx));
+    const sub = CAMERA_SUB_STRIP[clamped];
+    setMode(sub.mode);
+    if (sub.sec) setDurationSec(sub.sec);
+  };
+
+  const handleModeSwipeStart = (clientX: number) => {
+    modeSwipeStartXRef.current = clientX;
+  };
+
+  const handleModeSwipeEnd = (clientX: number) => {
+    if (modeSwipeStartXRef.current === null) return;
+    const dx = clientX - modeSwipeStartXRef.current;
+    modeSwipeStartXRef.current = null;
+    if (Math.abs(dx) < 35) return;
+    const cur = getCurrentSubIndex();
+    const base = cur >= 0 ? cur : 1;
+    selectSubIndex(dx < 0 ? base + 1 : base - 1);
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -969,6 +1222,14 @@ export function CreateView({
         imageUrl: mode === 'TEXTE' || mode === 'CRÉER' ? undefined : uploadedImage,
         videoUrl: mode === 'TEXTE' || mode === 'CRÉER' ? undefined : uploadedVideoUrl,
         thumbnailUrl: mode === 'TEXTE' || mode === 'CRÉER' ? undefined : thumbnailUrl,
+        videoWidth:
+          mode === 'TEXTE' || mode === 'CRÉER'
+            ? undefined
+            : mediaMeta?.width || undefined,
+        videoHeight:
+          mode === 'TEXTE' || mode === 'CRÉER'
+            ? undefined
+            : mediaMeta?.height || undefined,
         svgMarkup: mode === 'CRÉER' ? svgMarkup : undefined,
         textOverlay: textOverlay.trim() || undefined,
         filterCss: activeFilterCss,
@@ -1041,6 +1302,8 @@ export function CreateView({
     setLocalPreviewVideo(undefined);
     setUploadedVideoUrl(undefined);
     setUploadedImage(undefined);
+    autoStartAttemptedRef.current = false;
+    setCameraError(false);
     setTextEditorOpen(false);
     setTemplatesTrayOpen(false);
     setGradingTrayOpen(false);
@@ -1112,7 +1375,9 @@ export function CreateView({
   };
 
   const activeVideoPreview = uploadedVideoUrl || localPreviewVideo;
-  const beautyCss = beautyEnabled ? 'brightness(1.08) contrast(1.04) saturate(1.1)' : '';
+  const beautyCss = beautyEnabled
+    ? `brightness(${(1 + 0.14 * (retouchIntensity / 100)).toFixed(2)}) contrast(${(1 + 0.05 * (retouchIntensity / 100)).toFixed(2)}) saturate(${(1 + 0.14 * (retouchIntensity / 100)).toFixed(2)})`
+    : '';
   const gradingCss = buildGradingCss(grading);
   const scaledFilterCss = buildScaledFilterCss(activeFilter, filterIntensity);
   const combinedFilterParts = [
@@ -1148,11 +1413,14 @@ export function CreateView({
       setMode('LIVE');
     } else {
       setMode('CAMÉRA');
+      if (!cameraActive && !uploadedVideoUrl && !localPreviewVideo && !uploadedImage) {
+        void startCameraStream(facingMode);
+      }
     }
   };
 
   return (
-    <div className="relative h-[calc(100dvh-60px)] lg:h-dvh bg-black text-white flex flex-col overflow-hidden select-none">
+    <div className="relative h-dvh bg-black text-white flex flex-col overflow-hidden select-none">
       {/* Status Toast (hidden when Publish Sheet shows its own inline banner) */}
       {statusMsg && !publishSheetOpen && (
         <div className="absolute top-16 left-1/2 -translate-x-1/2 z-[60] px-4 max-w-sm w-full pointer-events-none">
@@ -1211,10 +1479,12 @@ export function CreateView({
                   {fitMode === 'contain' && (
                     <video
                       src={activeVideoPreview}
+                      autoPlay
+                      loop
                       muted
                       playsInline
                       aria-hidden="true"
-                      className="absolute inset-0 w-full h-full object-cover blur-2xl opacity-40 scale-110 pointer-events-none"
+                      className="absolute inset-0 w-full h-full object-cover scale-125 blur-2xl brightness-75 opacity-75 pointer-events-none"
                     />
                   )}
                   <video
@@ -1239,10 +1509,8 @@ export function CreateView({
                         duration: dur || prev?.duration || 0,
                         sizeBytes: prev?.sizeBytes,
                       }));
-                      if (v.videoWidth > 0 && v.videoHeight > 0 && v.videoWidth / v.videoHeight <= 1.1) {
-                        setFitMode('cover');
-                      } else {
-                        setFitMode('contain');
+                      if (v.videoWidth > 0 && v.videoHeight > 0) {
+                        setFitMode(getMediaFitMode(v.videoWidth, v.videoHeight));
                       }
                     }}
                     onTimeUpdate={(e) => {
@@ -1276,7 +1544,7 @@ export function CreateView({
                         src={uploadedImage}
                         alt=""
                         aria-hidden="true"
-                        className="absolute inset-0 w-full h-full object-cover blur-2xl opacity-40 scale-110 pointer-events-none"
+                        className="absolute inset-0 w-full h-full object-cover scale-125 blur-2xl brightness-75 opacity-75 pointer-events-none"
                       />
                     )}
                     <img
@@ -1291,8 +1559,8 @@ export function CreateView({
                           duration: prev?.duration || 0,
                           sizeBytes: prev?.sizeBytes,
                         }));
-                        if (img.naturalWidth > 0 && img.naturalHeight > 0 && img.naturalWidth / img.naturalHeight <= 1.1) {
-                          setFitMode('cover');
+                        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                          setFitMode(getMediaFitMode(img.naturalWidth, img.naturalHeight));
                         }
                       }}
                       style={{ filter: activeFilterCss }}
@@ -1889,68 +2157,13 @@ export function CreateView({
         </div>
       ) : (
         /* =================================================================
-           2. CAMERA / LIVE / CRÉER STAGE — TikTok 19:42 & 19:43
+           2. FULL-SCREEN TIKTOK CAMERA / LIVE / CRÉER STAGE
            ================================================================= */
         <>
-          {/* Top Floating Bar */}
-          <header className="relative z-30 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2 px-3.5 flex items-center justify-between gap-2 bg-black">
-            <button
-              type="button"
-              onClick={() => {
-                stopCamera();
-                onClose();
-              }}
-              aria-label="Fermer la création"
-              className="w-10 h-10 flex items-center justify-center text-white cursor-pointer"
-            >
-              <X className="w-6 h-6" strokeWidth={2.2} />
-            </button>
-
-            {mode === 'LIVE' ? (
-              <div className="flex items-center gap-2">
-                <span className="h-8 px-3 rounded-lg bg-white/10 border border-white/12 text-xs font-semibold text-white inline-flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-[#FE2C55] animate-pulse" />
-                  <span>{getLiveModeDef(liveMode).label}</span>
-                </span>
-                {liveMode === 'gaming' && (
-                  <span className="hidden sm:inline-flex h-8 px-2.5 rounded-lg bg-[#20D5EC]/15 border border-[#20D5EC]/40 text-[11px] font-semibold text-[#25F4EE] items-center gap-1">
-                    <Gamepad2 className="w-3.5 h-3.5" />
-                    <span>{liveGameCategory}</span>
-                  </span>
-                )}
-              </div>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setSoundPickerOpen(true)}
-                  className="h-9 px-4 rounded-full bg-neutral-900 border border-white/10 text-[13px] font-semibold inline-flex items-center gap-2 max-w-[210px] cursor-pointer"
-                >
-                  <Music className="w-3.5 h-3.5 text-white shrink-0" />
-                  <span className="truncate">Ajouter un son</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setDraftsDrawerOpen(true)}
-                  aria-label={`Brouillons (${drafts.length})`}
-                  className="relative w-10 h-10 flex items-center justify-center text-white/85 cursor-pointer"
-                >
-                  <FileArchive className="w-5 h-5" />
-                  {drafts.length > 0 && (
-                    <span className="absolute top-1.5 right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#FE2C55] text-[10px] font-bold text-white flex items-center justify-center">
-                      {drafts.length}
-                    </span>
-                  )}
-                </button>
-              </>
-            )}
-          </header>
-
-          {/* Main Stage */}
-          <div className="relative flex-1 min-h-0 flex items-center justify-center overflow-hidden bg-black">
+          {/* Full-screen live camera background area (reaches down to the pure black bottom bar) */}
+          <div className="relative flex-1 min-h-0 w-full overflow-hidden bg-neutral-950">
             {mode === 'CRÉER' ? (
-              <div className="w-full h-full overflow-y-auto px-3 sm:px-6 pb-4">
+              <div className="w-full h-full overflow-y-auto px-3 sm:px-6 pt-16 pb-4 bg-black">
                 <div className="max-w-3xl mx-auto rounded-2xl bg-neutral-950 border border-neutral-800 p-4 space-y-3">
                   <div className="flex items-center justify-between gap-3">
                     <div>
@@ -1972,134 +2185,97 @@ export function CreateView({
                   <SvgLayerEditor value={svgMarkup} onChange={setSvgMarkup} />
                 </div>
               </div>
+            ) : mode === 'TEXTE' ? (
+              <div className="w-full h-full bg-gradient-to-br from-neutral-900 via-black to-[#FE2C55]/35 px-6 flex flex-col items-center justify-center text-center gap-4">
+                <p className="font-display font-extrabold text-3xl text-white max-w-sm break-words">
+                  {textOverlay || 'Écrivez votre texte'}
+                </p>
+                <input
+                  type="text"
+                  value={textOverlay}
+                  onChange={(e) => setTextOverlay(e.target.value)}
+                  placeholder="Écrivez votre texte..."
+                  autoFocus
+                  className="w-full max-w-xs h-12 px-4 rounded-xl bg-black/55 backdrop-blur-md border border-white/25 text-center text-base text-white placeholder:text-white/50 focus:outline-none focus:border-white"
+                />
+              </div>
             ) : (
-              <div className="relative w-full md:w-[min(100%,calc((100dvh-210px)*9/16))] lg:max-w-[460px] h-full mx-auto bg-neutral-950 md:rounded-2xl overflow-hidden flex items-center justify-center shadow-2xl">
-                {mode === 'TEXTE' ? (
-                  <div className="w-full h-full bg-gradient-to-br from-neutral-900 via-black to-[#FE2C55]/30 p-6 flex flex-col items-center justify-center text-center gap-4">
-                    <p className="font-display font-extrabold text-2xl text-white">
-                      {textOverlay}
-                    </p>
-                    <input
-                      type="text"
-                      value={textOverlay}
-                      onChange={(e) => setTextOverlay(e.target.value)}
-                      placeholder="Écrivez votre texte..."
-                      className="w-full max-w-xs h-11 px-4 rounded-xl bg-black/70 border border-white/25 text-center text-sm text-white focus:outline-none focus:border-[#25F4EE]"
-                    />
+              /* Real full-screen live phone camera feed — starts automatically, zero center prompt */
+              <div className="relative w-full h-full flex items-center justify-center overflow-hidden bg-black">
+                <video
+                  ref={(el) => {
+                    videoPreviewRef.current = el;
+                    if (el && streamRef.current && el.srcObject !== streamRef.current) {
+                      el.srcObject = streamRef.current;
+                      void el.play().catch(() => {});
+                    }
+                  }}
+                  autoPlay
+                  muted
+                  playsInline
+                  style={{
+                    filter: activeFilterCss,
+                    transform: `${facingMode === 'user' ? 'scaleX(-1) ' : ''}${zoomLevel > 1 ? `scale(${zoomLevel})` : ''}`.trim() || undefined,
+                  }}
+                  className="absolute inset-0 w-full h-full object-cover transition-transform duration-150 opacity-100"
+                />
+
+                {/* Soft full-screen front-camera flash fill when active */}
+                {screenTorch && (
+                  <div className="absolute inset-0 pointer-events-none border-[18px] border-white/90 shadow-[inset_0_0_80px_rgba(255,255,255,0.55)] z-10" />
+                )}
+
+                {/* Subtle edge-only legibility gradients over the live video */}
+                <div className="pointer-events-none absolute inset-x-0 top-0 h-28 z-[5] bg-gradient-to-b from-black/45 to-transparent" />
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-56 z-[5] bg-gradient-to-t from-black/65 via-black/20 to-transparent" />
+
+                {/* LIVE mode subtle overlay when no camera stream */}
+                {mode === 'LIVE' && !cameraActive && (
+                  <img
+                    src="/assets/images/live-backdrop.jpg"
+                    alt=""
+                    aria-hidden="true"
+                    className="absolute inset-0 w-full h-full object-cover opacity-55 pointer-events-none"
+                  />
+                )}
+
+                {/* Disposition overlays: 3x3 Grid or Split 2-frame */}
+                {layoutMode === 'grid' && (
+                  <div className="absolute inset-0 z-10 pointer-events-none grid grid-cols-3 grid-rows-3">
+                    {Array.from({ length: 9 }).map((_, idx) => (
+                      <div key={idx} className="border border-white/25" />
+                    ))}
                   </div>
-                ) : cameraActive ? (
-                  <>
-                    <video
-                      ref={videoPreviewRef}
-                      autoPlay
-                      muted
-                      playsInline
-                      style={{
-                        filter: activeFilterCss,
-                        transform: zoomLevel > 1 ? `scale(${zoomLevel})` : undefined,
-                      }}
-                      className="w-full h-full object-cover transition-transform duration-150"
-                    />
-                    {screenTorch && (
-                      <div className="absolute inset-0 pointer-events-none border-[14px] border-white/85 rounded-2xl z-10" />
-                    )}
-                  </>
-                ) : mode === 'LIVE' ? (
-                  <div className="relative w-full h-full flex flex-col items-center justify-center text-center px-6 gap-3 overflow-hidden">
-                    <img
-                      src="/assets/images/live-backdrop.jpg"
-                      alt=""
-                      aria-hidden="true"
-                      className="absolute inset-0 w-full h-full object-cover opacity-50"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-b from-black/75 via-black/45 to-black/95" />
-                    <div className="relative z-10 flex flex-col items-center gap-3 max-w-[270px]">
-                      <div
-                        className={`w-16 h-16 rounded-2xl backdrop-blur-md border flex items-center justify-center shadow-2xl ${
-                          liveMode === 'gaming'
-                            ? 'bg-[#20D5EC]/15 border-[#20D5EC]/40 text-[#25F4EE]'
-                            : liveMode === 'audio'
-                              ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
-                              : 'bg-[#FE2C55]/15 border-[#FE2C55]/40 text-[#FE2C55]'
-                        }`}
-                      >
-                        {liveMode === 'gaming' ? (
-                          <Gamepad2 className="w-8 h-8" />
-                        ) : liveMode === 'audio' ? (
-                          <Mic className="w-8 h-8" />
-                        ) : (
-                          <Radio className="w-8 h-8" />
-                        )}
-                      </div>
-                      <div className="space-y-1">
-                        <h2 className="font-display font-bold text-lg text-white">
-                          {getLiveModeDef(liveMode).label}
-                        </h2>
-                        <p className="text-xs text-white/75 leading-relaxed">
-                          {liveMode === 'gaming'
-                            ? `Catégorie ${liveGameCategory} · Partage d’écran, caméra incrustée et quiz interactifs prêts.`
-                            : liveMode === 'audio'
-                              ? 'Diffusion audio haute clarté sans caméra, idéale en mobilité.'
-                              : 'Caméra HD, sondages en direct, quiz rapide et cadeaux LIVE prêts.'}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="relative w-full h-full flex flex-col items-center justify-center text-center px-6 gap-4 overflow-hidden">
-                    <img
-                      src="/assets/images/creator-filming.jpg"
-                      alt=""
-                      aria-hidden="true"
-                      className="absolute inset-0 w-full h-full object-cover opacity-30"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-b from-black/75 via-black/55 to-black/90" />
-                    <div className="relative z-10 flex flex-col items-center gap-3 w-full max-w-[260px]">
-                      <div className="space-y-1">
-                        <h2 className="font-display font-bold text-lg text-white">
-                          Créer une vidéo
-                        </h2>
-                        <p className="text-xs text-white/70 leading-relaxed">
-                          Filmez directement en 9:16 ou importez une vidéo de votre appareil.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void startCameraStream(facingMode)}
-                        className="w-full h-11 px-4 rounded-xl bg-[#FE2C55] hover:bg-[#e52349] text-xs font-bold text-white inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
-                      >
-                        <Camera className="w-4 h-4" />
-                        <span>
-                          {cameraError ? 'Réessayer la caméra' : 'Filmer maintenant'}
-                        </span>
-                      </button>
-                      <label className="w-full h-11 px-4 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/25 text-xs font-semibold text-white inline-flex items-center justify-center gap-2 cursor-pointer transition-colors">
-                        <Upload className="w-4 h-4 text-[#25F4EE]" />
-                        <span>Importer une vidéo</span>
-                        <input
-                          type="file"
-                          accept="video/*,image/*"
-                          disabled={uploadingMedia}
-                          onChange={handleFileChange}
-                          className="hidden"
-                        />
-                      </label>
-                    </div>
+                )}
+                {layoutMode === 'split' && (
+                  <div className="absolute inset-0 z-10 pointer-events-none flex flex-col">
+                    <div className="flex-1 border-b-2 border-white/45" />
+                    <div className="flex-1" />
                   </div>
                 )}
 
-                {/* Duet / Collage split-preview badge */}
+                {/* Format visual framing guides (non-destructive: recorded video is never cropped) */}
+                {captureRatio === '3:4' && (
+                  <div className="absolute inset-0 z-10 pointer-events-none flex flex-col justify-between">
+                    <div className="h-[11%] bg-black/45 border-b border-white/30" />
+                    <div className="h-[11%] bg-black/45 border-t border-white/30" />
+                  </div>
+                )}
+                {captureRatio === '1:1' && (
+                  <div className="absolute inset-0 z-10 pointer-events-none flex flex-col justify-between">
+                    <div className="h-[22%] bg-black/50 border-b border-white/35" />
+                    <div className="h-[22%] bg-black/50 border-t border-white/35" />
+                  </div>
+                )}
+
+                {/* Duet / Collage badge */}
                 {duetSource && (
-                  <div className="absolute top-3 left-3 right-14 z-20 p-2 rounded-2xl bg-black/85 border border-[#25F4EE]/45 flex items-center justify-between gap-2">
+                  <div className="absolute top-16 left-3 right-28 z-20 p-2 rounded-2xl bg-black/65 backdrop-blur-md border border-[#25F4EE]/45 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <Columns2 className="w-4 h-4 text-[#25F4EE] shrink-0" />
                       <div className="min-w-0">
                         <div className="text-[11px] font-bold text-white truncate">
-                          {duetSource.mode === 'duo' ? 'Mode Duo' : 'Mode Collage'} avec{' '}
-                          {duetSource.video.authorHandle}
-                        </div>
-                        <div className="text-[10px] text-neutral-300 truncate">
-                          {duetSource.video.musicTitle}
+                          {duetSource.mode === 'duo' ? 'Duo' : 'Collage'} · {duetSource.video.authorHandle}
                         </div>
                       </div>
                     </div>
@@ -2108,7 +2284,7 @@ export function CreateView({
                         type="button"
                         onClick={onClearDuetSource}
                         aria-label="Quitter le mode Duo"
-                        className="w-6 h-6 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center shrink-0 cursor-pointer"
+                        className="w-6 h-6 rounded-full bg-white/15 flex items-center justify-center shrink-0 cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -2116,18 +2292,124 @@ export function CreateView({
                   </div>
                 )}
 
-                {/* 3x3 Composition Grid Guide */}
-                {gridEnabled && (
-                  <div className="absolute inset-0 z-10 pointer-events-none grid grid-cols-3 grid-rows-3">
-                    {Array.from({ length: 9 }).map((_, idx) => (
-                      <div key={idx} className="border border-white/15" />
-                    ))}
+                {/* Teleprompter floating panel */}
+                {teleprompterOpen && mode !== 'LIVE' && (
+                  <div className="absolute top-20 left-4 right-28 z-20 rounded-2xl bg-black/60 backdrop-blur-md border border-white/20 p-3 space-y-2 shadow-xl">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-[#25F4EE] uppercase tracking-wide">
+                        Téléprompteur
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setTeleprompterEditing((v) => !v)}
+                          className="px-2 py-0.5 rounded-md bg-white/15 text-[10.5px] font-semibold text-white cursor-pointer"
+                        >
+                          {teleprompterEditing ? 'OK' : 'Modifier'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTeleprompterPlaying((v) => !v)}
+                          aria-label={teleprompterPlaying ? 'Pause' : 'Défiler'}
+                          className="w-6 h-6 rounded-full bg-[#FE2C55] flex items-center justify-center text-white cursor-pointer"
+                        >
+                          {teleprompterPlaying ? (
+                            <Pause className="w-3 h-3 fill-white" />
+                          ) : (
+                            <Play className="w-3 h-3 fill-white ml-0.5" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTeleprompterPlaying(false);
+                            setTeleprompterOpen(false);
+                          }}
+                          aria-label="Fermer le téléprompteur"
+                          className="w-6 h-6 rounded-full bg-white/15 flex items-center justify-center text-white cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    {teleprompterEditing ? (
+                      <textarea
+                        value={teleprompterText}
+                        onChange={(e) => setTeleprompterText(e.target.value)}
+                        rows={3}
+                        className="w-full rounded-lg bg-black/60 border border-white/20 p-2 text-xs text-white focus:outline-none focus:border-[#25F4EE] resize-none"
+                      />
+                    ) : (
+                      <div
+                        ref={teleprompterScrollRef}
+                        className="max-h-24 overflow-y-auto no-scrollbar text-[13px] font-semibold leading-relaxed text-white whitespace-pre-line"
+                      >
+                        {teleprompterText}
+                      </div>
+                    )}
                   </div>
                 )}
 
-                {/* Chic Templates Gallery in MODÈLES mode */}
+                {/* Countdown overlay */}
+                {countdown !== null && (
+                  <div className="absolute inset-0 z-30 bg-black/35 flex items-center justify-center pointer-events-none">
+                    <span className="font-display font-extrabold text-8xl text-white drop-shadow-[0_4px_18px_rgba(0,0,0,0.85)] animate-pulse">
+                      {countdown}
+                    </span>
+                  </div>
+                )}
+
+                {/* Recording Top Progress Bar */}
+                {isRecording && (
+                  <div className="absolute top-[max(0.65rem,env(safe-area-inset-top))] left-14 right-14 z-30 space-y-1.5">
+                    <div className="relative h-1 rounded-full bg-white/30 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          isPausedRecording ? 'bg-amber-400' : 'bg-[#FE2C55]'
+                        }`}
+                        style={{
+                          width: `${Math.min(100, (recordingSec / Math.max(15, durationSec)) * 100)}%`,
+                        }}
+                      />
+                    </div>
+                    <div className="flex justify-center">
+                      <div className="px-2.5 py-0.5 rounded-full bg-black/60 backdrop-blur-sm text-white text-[11px] tabular-nums font-semibold flex items-center gap-1.5">
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            isPausedRecording ? 'bg-amber-400' : 'bg-[#FE2C55] animate-pulse'
+                          }`}
+                        />
+                        <span>
+                          {String(Math.floor(recordingSec / 60)).padStart(2, '0')}:
+                          {String(recordingSec % 60).padStart(2, '0')}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Retouche Intensity Slider (only when Retouche active & no tray covering) */}
+                {beautyEnabled && mode !== 'LIVE' && !filtersTrayOpen && !effectsTrayOpen && !stickersTrayOpen && !isRecording && (
+                  <div className="absolute bottom-[174px] left-1/2 -translate-x-1/2 z-20 w-[68%] max-w-[260px] flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-black/50 backdrop-blur-md">
+                    <span className="text-[11px] font-semibold text-white shrink-0">Retouche</span>
+                    <input
+                      type="range"
+                      min={10}
+                      max={100}
+                      value={retouchIntensity}
+                      onChange={(e) => setRetouchIntensity(Number(e.target.value))}
+                      aria-label="Intensité retouche"
+                      className="flex-1 accent-[#FE2C55] h-1"
+                    />
+                    <span className="text-[11px] font-mono-num text-white/90 w-7 text-right">
+                      {retouchIntensity}
+                    </span>
+                  </div>
+                )}
+
+                {/* Chic Templates Gallery when user chooses Modèles from ^ menu */}
                 {mode === 'MODÈLES' && (
-                  <div className="absolute bottom-3 left-3 right-3 z-20">
+                  <div className="absolute bottom-[168px] left-3 right-3 z-30">
                     <StudioTemplatesGallery
                       selectedTemplateId={selectedTemplateId}
                       previewImageUrl={uploadedImage}
@@ -2138,203 +2420,9 @@ export function CreateView({
                   </div>
                 )}
 
-                {/* Countdown overlay */}
-                {countdown !== null && (
-                  <div className="absolute inset-0 z-30 bg-black/50 flex items-center justify-center">
-                    <span className="font-display font-extrabold text-7xl text-white animate-pulse">
-                      {countdown}
-                    </span>
-                  </div>
-                )}
-
-                {/* Top Segmented Recording Progress Bar + 60s Monetization Tick */}
-                {isRecording && (
-                  <div className="absolute top-2.5 left-3 right-3 z-20 space-y-2">
-                    <div className="relative h-1.5 rounded-full bg-white/25 overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-all duration-300 ${
-                          isPausedRecording ? 'bg-amber-400' : 'bg-[#FE2C55]'
-                        }`}
-                        style={{
-                          width: `${Math.min(100, (recordingSec / Math.max(15, durationSec)) * 100)}%`,
-                        }}
-                      />
-                      {durationSec >= 120 && (
-                        <div
-                          title="Palier monétisation 1 min"
-                          className="absolute top-0 bottom-0 w-0.5 bg-[#25F4EE]"
-                          style={{ left: `${Math.min(95, (60 / durationSec) * 100)}%` }}
-                        />
-                      )}
-                    </div>
-                    <div className="flex justify-center">
-                      <div className="px-3 py-1 rounded-full bg-black/75 backdrop-blur-sm border border-white/15 text-white text-xs tabular-nums font-semibold flex items-center gap-1.5">
-                        <span
-                          className={`w-2 h-2 rounded-full ${
-                            isPausedRecording ? 'bg-amber-400' : 'bg-[#FE2C55] animate-pulse'
-                          }`}
-                        />
-                        <span>
-                          {String(Math.floor(recordingSec / 60)).padStart(2, '0')}:
-                          {String(recordingSec % 60).padStart(2, '0')}
-                        </span>
-                        {recordingSec >= 60 && (
-                          <span className="text-[10px] text-[#25F4EE] ml-0.5">+1 min</span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Right-Side Labeled Camera Rail */}
-                {mode !== 'LIVE' && mode !== 'TEXTE' && (
-                  <div className="absolute right-3 top-10 z-20 flex flex-col items-center gap-3 max-h-[82%] overflow-y-auto no-scrollbar py-1">
-                    <button
-                      type="button"
-                      onClick={() => void handleFlipCamera()}
-                      aria-label="Retourner la caméra"
-                      className="flex flex-col items-center gap-0.5 text-white cursor-pointer active:scale-90 transition-transform drop-shadow"
-                    >
-                      <RefreshCw className="w-5 h-5" strokeWidth={2} />
-                      <span className="text-[9.5px] font-medium text-white/90">Tourner</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setScreenTorch((v) => !v)}
-                      aria-label="Éclairage écran"
-                      className={`flex flex-col items-center gap-0.5 cursor-pointer active:scale-90 transition-transform drop-shadow ${
-                        screenTorch ? 'text-amber-300' : 'text-white'
-                      }`}
-                    >
-                      <Zap className="w-5 h-5" strokeWidth={2} />
-                      <span className="text-[9.5px] font-medium opacity-90">Flash</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setTimerSec((t) => (t === 0 ? 3 : t === 3 ? 10 : 0))
-                      }
-                      aria-label="Minuteur"
-                      className={`flex flex-col items-center gap-0.5 cursor-pointer active:scale-90 transition-transform drop-shadow ${
-                        timerSec > 0 ? 'text-[#25F4EE]' : 'text-white'
-                      }`}
-                    >
-                      <Timer className="w-5 h-5" strokeWidth={2} />
-                      <span className="text-[9.5px] font-semibold tabular-nums opacity-90">
-                        {timerSec > 0 ? `${timerSec}s` : 'Timer'}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setGridEnabled((v) => !v)}
-                      aria-label="Grille de cadrage"
-                      className={`cursor-pointer active:scale-90 transition-transform ${
-                        gridEnabled ? 'text-[#25F4EE]' : 'text-white'
-                      }`}
-                    >
-                      <Grid3X3 className="w-6 h-6" strokeWidth={2} />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEffectsTrayOpen((v) => !v);
-                        setFiltersTrayOpen(false);
-                        setStickersTrayOpen(false);
-                      }}
-                      aria-label="Effets"
-                      className={`cursor-pointer active:scale-90 transition-transform ${
-                        selectedEffectId !== 'none' ? 'text-[#25F4EE]' : 'text-white'
-                      }`}
-                    >
-                      <Sparkles className="w-6 h-6" strokeWidth={2} />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setBeautyEnabled((v) => !v)}
-                      aria-label="Embellir"
-                      className={`relative cursor-pointer active:scale-90 transition-transform ${
-                        beautyEnabled ? 'text-[#FE2C55]' : 'text-white'
-                      }`}
-                    >
-                      <Wand2 className="w-6 h-6" strokeWidth={2} />
-                      {beautyEnabled && (
-                        <span className="w-2 h-2 rounded-full bg-[#FE2C55] absolute -top-0.5 -right-0.5" />
-                      )}
-                    </button>
-
-                    {moreToolsOpen && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const idx = SPEEDS.indexOf(playbackSpeed);
-                            setPlaybackSpeed(SPEEDS[(idx + 1) % SPEEDS.length]);
-                          }}
-                          aria-label="Vitesse"
-                          className="text-[11px] font-bold font-mono-num text-white cursor-pointer"
-                        >
-                          {playbackSpeed}x
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setStickersTrayOpen((v) => !v);
-                            setFiltersTrayOpen(false);
-                            setEffectsTrayOpen(false);
-                          }}
-                          aria-label="Stickers"
-                          className={`cursor-pointer ${
-                            selectedStickers.length > 0 ? 'text-amber-400' : 'text-white'
-                          }`}
-                        >
-                          <Smile className="w-5 h-5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setAudioMix((prev) =>
-                              prev === 'mix' ? 'original' : prev === 'original' ? 'music' : 'mix'
-                            )
-                          }
-                          aria-label="Mix Audio"
-                          className="text-[#25F4EE] cursor-pointer"
-                        >
-                          <Mic className="w-5 h-5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setMode(mode === 'MONTAGE' ? 'CAMÉRA' : 'MONTAGE')}
-                          aria-label="Montage"
-                          className={`cursor-pointer ${
-                            mode === 'MONTAGE' ? 'text-[#FE2C55]' : 'text-white'
-                          }`}
-                        >
-                          <Scissors className="w-5 h-5" />
-                        </button>
-                      </>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => setMoreToolsOpen((v) => !v)}
-                      aria-label="Plus d'outils"
-                      className={`text-white/80 cursor-pointer transition-transform ${
-                        moreToolsOpen ? 'rotate-180' : ''
-                      }`}
-                    >
-                      <ChevronDown className="w-5 h-5" />
-                    </button>
-                  </div>
-                )}
-
-                {/* Chic Filters Gallery on Camera Stage */}
+                {/* Chic Filters Gallery */}
                 {filtersTrayOpen && (
-                  <div className="absolute bottom-3 left-3 right-3 z-30">
+                  <div className="absolute bottom-[168px] left-3 right-3 z-30">
                     <StudioFiltersGallery
                       selectedFilterId={selectedFilterId}
                       filterIntensity={filterIntensity}
@@ -2352,7 +2440,7 @@ export function CreateView({
 
                 {/* Quick Effects Pop-up Tray */}
                 {effectsTrayOpen && (
-                  <div className="absolute bottom-3 left-3 right-3 z-30 p-2.5 rounded-2xl bg-neutral-950/94 backdrop-blur-xl border border-white/15 flex items-center gap-2 overflow-x-auto no-scrollbar shadow-2xl">
+                  <div className="absolute bottom-[168px] left-3 right-3 z-30 p-2.5 rounded-2xl bg-neutral-950/90 backdrop-blur-xl border border-white/15 flex items-center gap-2 overflow-x-auto no-scrollbar shadow-2xl">
                     {STUDIO_EFFECTS.map((eff) => (
                       <button
                         key={eff.id}
@@ -2364,7 +2452,7 @@ export function CreateView({
                         className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 border cursor-pointer ${
                           eff.id === selectedEffectId
                             ? 'bg-[#25F4EE] border-[#25F4EE] text-black'
-                            : 'bg-white/[0.06] border-white/10 text-neutral-200 hover:bg-white/[0.12]'
+                            : 'bg-white/[0.08] border-white/15 text-white hover:bg-white/[0.16]'
                         }`}
                       >
                         {eff.label}
@@ -2375,7 +2463,7 @@ export function CreateView({
 
                 {/* Quick Stickers Pop-up Tray */}
                 {stickersTrayOpen && (
-                  <div className="absolute bottom-3 left-3 right-3 z-30 p-2.5 rounded-2xl bg-neutral-950 border border-white/15 flex items-center gap-2 overflow-x-auto no-scrollbar">
+                  <div className="absolute bottom-[168px] left-3 right-3 z-30 p-2.5 rounded-2xl bg-neutral-950/90 backdrop-blur-xl border border-white/15 flex items-center gap-2 overflow-x-auto no-scrollbar">
                     {STICKER_OPTIONS.map((stk) => (
                       <button
                         key={stk}
@@ -2392,129 +2480,403 @@ export function CreateView({
                     ))}
                   </div>
                 )}
+
+                {/* LIVE Launch Studio overlay panel */}
+                {mode === 'LIVE' && (
+                  <div className="absolute inset-x-3 bottom-4 z-20 max-w-md mx-auto">
+                    <LiveLaunchStudio
+                      currentUserAvatar={currentUserAvatar}
+                      liveTitle={liveTitle}
+                      onChangeTitle={setLiveTitle}
+                      liveMode={liveMode}
+                      onChangeLiveMode={setLiveMode}
+                      gameCategory={liveGameCategory}
+                      onChangeGameCategory={setLiveGameCategory}
+                      goalUsd={liveGoalUsd}
+                      onChangeGoalUsd={setLiveGoalUsd}
+                      goalLabel={liveGoalLabel}
+                      onChangeGoalLabel={setLiveGoalLabel}
+                      quality={liveQuality}
+                      onChangeQuality={setLiveQuality}
+                      beautyEnabled={beautyEnabled}
+                      onToggleBeauty={() => setBeautyEnabled((v) => !v)}
+                      onFlipCamera={() => void handleFlipCamera()}
+                      onToggleEffects={() => setEffectsTrayOpen((v) => !v)}
+                      activeStream={streamRef.current}
+                      onLaunch={(cfg) => handleLaunchRealLive(cfg)}
+                    />
+                  </div>
+                )}
               </div>
             )}
-          </div>
 
-          {/* Bottom Dock: either LIVE pre-dock (19:43) or Camera Dock (19:42) */}
-          <footer className="relative z-30 bg-black pt-2 pb-[max(0.65rem,env(safe-area-inset-bottom))] px-3">
-            <div className="max-w-md mx-auto space-y-3">
+            {/* Floating Top Header: [X]   [♪ Ajouter un son]   [Flip / Flash] */}
+            <header className="absolute top-0 inset-x-0 z-30 pt-[max(0.75rem,env(safe-area-inset-top))] px-3.5 flex items-start justify-between pointer-events-none">
+              <button
+                type="button"
+                onClick={() => {
+                  stopCamera();
+                  onClose();
+                }}
+                aria-label="Fermer la caméra"
+                className="pointer-events-auto w-10 h-10 flex items-center justify-center text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.8)] cursor-pointer active:scale-90 transition-transform"
+              >
+                <X className="w-7 h-7" strokeWidth={2.2} />
+              </button>
+
               {mode === 'LIVE' ? (
-                <LiveLaunchStudio
-                  currentUserAvatar={currentUserAvatar}
-                  liveTitle={liveTitle}
-                  onChangeTitle={setLiveTitle}
-                  liveMode={liveMode}
-                  onChangeLiveMode={setLiveMode}
-                  gameCategory={liveGameCategory}
-                  onChangeGameCategory={setLiveGameCategory}
-                  goalUsd={liveGoalUsd}
-                  onChangeGoalUsd={setLiveGoalUsd}
-                  goalLabel={liveGoalLabel}
-                  onChangeGoalLabel={setLiveGoalLabel}
-                  quality={liveQuality}
-                  onChangeQuality={setLiveQuality}
-                  beautyEnabled={beautyEnabled}
-                  onToggleBeauty={() => setBeautyEnabled((v) => !v)}
-                  onFlipCamera={() => void handleFlipCamera()}
-                  onToggleEffects={() => setEffectsTrayOpen((v) => !v)}
-                  activeStream={streamRef.current}
-                  onLaunch={(cfg) => handleLaunchRealLive(cfg)}
-                />
-              ) : mode !== 'CRÉER' ? (
-                <>
-                  {/* Duration / Mode pill strip: 10 min · 60 s · 15 s · PHOTO · TEXTE */}
-                  <div className="flex items-center justify-center gap-2 overflow-x-auto no-scrollbar">
-                    {CAMERA_SUB_STRIP.map((sub) => {
-                      const isSel =
-                        sub.mode === 'CAMÉRA'
-                          ? mode === 'CAMÉRA' && durationSec === sub.sec
-                          : mode === sub.mode;
-                      return (
-                        <button
-                          key={sub.id}
-                          type="button"
-                          onClick={() => {
-                            setMode(sub.mode);
-                            if (sub.sec) setDurationSec(sub.sec);
-                          }}
-                          className={`px-3 py-1 rounded-full text-[13px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                            isSel
-                              ? 'bg-white text-black'
-                              : 'text-white/90 hover:text-white'
-                          }`}
-                        >
-                          {sub.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                <span className="mt-1.5 h-8 px-3 rounded-full bg-black/50 backdrop-blur-md text-xs font-semibold text-white inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-[#FE2C55] animate-pulse" />
+                  <span>{getLiveModeDef(liveMode).label}</span>
+                </span>
+              ) : mode !== 'CRÉER' && !isRecording ? (
+                <button
+                  type="button"
+                  onClick={() => setSoundPickerOpen(true)}
+                  className="pointer-events-auto mt-0.5 h-9 px-4 rounded-full bg-black/45 hover:bg-black/60 backdrop-blur-md text-white text-[13.5px] font-semibold inline-flex items-center gap-1.5 max-w-[205px] shadow cursor-pointer"
+                >
+                  <Music className="w-3.5 h-3.5 text-white shrink-0" strokeWidth={2.4} />
+                  <span className="truncate">
+                    {selectedSound === SOUND_LIBRARY[0].title ? 'Ajouter un son' : selectedSound}
+                  </span>
+                </button>
+              ) : (
+                <div />
+              )}
 
-                  {/* Shutter Row: Gallery / Zoom left | Big double-ring Shutter center | Pause or Templates right */}
-                  <div className="flex items-center justify-between px-4">
+              {/* Top-Right Stack: Flip Camera, then Flash Off/On */}
+              {mode !== 'CRÉER' ? (
+                <div className="pointer-events-auto flex flex-col items-center gap-4 pt-1 pr-0.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleFlipCamera()}
+                    aria-label="Retourner la caméra"
+                    className="w-9 h-9 flex items-center justify-center text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] cursor-pointer active:scale-90 transition-transform"
+                  >
+                    <RefreshCw className="w-6 h-6" strokeWidth={2.1} />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleFlash()}
+                    aria-label={flashOn ? 'Désactiver le flash' : 'Activer le flash'}
+                    className={`w-9 h-9 flex items-center justify-center drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] cursor-pointer active:scale-90 transition-transform ${
+                      flashOn ? 'text-amber-300' : 'text-white'
+                    }`}
+                  >
+                    {flashOn ? (
+                      <Zap className="w-6 h-6 fill-amber-300" strokeWidth={2.1} />
+                    ) : (
+                      <ZapOff className="w-6 h-6" strokeWidth={2.1} />
+                    )}
+                  </button>
+                </div>
+              ) : (
+                <div className="w-10" />
+              )}
+            </header>
+
+            {/* Right Vertical Labeled Rail (strictly 1 item per line, shrink-0 so labels NEVER overlap) */}
+            {mode !== 'LIVE' && mode !== 'CRÉER' && mode !== 'TEXTE' && (
+              <div className="absolute right-3.5 top-[118px] bottom-[198px] z-20 flex flex-col items-end gap-3 overflow-y-auto no-scrollbar py-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTimerSec((t) => (t === 0 ? 3 : t === 3 ? 10 : 0))
+                  }
+                  aria-label="Minuterie"
+                  className={`shrink-0 h-8 flex items-center justify-end gap-2.5 whitespace-nowrap cursor-pointer active:scale-95 transition-transform drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] ${
+                    timerSec > 0 ? 'text-[#25F4EE]' : 'text-white'
+                  }`}
+                >
+                  <span className="text-[12.5px] font-semibold leading-normal whitespace-nowrap">
+                    {timerSec > 0 ? `${timerSec} s` : 'Minuterie'}
+                  </span>
+                  <Timer className="w-6 h-6 shrink-0" strokeWidth={2} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLayoutMode((m) => {
+                      const next = m === 'off' ? 'grid' : m === 'grid' ? 'split' : 'off';
+                      setGridEnabled(next === 'grid');
+                      return next;
+                    });
+                  }}
+                  aria-label="Disposition"
+                  className={`shrink-0 h-8 flex items-center justify-end gap-2.5 whitespace-nowrap cursor-pointer active:scale-95 transition-transform drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] ${
+                    layoutMode !== 'off' ? 'text-[#25F4EE]' : 'text-white'
+                  }`}
+                >
+                  <span className="text-[12.5px] font-semibold leading-normal whitespace-nowrap">
+                    {layoutMode === 'grid'
+                      ? 'Grille'
+                      : layoutMode === 'split'
+                        ? 'Duo'
+                        : 'Disposition'}
+                  </span>
+                  <LayoutGrid className="w-6 h-6 shrink-0" strokeWidth={2} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCaptureRatio((r) => (r === '9:16' ? '3:4' : r === '3:4' ? '1:1' : '9:16'))
+                  }
+                  aria-label="Format"
+                  className={`shrink-0 h-8 flex items-center justify-end gap-2.5 whitespace-nowrap cursor-pointer active:scale-95 transition-transform drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] ${
+                    captureRatio !== '9:16' ? 'text-[#25F4EE]' : 'text-white'
+                  }`}
+                >
+                  <span className="text-[12.5px] font-semibold leading-normal whitespace-nowrap">
+                    {captureRatio !== '9:16' ? captureRatio : 'Format'}
+                  </span>
+                  <RectangleVertical className="w-6 h-6 shrink-0" strokeWidth={2} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setBeautyEnabled((v) => !v)}
+                  aria-label="Retouche"
+                  className={`shrink-0 h-8 flex items-center justify-end gap-2.5 whitespace-nowrap cursor-pointer active:scale-95 transition-transform drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] ${
+                    beautyEnabled ? 'text-[#FE2C55]' : 'text-white'
+                  }`}
+                >
+                  <span className="text-[12.5px] font-semibold leading-normal whitespace-nowrap">
+                    Retouche
+                  </span>
+                  <span className="relative flex items-center justify-center shrink-0">
+                    <Wand2 className="w-6 h-6 shrink-0" strokeWidth={2} />
+                    <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#FE2C55] border border-black/40" />
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setTeleprompterOpen((v) => !v)}
+                  aria-label="Téléprompteur"
+                  className={`shrink-0 h-8 flex items-center justify-end gap-2.5 whitespace-nowrap cursor-pointer active:scale-95 transition-transform drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] ${
+                    teleprompterOpen ? 'text-[#25F4EE]' : 'text-white'
+                  }`}
+                >
+                  <span className="text-[12.5px] font-semibold leading-normal whitespace-nowrap">
+                    Téléprompteur
+                  </span>
+                  <AlignLeft className="w-6 h-6 shrink-0" strokeWidth={2} />
+                </button>
+
+                {moreToolsOpen && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStickersTrayOpen((v) => !v);
+                        setFiltersTrayOpen(false);
+                        setEffectsTrayOpen(false);
+                      }}
+                      aria-label="Stickers"
+                      className={`shrink-0 h-8 flex items-center justify-end gap-2.5 whitespace-nowrap cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] ${
+                        selectedStickers.length > 0 ? 'text-amber-300' : 'text-white'
+                      }`}
+                    >
+                      <span className="text-[12.5px] font-semibold leading-normal whitespace-nowrap">
+                        Stickers
+                      </span>
+                      <Smile className="w-5 h-5 shrink-0" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFiltersTrayOpen((v) => !v);
+                        setEffectsTrayOpen(false);
+                        setStickersTrayOpen(false);
+                      }}
+                      aria-label="Filtres"
+                      className={`shrink-0 h-8 flex items-center justify-end gap-2.5 whitespace-nowrap cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] ${
+                        selectedFilterId !== 'none' ? 'text-[#25F4EE]' : 'text-white'
+                      }`}
+                    >
+                      <span className="text-[12.5px] font-semibold leading-normal whitespace-nowrap">
+                        Filtres
+                      </span>
+                      <SlidersHorizontal className="w-5 h-5 shrink-0" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const idx = SPEEDS.indexOf(playbackSpeed);
+                        setPlaybackSpeed(SPEEDS[(idx + 1) % SPEEDS.length]);
+                      }}
+                      aria-label="Vitesse"
+                      className="shrink-0 h-8 flex items-center justify-end gap-2.5 whitespace-nowrap text-white cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]"
+                    >
+                      <span className="text-[12.5px] font-semibold leading-normal whitespace-nowrap">
+                        Vitesse {playbackSpeed}×
+                      </span>
+                      <Gauge className="w-5 h-5 shrink-0" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setDraftsDrawerOpen(true)}
+                      aria-label="Brouillons"
+                      className="shrink-0 h-8 flex items-center justify-end gap-2.5 whitespace-nowrap text-white cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]"
+                    >
+                      <span className="text-[12.5px] font-semibold leading-normal whitespace-nowrap">
+                        Brouillons{drafts.length > 0 ? ` (${drafts.length})` : ''}
+                      </span>
+                      <FileArchive className="w-5 h-5 shrink-0" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setMode(mode === 'MODÈLES' ? 'CAMÉRA' : 'MODÈLES')}
+                      aria-label="Modèles"
+                      className={`shrink-0 h-8 flex items-center justify-end gap-2.5 whitespace-nowrap cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] ${
+                        mode === 'MODÈLES' ? 'text-[#25F4EE]' : 'text-white'
+                      }`}
+                    >
+                      <span className="text-[12.5px] font-semibold leading-normal whitespace-nowrap">
+                        Modèles
+                      </span>
+                      <LayoutTemplate className="w-5 h-5 shrink-0" />
+                    </button>
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setMoreToolsOpen((v) => !v)}
+                  aria-label="Plus d'options"
+                  className="shrink-0 w-7 h-7 flex items-center justify-center text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] cursor-pointer active:scale-90 transition-transform"
+                >
+                  {moreToolsOpen ? (
+                    <ChevronDown className="w-5 h-5" strokeWidth={2.5} />
+                  ) : (
+                    <ChevronUp className="w-5 h-5" strokeWidth={2.5} />
+                  )}
+                </button>
+              </div>
+            )}
+
+            {/* Floating Bottom Controls over Live Camera:
+                [10 min  60 s  15 s  PHOTO  TEXTE]  +  [Shutter centered]  +  [Circular face effects right] */}
+            {mode !== 'LIVE' && mode !== 'CRÉER' && (
+              <div
+                className="absolute inset-x-0 bottom-4 z-20 flex flex-col items-center gap-3.5 px-3"
+                onTouchStart={(e) => handleModeSwipeStart(e.touches[0].clientX)}
+                onTouchEnd={(e) => handleModeSwipeEnd(e.changedTouches[0].clientX)}
+              >
+                {/* Swipeable Duration / Mode Strip */}
+                <div className="w-full max-w-md flex items-center justify-center gap-2 overflow-x-auto no-scrollbar">
+                  {CAMERA_SUB_STRIP.map((sub) => {
+                    const isSel =
+                      sub.mode === 'CAMÉRA'
+                        ? mode === 'CAMÉRA' && durationSec === sub.sec
+                        : mode === sub.mode;
+                    return (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        onClick={() => {
+                          setMode(sub.mode);
+                          if (sub.sec) setDurationSec(sub.sec);
+                        }}
+                        className={`px-3 py-1 rounded-full text-[13.5px] font-bold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+                          isSel
+                            ? 'bg-white text-black shadow-md'
+                            : 'text-white/95 drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)] hover:text-white'
+                        }`}
+                      >
+                        {sub.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Shutter Row: [Left zoom/spacer] | [Big White/Red Round Shutter] | [Circular face effects right] */}
+                <div className="w-full max-w-md grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+                  {/* Left slot: Zoom while recording, empty clean space otherwise (gallery lives in bottom black bar) */}
+                  <div className="flex items-center justify-end pr-3">
                     {isRecording ? (
                       <button
                         type="button"
                         onClick={handleCycleZoom}
                         aria-label="Zoom caméra"
-                        className="w-11 h-11 rounded-xl bg-neutral-900 border border-white/25 text-white text-xs font-bold tabular-nums flex items-center justify-center cursor-pointer shrink-0"
+                        className="w-11 h-11 rounded-full bg-black/55 backdrop-blur-md border border-white/30 text-white text-xs font-bold tabular-nums flex items-center justify-center cursor-pointer"
                       >
                         {zoomLevel}×
                       </button>
-                    ) : (
-                      <label
-                        title="Importer depuis la galerie"
-                        className="w-11 h-11 rounded-xl bg-neutral-900 border-2 border-white/80 flex items-center justify-center cursor-pointer overflow-hidden shrink-0"
-                      >
-                        {uploadingMedia ? (
-                          <Loader2 className="w-4 h-4 animate-spin text-[#25F4EE]" />
-                        ) : (
-                          <Upload className="w-5 h-5 text-white" />
-                        )}
-                        <input
-                          type="file"
-                          accept="image/*,video/*"
-                          disabled={uploadingMedia}
-                          onChange={handleFileChange}
-                          className="hidden"
+                    ) : null}
+                  </div>
+
+                  {/* Center Big Round Shutter Button (White in PHOTO/TEXTE, RED in video modes!) */}
+                  <button
+                    type="button"
+                    onClick={() => void handleShutterClick()}
+                    aria-label={
+                      mode === 'PHOTO'
+                        ? 'Prendre une photo'
+                        : isRecording
+                          ? 'Arrêter la vidéo'
+                          : mode === 'TEXTE'
+                            ? 'Continuer'
+                            : 'Filmer la vidéo'
+                    }
+                    className="relative w-[82px] h-[82px] rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
+                  >
+                    {/* Crisp outer white ring + live red recording progress arc */}
+                    <svg className="absolute inset-0 w-full h-full -rotate-90" viewBox="0 0 82 82">
+                      <circle
+                        cx="41"
+                        cy="41"
+                        r="38"
+                        fill="none"
+                        stroke="rgba(255,255,255,0.95)"
+                        strokeWidth="4.5"
+                      />
+                      {isRecording && (
+                        <circle
+                          cx="41"
+                          cy="41"
+                          r="38"
+                          fill="none"
+                          stroke="#FE2C55"
+                          strokeWidth="4.5"
+                          strokeLinecap="round"
+                          strokeDasharray={2 * Math.PI * 38}
+                          strokeDashoffset={
+                            2 *
+                            Math.PI *
+                            38 *
+                            (1 - Math.min(1, recordingSec / Math.max(15, durationSec)))
+                          }
                         />
-                      </label>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => void handleShutterClick()}
-                      aria-label={
-                        mode === 'PHOTO'
-                          ? 'Prendre une photo'
-                          : isRecording
-                            ? 'Arrêter et éditer'
-                            : mode === 'TEXTE'
-                              ? 'Publier le texte'
-                              : 'Filmer'
-                      }
-                      className="w-[74px] h-[74px] rounded-full border-[4px] border-white p-1 flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
-                    >
-                      {isRecording ? (
-                        <span className="w-7 h-7 rounded-md bg-[#FE2C55] flex items-center justify-center">
-                          <Square className="w-4 h-4 fill-white text-white" />
-                        </span>
-                      ) : mode === 'PHOTO' || mode === 'TEXTE' ? (
-                        <span className="w-full h-full rounded-full bg-white" />
-                      ) : (
-                        <span className="w-full h-full rounded-full bg-[#FE2C55]" />
                       )}
-                    </button>
+                    </svg>
+                    {isRecording ? (
+                      <span className="w-7 h-7 rounded-md bg-[#FE2C55] shadow-md" />
+                    ) : mode === 'PHOTO' || mode === 'TEXTE' ? (
+                      <span className="w-[66px] h-[66px] rounded-full bg-white shadow-inner" />
+                    ) : (
+                      <span className="w-[66px] h-[66px] rounded-full bg-[#FE2C55] shadow-inner" />
+                    )}
+                  </button>
 
+                  {/* Right slot: Circular Face Effects carousel like TikTok (or Pause/Resume while recording) */}
+                  <div className="flex items-center justify-start pl-2 overflow-hidden">
                     {isRecording ? (
                       <button
                         type="button"
                         onClick={handleTogglePauseRecording}
                         aria-label={isPausedRecording ? 'Reprendre' : 'Mettre en pause'}
-                        className={`w-11 h-11 rounded-xl border flex items-center justify-center cursor-pointer shrink-0 ${
+                        className={`w-11 h-11 rounded-full backdrop-blur-md border flex items-center justify-center cursor-pointer shrink-0 ${
                           isPausedRecording
-                            ? 'border-amber-400 text-amber-400 bg-neutral-900'
-                            : 'border-white/25 text-white bg-neutral-900'
+                            ? 'border-amber-400 text-amber-400 bg-black/60'
+                            : 'border-white/35 text-white bg-black/50'
                         }`}
                       >
                         {isPausedRecording ? (
@@ -2527,33 +2889,105 @@ export function CreateView({
                       <button
                         type="button"
                         onClick={() => setPublishSheetOpen(true)}
-                        className="h-10 px-3 rounded-xl bg-[#FE2C55] text-white text-xs font-bold cursor-pointer shrink-0"
+                        className="h-10 px-3.5 rounded-full bg-[#FE2C55] text-white text-xs font-bold cursor-pointer shrink-0"
                       >
                         Suivant
                       </button>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => setMode(mode === 'MODÈLES' ? 'CAMÉRA' : 'MODÈLES')}
-                        title="Modèles"
-                        aria-label="Modèles vidéo"
-                        className={`w-11 h-11 rounded-xl border flex items-center justify-center cursor-pointer shrink-0 ${
-                          mode === 'MODÈLES'
-                            ? 'border-[#25F4EE] text-[#25F4EE] bg-neutral-900'
-                            : 'border-white/20 text-white/80 bg-neutral-900'
-                        }`}
-                      >
-                        <LayoutTemplate className="w-5 h-5" />
-                      </button>
+                      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pr-1">
+                        {QUICK_EFFECT_CIRCLES.slice(1).map((fx) => {
+                          const isActive = selectedEffectId === fx.id;
+                          return (
+                            <button
+                              key={fx.id}
+                              type="button"
+                              onClick={() => {
+                                if (isActive) {
+                                  setSelectedEffectId('none');
+                                } else {
+                                  setSelectedEffectId(fx.id);
+                                  if (fx.filterId) {
+                                    setSelectedFilterId(fx.filterId);
+                                    setFilterIntensity(75);
+                                  }
+                                }
+                              }}
+                              aria-label={`Effet ${fx.label}`}
+                              title={fx.label}
+                              className={`relative w-11 h-11 rounded-full overflow-hidden shrink-0 cursor-pointer transition-transform active:scale-90 ${
+                                isActive
+                                  ? 'ring-2 ring-white ring-offset-1 ring-offset-black/40 scale-105'
+                                  : 'border-2 border-white/75'
+                              }`}
+                            >
+                              <img
+                                src={currentUserAvatar || fx.image}
+                                alt={fx.label}
+                                style={{
+                                  objectPosition: currentUserAvatar ? '50% 30%' : fx.objectPos,
+                                  filter: fx.css || undefined,
+                                }}
+                                className="w-full h-full object-cover"
+                              />
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEffectsTrayOpen((v) => !v);
+                            setFiltersTrayOpen(false);
+                            setStickersTrayOpen(false);
+                          }}
+                          aria-label="Tous les effets"
+                          className="w-10 h-10 rounded-full bg-black/50 backdrop-blur-md border border-white/60 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                        >
+                          <Sparkles className="w-4 h-4" />
+                        </button>
+                      </div>
                     )}
                   </div>
-                </>
-              ) : null}
+                </div>
+              </div>
+            )}
+          </div>
 
-              {/* Very Bottom 3 Tabs: LIVE · CAMÉRA · CRÉER */}
+          {/* Very Bottom Pure Black Bar: [Gallery thumbnail left]   LIVE   CAMÉRA   CRÉER */}
+          <footer className="relative z-30 shrink-0 bg-black pt-3 pb-[max(0.9rem,env(safe-area-inset-bottom))] px-5">
+            <div className="max-w-md mx-auto grid grid-cols-[44px_1fr_44px] items-center">
+              {/* Small gallery thumbnail button on the left to import video/photo */}
+              <label
+                title="Importer depuis la galerie"
+                aria-label="Importer depuis la galerie"
+                className="relative w-9 h-9 rounded-lg overflow-hidden border border-white/65 bg-neutral-900 flex items-center justify-center cursor-pointer active:scale-90 transition-transform"
+              >
+                {uploadingMedia ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-[#25F4EE]" />
+                ) : (
+                  <>
+                    <img
+                      src={currentUserAvatar || '/assets/images/creator-filming.jpg'}
+                      alt=""
+                      className="w-full h-full object-cover opacity-80"
+                    />
+                    <span className="absolute inset-0 bg-black/20 flex items-center justify-center">
+                      <ImageIcon className="w-3.5 h-3.5 text-white drop-shadow" />
+                    </span>
+                  </>
+                )}
+                <input
+                  type="file"
+                  accept="image/*,video/*"
+                  disabled={uploadingMedia}
+                  onChange={handleFileChange}
+                  className="hidden"
+                />
+              </label>
+
+              {/* Center Tabs: LIVE · CAMÉRA · CRÉER (CAMÉRA white, others gray) */}
               <div
                 ref={bottomModesRef}
-                className="flex items-center justify-center gap-7 pt-1"
+                className="flex items-center justify-center gap-7"
               >
                 {MAIN_TABS.map((tab) => {
                   const isActive = activeMainTab === tab.id;
@@ -2571,6 +3005,8 @@ export function CreateView({
                   );
                 })}
               </div>
+
+              <div aria-hidden="true" />
             </div>
           </footer>
         </>

@@ -1342,6 +1342,8 @@ export default function App() {
     imageUrl?: string;
     videoUrl?: string;
     thumbnailUrl?: string;
+    videoWidth?: number;
+    videoHeight?: number;
     svgMarkup?: string;
     textOverlay?: string;
     filterCss?: string;
@@ -1371,6 +1373,8 @@ export default function App() {
       imageUrl: payload.imageUrl,
       videoUrl: payload.videoUrl,
       thumbnailUrl: payload.thumbnailUrl,
+      videoWidth: payload.videoWidth,
+      videoHeight: payload.videoHeight,
       title: payload.title,
       hashtags: payload.hashtags,
       svgMarkup: payload.svgMarkup,
@@ -2408,21 +2412,23 @@ export default function App() {
       {/* Offline Connectivity Indicator */}
       <OfflineIndicator />
 
-      {/* Always-Visible Bottom Navigation Bar */}
-      <BottomNavBar
-        activeTab={activeTab}
-        onSelectTab={(tab) => {
-          if (tab === 'create') {
-            setActiveDraft(null);
-            setDuetSource(null);
-            setCreateInitialMode('CAMÉRA');
-          }
-          setActiveTab(tab);
-        }}
-        unreadMessagesCount={unreadMessagesCount}
-        isDarkTheme={isDarkScreen}
-        isOwner={false}
-      />
+      {/* Bottom Navigation Bar (hidden on full-screen Camera/Create screen like TikTok) */}
+      {activeTab !== 'create' && (
+        <BottomNavBar
+          activeTab={activeTab}
+          onSelectTab={(tab) => {
+            if (tab === 'create') {
+              setActiveDraft(null);
+              setDuetSource(null);
+              setCreateInitialMode('CAMÉRA');
+            }
+            setActiveTab(tab);
+          }}
+          unreadMessagesCount={unreadMessagesCount}
+          isDarkTheme={isDarkScreen}
+          isOwner={false}
+        />
+      )}
 
       {/* Fullscreen 24h Story Viewer Modal */}
       {storyViewerIndex !== null && stories.length > 0 && (

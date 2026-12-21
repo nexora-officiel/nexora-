@@ -61,6 +61,7 @@ import {
   preloadNextSlideMedia,
 } from '../utils/videoEngine';
 import { useBackHandler } from '../utils/backNavigation';
+import { shouldUseContainFit } from '../utils/mediaFit';
 
 interface HomeFeedViewProps {
   videos: VideoPost[];
@@ -212,6 +213,7 @@ export function HomeFeedView({
 }: HomeFeedViewProps) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
+  const ambientVideoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const preloadAbortRef = useRef<AbortController | null>(null);
   const stallTimerRef = useRef<number | null>(null);
   const stallToastShownRef = useRef(false);
@@ -428,11 +430,12 @@ export function HomeFeedView({
   );
   const canPlayActiveFeed = isDocumentVisible && !hasBlockingSheet;
 
-  // Enforce immediate stop of every off-screen or non-visible video element
+  // Enforce immediate stop of every off-screen or non-visible video element (and its blurred backdrop)
   useEffect(() => {
     const activeId = currentVideo?.id;
     for (const [id, el] of Object.entries(videoRefs.current)) {
       if (!el) continue;
+      const ambientEl = ambientVideoRefs.current[id];
       const shouldPlay =
         id === activeId &&
         canPlayActiveFeed &&
@@ -440,8 +443,10 @@ export function HomeFeedView({
         (autoPlayVideos || el.dataset.userPlayed === '1');
       if (!shouldPlay) {
         if (!el.paused) el.pause();
-      } else if (el.paused) {
-        el.play().catch(() => {});
+        if (ambientEl && !ambientEl.paused) ambientEl.pause();
+      } else {
+        if (el.paused) el.play().catch(() => {});
+        if (ambientEl && ambientEl.paused) ambientEl.play().catch(() => {});
       }
     }
   }, [currentVideo?.id, canPlayActiveFeed, pausedIds, autoPlayVideos]);
@@ -462,6 +467,13 @@ export function HomeFeedView({
           if (!entry.isIntersecting || entry.intersectionRatio < 0.5) {
             if (vidId && videoRefs.current[vidId] && !videoRefs.current[vidId]!.paused) {
               videoRefs.current[vidId]!.pause();
+            }
+            if (
+              vidId &&
+              ambientVideoRefs.current[vidId] &&
+              !ambientVideoRefs.current[vidId]!.paused
+            ) {
+              ambientVideoRefs.current[vidId]!.pause();
             }
           } else if (entry.intersectionRatio >= 0.65 && idx >= 0) {
             setActiveIndex((prev) => (prev !== idx ? idx : prev));
@@ -856,7 +868,7 @@ export function HomeFeedView({
   return (
     <div className="relative w-full h-[calc(100dvh-60px)] lg:h-dvh bg-black text-white flex overflow-hidden">
       {/* Main Vertical Snap-Scroll Video Viewport */}
-      <div className="relative flex-1 h-full flex items-center justify-center bg-neutral-950 lg:py-3">
+      <div className="relative flex-1 h-full flex items-center justify-center bg-black lg:py-3">
         {/* Top Overlay Bar: [TV LIVE]  Communauté  Explorer  Suivis  Pour toi  [Loupe] */}
         {!clearDisplayMode && (
         <header className="absolute top-0 left-0 right-0 z-30 bg-gradient-to-b from-black/70 via-black/25 to-transparent pt-[max(0.75rem,env(safe-area-inset-top))] pb-5 px-3 sm:px-5">
@@ -1477,7 +1489,7 @@ export function HomeFeedView({
         <div
           ref={scrollContainerRef}
           onScroll={handleScroll}
-          className="w-full md:w-[min(100%,calc((100dvh-60px)*9/16))] lg:w-[min(100%,calc((100dvh-24px)*9/16))] lg:max-w-[500px] lg:rounded-2xl lg:border lg:border-white/10 h-full overflow-y-scroll snap-y snap-mandatory overscroll-y-contain no-scrollbar bg-black scroll-smooth will-change-scroll shadow-2xl"
+          className="w-full md:w-[min(100%,calc((100dvh-60px)*9/16))] lg:w-[min(100%,calc((100dvh-24px)*9/16))] lg:rounded-2xl lg:border lg:border-white/10 h-full overflow-y-scroll snap-y snap-mandatory overscroll-y-contain no-scrollbar bg-black scroll-smooth will-change-scroll shadow-2xl"
         >
           {filteredVideos.length === 0 ? (
             <div className="relative h-full flex flex-col items-center justify-center p-6 pt-28 text-center space-y-5 overflow-y-auto overflow-x-hidden">
@@ -1610,12 +1622,16 @@ export function HomeFeedView({
                 (s) => s.authorHandle.toLowerCase() === video.authorHandle.toLowerCase()
               );
 
+              const useContainFit =
+                landscapeById[video.id] ??
+                shouldUseContainFit(video.videoWidth, video.videoHeight);
+
               return (
                 <article
                   key={video.id}
                   data-slide-index={idx}
                   data-video-id={video.id}
-                  className="relative w-full h-full snap-start snap-always overflow-hidden bg-neutral-950 select-none"
+                  className="relative w-full h-full snap-start snap-always overflow-hidden bg-black select-none"
                 >
                   {/* Visual media surface (1 tap = pause/play, 3 taps = J'aime, appui long = menu TikTok télécharger) */}
                   <div
@@ -1631,17 +1647,32 @@ export function HomeFeedView({
                     className="absolute inset-0 cursor-pointer flex items-center justify-center touch-pan-y"
                   >
                     {!shouldRenderMedia ? (
-                      <div className="w-full h-full bg-neutral-950" />
+                      <div className="w-full h-full bg-black" />
                     ) : videoSrc && !videoErrorIds[video.id] ? (
                       <div className="relative w-full h-full bg-black overflow-hidden">
-                        {/* Ambient blurred fill behind landscape videos so nothing gets clipped or looks empty */}
-                        {landscapeById[video.id] && posterSrc && (
+                        {/* TikTok-style ambient blurred same-video fill behind horizontal, square, or mismatched videos */}
+                        {useContainFit && posterSrc && (
                           <img
                             src={posterSrc}
                             alt=""
                             aria-hidden="true"
                             referrerPolicy="no-referrer"
-                            className="absolute inset-0 w-full h-full object-cover scale-110 blur-2xl opacity-45 pointer-events-none"
+                            className="absolute inset-0 w-full h-full object-cover scale-125 blur-2xl brightness-75 opacity-75 pointer-events-none"
+                          />
+                        )}
+                        {useContainFit && !dataSaver && !lowBandwidthMode && isCurrentSlide && (
+                          <video
+                            ref={(el) => {
+                              ambientVideoRefs.current[video.id] = el;
+                            }}
+                            src={videoSrc}
+                            poster={posterSrc}
+                            muted
+                            loop
+                            playsInline
+                            preload="auto"
+                            aria-hidden="true"
+                            className="absolute inset-0 w-full h-full object-cover scale-125 blur-2xl brightness-75 opacity-75 pointer-events-none"
                           />
                         )}
                         {/* Instant Poster Layer: eliminates black screen while buffering */}
@@ -1652,8 +1683,8 @@ export function HomeFeedView({
                             decoding="async"
                             referrerPolicy="no-referrer"
                             style={{ filter: video.filterCss }}
-                            className={`absolute inset-0 w-full h-full ${
-                              landscapeById[video.id] ? 'object-contain' : 'object-cover'
+                            className={`absolute inset-0 z-[1] w-full h-full ${
+                              useContainFit ? 'object-contain' : 'object-cover'
                             }`}
                           />
                         )}
@@ -1666,18 +1697,39 @@ export function HomeFeedView({
                             if (el.playbackRate !== activeSpeed) {
                               el.playbackRate = activeSpeed;
                             }
+                            const ambientEl = ambientVideoRefs.current[video.id];
+                            if (ambientEl && ambientEl.playbackRate !== activeSpeed) {
+                              ambientEl.playbackRate = activeSpeed;
+                            }
                             const wantPause =
                               !canPlayActiveFeed ||
                               isPaused ||
                               (!autoPlayVideos && !el.dataset.userPlayed);
                             if ((!isCurrentSlide || wantPause) && !el.paused) {
                               el.pause();
+                              if (ambientEl && !ambientEl.paused) ambientEl.pause();
                             } else if (isCurrentSlide && !wantPause && el.paused) {
                               el.play().catch(() => {});
+                              if (ambientEl && ambientEl.paused) ambientEl.play().catch(() => {});
                             }
                           }}
                           onPlay={(e) => {
                             e.currentTarget.dataset.userPlayed = '1';
+                            const ambientEl = ambientVideoRefs.current[video.id];
+                            if (ambientEl) {
+                              if (Math.abs(ambientEl.currentTime - e.currentTarget.currentTime) > 0.35) {
+                                ambientEl.currentTime = e.currentTarget.currentTime;
+                              }
+                              ambientEl.play().catch(() => {});
+                            }
+                          }}
+                          onPause={() => {
+                            const ambientEl = ambientVideoRefs.current[video.id];
+                            if (ambientEl && !ambientEl.paused) ambientEl.pause();
+                          }}
+                          onSeeked={(e) => {
+                            const ambientEl = ambientVideoRefs.current[video.id];
+                            if (ambientEl) ambientEl.currentTime = e.currentTarget.currentTime;
                           }}
                           autoPlay={isCurrentSlide && autoPlayVideos && canPlayActiveFeed}
                           loop
@@ -1692,9 +1744,14 @@ export function HomeFeedView({
                               setDurationById((prev) => ({ ...prev, [video.id]: dur }));
                             }
                             if (vidEl.videoWidth > 0 && vidEl.videoHeight > 0) {
-                              const isWide = vidEl.videoWidth / vidEl.videoHeight > 1.15;
+                              const needsContain = shouldUseContainFit(
+                                vidEl.videoWidth,
+                                vidEl.videoHeight
+                              );
                               setLandscapeById((prev) =>
-                                prev[video.id] === isWide ? prev : { ...prev, [video.id]: isWide }
+                                prev[video.id] === needsContain
+                                  ? prev
+                                  : { ...prev, [video.id]: needsContain }
                               );
                             }
                           }}
@@ -1740,6 +1797,13 @@ export function HomeFeedView({
                           }}
                           onTimeUpdate={(e) => {
                             const el = e.currentTarget;
+                            const ambientEl = ambientVideoRefs.current[video.id];
+                            if (
+                              ambientEl &&
+                              Math.abs(ambientEl.currentTime - el.currentTime) > 0.45
+                            ) {
+                              ambientEl.currentTime = el.currentTime;
+                            }
                             if (el.duration > 0) {
                               const now = performance.now();
                               const pct = Math.min(100, (el.currentTime / el.duration) * 100);
@@ -1763,8 +1827,8 @@ export function HomeFeedView({
                           onError={() =>
                             setVideoErrorIds((prev) => ({ ...prev, [video.id]: true }))
                           }
-                          className={`relative z-[1] w-full h-full ${
-                            landscapeById[video.id] ? 'object-contain' : 'object-cover'
+                          className={`relative z-[2] w-full h-full ${
+                            useContainFit ? 'object-contain' : 'object-cover'
                           } transition-opacity duration-150 ${
                             isVideoReady || !posterSrc ? 'opacity-100' : 'opacity-0'
                           }`}
@@ -1781,13 +1845,13 @@ export function HomeFeedView({
                       />
                     ) : video.imageUrl ? (
                       <div className="relative w-full h-full bg-black overflow-hidden">
-                        {landscapeById[video.id] && (
+                        {useContainFit && (
                           <img
                             src={buildAdaptiveMediaUrl(video.imageUrl, 'low') || video.imageUrl}
                             alt=""
                             aria-hidden="true"
                             referrerPolicy="no-referrer"
-                            className="absolute inset-0 w-full h-full object-cover scale-110 blur-2xl opacity-45 pointer-events-none"
+                            className="absolute inset-0 w-full h-full object-cover scale-125 blur-2xl brightness-75 opacity-75 pointer-events-none"
                           />
                         )}
                         <img
@@ -1799,15 +1863,20 @@ export function HomeFeedView({
                           onLoad={(e) => {
                             const imgEl = e.currentTarget;
                             if (imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
-                              const isWide = imgEl.naturalWidth / imgEl.naturalHeight > 1.15;
+                              const needsContain = shouldUseContainFit(
+                                imgEl.naturalWidth,
+                                imgEl.naturalHeight
+                              );
                               setLandscapeById((prev) =>
-                                prev[video.id] === isWide ? prev : { ...prev, [video.id]: isWide }
+                                prev[video.id] === needsContain
+                                  ? prev
+                                  : { ...prev, [video.id]: needsContain }
                               );
                             }
                           }}
                           style={{ filter: video.filterCss }}
                           className={`relative z-[1] w-full h-full ${
-                            landscapeById[video.id] ? 'object-contain' : 'object-cover'
+                            useContainFit ? 'object-contain' : 'object-cover'
                           } transition-transform duration-700 ${
                             isPaused || !isCurrentSlide ? 'scale-100' : 'scale-[1.02]'
                           }`}
@@ -1848,9 +1917,12 @@ export function HomeFeedView({
                       </div>
                     )}
 
-                    {/* Contrast scrim for text legibility */}
+                    {/* Subtle edge-only contrast scrims so the center of the video stays 100% vivid & unobstructed */}
                     {!clearDisplayMode && (
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-black/40 pointer-events-none" />
+                      <>
+                        <div className="absolute inset-x-0 top-0 h-28 z-[3] bg-gradient-to-b from-black/45 to-transparent pointer-events-none" />
+                        <div className="absolute inset-x-0 bottom-0 h-48 z-[3] bg-gradient-to-t from-black/70 via-black/25 to-transparent pointer-events-none" />
+                      </>
                     )}
 
                     {/* Triple-Tap Heart Bursts */}
@@ -1954,7 +2026,7 @@ export function HomeFeedView({
 
                   {/* RIGHT ACTION RAIL: Profil +, Cœur, Commentaire, Enregistrer, Partage, Plus/Télécharger */}
                   {!clearDisplayMode && (
-                  <div className="absolute right-2.5 bottom-5 z-20 flex flex-col items-center gap-3.5">
+                  <div className="absolute right-2.5 bottom-4 z-20 flex flex-col items-center gap-3.5">
                     {/* 1. Photo de profil (ou Story) + bouton + */}
                     <div className="relative mb-1.5">
                       <button
@@ -2104,7 +2176,7 @@ export function HomeFeedView({
 
                   {/* BOTTOM-LEFT OVERLAY: Nom, Description, Musique, Vues, Badges Duo/Effet */}
                   {!clearDisplayMode && (
-                  <div className="absolute left-3.5 right-16 bottom-6 z-20 space-y-1.5 pointer-events-auto">
+                  <div className="absolute left-3.5 right-16 bottom-4 z-20 space-y-1.5 pointer-events-auto">
                     <div className="flex items-center gap-2 flex-wrap">
                       <button
                         type="button"
