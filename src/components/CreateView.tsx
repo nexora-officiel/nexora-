@@ -317,7 +317,7 @@ export function CreateView({
   const [grading, setGrading] = useState<ColorGradingState>(DEFAULT_GRADING);
   const [gradingTrayOpen, setGradingTrayOpen] = useState(false);
   const [trimTrayOpen, setTrimTrayOpen] = useState(false);
-  const [fitMode, setFitMode] = useState<'cover' | 'contain'>('cover');
+  const [fitMode, setFitMode] = useState<'cover' | 'contain'>('contain');
   const [previewPlaying, setPreviewPlaying] = useState(true);
   const [previewMuted, setPreviewMuted] = useState(false);
   const [previewCurrentTime, setPreviewCurrentTime] = useState(0);
@@ -333,7 +333,9 @@ export function CreateView({
   const [textPosition, setTextPosition] = useState<'top' | 'center' | 'bottom'>('center');
   const [textStyle, setTextStyle] = useState<'box' | 'plain' | 'accent'>('box');
   const [textColor, setTextColor] = useState<string>('#FFFFFF');
-  const [zoomLevel, setZoomLevel] = useState<1 | 1.5 | 2>(1);
+  const [zoomLevel, setZoomLevel] = useState<number>(1);
+  const [hwZoomRange, setHwZoomRange] = useState<{ min: number; max: number } | null>(null);
+  const [hwZoomActive, setHwZoomActive] = useState<boolean>(false);
   const [screenTorch, setScreenTorch] = useState(false);
   const [isPausedRecording, setIsPausedRecording] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -420,6 +422,11 @@ export function CreateView({
 
   const [cameraError, setCameraError] = useState<boolean>(false);
   const startingCameraRef = useRef<Promise<boolean> | null>(null);
+  const cameraStageRef = useRef<HTMLDivElement | null>(null);
+  const pinchStartDistRef = useRef<number | null>(null);
+  const pinchStartZoomRef = useRef<number>(1);
+  const zoomLevelRef = useRef<number>(1);
+  const hwZoomRangeRef = useRef<{ min: number; max: number } | null>(null);
 
   const activeFilter =
     STUDIO_FILTERS.find((f) => f.id === selectedFilterId) ?? STUDIO_FILTERS[0];
@@ -660,7 +667,7 @@ export function CreateView({
           duration: data.durationSec || prev?.duration || durationSec,
           sizeBytes: blob.size,
         }));
-        setFitMode('cover');
+        setFitMode('contain');
         showStatus('Vidéo prête ! Ajustez le montage puis publiez.', 'success', 2600);
       } else {
         setUploadedImage(data.url);
@@ -745,12 +752,14 @@ export function CreateView({
         }
         const hdVertical: MediaTrackConstraints = {
           facingMode: { ideal: nextFacing },
-          width: { ideal: 1080 },
-          height: { ideal: 1920 },
+          width: { ideal: 720 },
+          height: { ideal: 1280 },
+          aspectRatio: { ideal: 9 / 16 },
           frameRate: { ideal: 30, max: 60 },
         };
         const simpleFacing: MediaTrackConstraints = {
           facingMode: { ideal: nextFacing },
+          aspectRatio: { ideal: 9 / 16 },
         };
 
         // Check permission API once so we remember previous grants cleanly
@@ -802,6 +811,43 @@ export function CreateView({
         } catch {}
 
         streamRef.current = stream;
+        // Reset hardware zoom to normal 1x wide view so the person is never zoomed in
+        const videoTrack = stream.getVideoTracks?.()[0];
+        let detectedRange: { min: number; max: number } | null = null;
+        let hwApplied = false;
+        if (videoTrack) {
+          try {
+            const caps = (
+              typeof videoTrack.getCapabilities === 'function'
+                ? videoTrack.getCapabilities()
+                : {}
+            ) as { zoom?: { min?: number; max?: number } };
+            if (
+              caps?.zoom &&
+              typeof caps.zoom.min === 'number' &&
+              typeof caps.zoom.max === 'number' &&
+              caps.zoom.max > caps.zoom.min
+            ) {
+              detectedRange = { min: caps.zoom.min, max: caps.zoom.max };
+              const initialHwZoom = Math.min(
+                caps.zoom.max,
+                Math.max(caps.zoom.min, 1)
+              );
+              await videoTrack.applyConstraints({
+                advanced: [{ zoom: initialHwZoom } as MediaTrackConstraintSet],
+              });
+              hwApplied = true;
+            }
+          } catch {
+            // Hardware zoom not supported on this device/browser
+          }
+        }
+        hwZoomRangeRef.current = detectedRange;
+        setHwZoomRange(detectedRange);
+        setHwZoomActive(hwApplied);
+        zoomLevelRef.current = 1;
+        setZoomLevel(1);
+
         setCameraError(false);
         setCameraActive(true);
         setUploadedVideoUrl(undefined);
@@ -927,20 +973,72 @@ export function CreateView({
     }
   };
 
-  const handleCycleZoom = () => {
-    const next: 1 | 1.5 | 2 = zoomLevel === 1 ? 1.5 : zoomLevel === 1.5 ? 2 : 1;
-    setZoomLevel(next);
+  const applyCameraZoom = (requested: number) => {
+    const minVal = hwZoomRangeRef.current && hwZoomRangeRef.current.min < 1 ? 0.5 : 0.5;
+    const maxVal = hwZoomRangeRef.current ? Math.min(4, Math.max(2, hwZoomRangeRef.current.max)) : 3;
+    const clamped = Math.round(Math.max(minVal, Math.min(maxVal, requested)) * 10) / 10;
+    zoomLevelRef.current = clamped;
+    setZoomLevel(clamped);
+
     const track = streamRef.current?.getVideoTracks?.()[0];
-    if (track && typeof track.applyConstraints === 'function') {
-      try {
-        void track.applyConstraints({
-          advanced: [{ zoom: next } as MediaTrackConstraintSet],
-        });
-      } catch {
-        // Fallback to visual CSS scale zoom
-      }
+    const range = hwZoomRangeRef.current;
+    if (track && range && typeof track.applyConstraints === 'function') {
+      const targetHw = Math.max(range.min, Math.min(range.max, clamped));
+      track
+        .applyConstraints({
+          advanced: [{ zoom: targetHw } as MediaTrackConstraintSet],
+        })
+        .then(() => setHwZoomActive(true))
+        .catch(() => setHwZoomActive(false));
+    } else {
+      setHwZoomActive(false);
     }
   };
+
+  useEffect(() => {
+    const el = cameraStageRef.current;
+    const hasPreview = Boolean(uploadedVideoUrl || localPreviewVideo || uploadedImage);
+    if (!el || mode === 'LIVE' || mode === 'CRÉER' || mode === 'TEXTE' || hasPreview) {
+      return;
+    }
+
+    const getTouchDist = (t1: Touch, t2: Touch) =>
+      Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        pinchStartDistRef.current = getTouchDist(e.touches[0], e.touches[1]);
+        pinchStartZoomRef.current = zoomLevelRef.current;
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && pinchStartDistRef.current && pinchStartDistRef.current > 10) {
+        e.preventDefault();
+        const dist = getTouchDist(e.touches[0], e.touches[1]);
+        const ratio = dist / pinchStartDistRef.current;
+        applyCameraZoom(pinchStartZoomRef.current * ratio);
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) {
+        pinchStartDistRef.current = null;
+      }
+    };
+
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, uploadedVideoUrl, localPreviewVideo, uploadedImage]);
 
   const runWithOptionalTimer = (action: () => void) => {
     if (countdown !== null) {
@@ -1320,7 +1418,7 @@ export function CreateView({
     setMediaMeta(null);
     setCoverFrameUrl(undefined);
     setCoverTimeSec(0);
-    setFitMode('cover');
+    setFitMode('contain');
     setUploadProgress(0);
     setUploadFailed(false);
     lastUploadRef.current = null;
@@ -1489,7 +1587,7 @@ export function CreateView({
                       muted
                       playsInline
                       aria-hidden="true"
-                      className="absolute inset-0 w-full h-full object-cover object-center scale-125 blur-2xl brightness-75 opacity-80 pointer-events-none"
+                      className="hidden"
                     />
                   )}
                   <video
@@ -1514,8 +1612,8 @@ export function CreateView({
                         duration: dur || prev?.duration || 0,
                         sizeBytes: prev?.sizeBytes,
                       }));
-                      // Always auto-zoom & fill full 9:16 screen like TikTok (zero gray bands)
-                      setFitMode('cover');
+                      // Keep exact same normal uncropped distance as during filming (never zoomed in)
+                      setFitMode('contain');
                     }}
                     onTimeUpdate={(e) => {
                       const v = e.currentTarget;
@@ -1563,8 +1661,8 @@ export function CreateView({
                           duration: prev?.duration || 0,
                           sizeBytes: prev?.sizeBytes,
                         }));
-                        // Always auto-zoom & fill full 9:16 screen like TikTok (zero gray bands)
-                        setFitMode('cover');
+                        // Keep exact same normal uncropped distance as during filming
+                        setFitMode('contain');
                       }}
                       style={{ filter: activeFilterCss }}
                       className={`relative z-0 w-full h-full object-center ${fitMode === 'cover' ? 'object-cover' : 'object-contain'}`}
@@ -1836,18 +1934,18 @@ export function CreateView({
               <button
                 type="button"
                 onClick={() => setFitMode((m) => (m === 'cover' ? 'contain' : 'cover'))}
-                aria-label={fitMode === 'cover' ? 'Adapter format' : 'Remplir 9:16'}
+                aria-label={fitMode === 'cover' ? 'Distance normale' : 'Remplir 9:16'}
                 className={`shrink-0 flex flex-col items-center gap-0.5 cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] active:scale-95 transition-transform ${
-                  fitMode === 'cover' ? 'text-[#25F4EE]' : 'text-white'
+                  fitMode === 'contain' ? 'text-[#25F4EE]' : 'text-white'
                 }`}
               >
-                {fitMode === 'cover' ? (
-                  <Maximize2 className="w-[21px] h-[21px]" strokeWidth={2} />
-                ) : (
+                {fitMode === 'contain' ? (
                   <Minimize2 className="w-[21px] h-[21px]" strokeWidth={2} />
+                ) : (
+                  <Maximize2 className="w-[21px] h-[21px]" strokeWidth={2} />
                 )}
                 <span className="text-[10px] font-medium">
-                  {fitMode === 'cover' ? '9:16' : 'Complet'}
+                  {fitMode === 'contain' ? 'Normal' : '9:16'}
                 </span>
               </button>
 
@@ -2205,8 +2303,11 @@ export function CreateView({
                 />
               </div>
             ) : (
-              /* Real full-screen live phone camera feed — starts automatically, zero center prompt */
-              <div className="relative w-full h-full flex items-center justify-center overflow-hidden bg-black">
+              /* Real uncropped full-sensor live camera feed — 1x normal distance, pinch-to-zoom enabled */
+              <div
+                ref={cameraStageRef}
+                className="relative w-full h-full flex items-center justify-center overflow-hidden bg-black touch-pan-y"
+              >
                 <video
                   ref={(el) => {
                     videoPreviewRef.current = el;
@@ -2220,9 +2321,12 @@ export function CreateView({
                   playsInline
                   style={{
                     filter: activeFilterCss,
-                    transform: `${facingMode === 'user' ? 'scaleX(-1) ' : ''}${zoomLevel > 1 ? `scale(${zoomLevel})` : ''}`.trim() || undefined,
+                    transform:
+                      `${facingMode === 'user' ? 'scaleX(-1) ' : ''}${
+                        !hwZoomActive && zoomLevel > 1 ? `scale(${zoomLevel})` : ''
+                      }`.trim() || undefined,
                   }}
-                  className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-150 opacity-100"
+                  className="absolute inset-0 w-full h-full object-contain object-center transition-transform duration-150 opacity-100"
                 />
 
                 {/* Soft full-screen front-camera flash fill when active */}
@@ -2395,7 +2499,7 @@ export function CreateView({
 
                 {/* Retouche Intensity Slider (only when Retouche active & no tray covering) */}
                 {beautyEnabled && mode !== 'LIVE' && !filtersTrayOpen && !effectsTrayOpen && !stickersTrayOpen && !isRecording && (
-                  <div className="absolute bottom-[174px] left-1/2 -translate-x-1/2 z-20 w-[68%] max-w-[260px] flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-black/50 backdrop-blur-md">
+                  <div className="absolute bottom-[216px] left-1/2 -translate-x-1/2 z-20 w-[68%] max-w-[260px] flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-black/50 backdrop-blur-md">
                     <span className="text-[11px] font-semibold text-white shrink-0">Retouche</span>
                     <input
                       type="range"
@@ -2583,7 +2687,7 @@ export function CreateView({
 
             {/* Right Vertical Labeled Rail (strictly 1 item per line, shrink-0 so labels NEVER overlap) */}
             {mode !== 'LIVE' && mode !== 'CRÉER' && mode !== 'TEXTE' && (
-              <div className="absolute right-3.5 top-[118px] bottom-[198px] z-20 flex flex-col items-end gap-3 overflow-y-auto no-scrollbar py-1">
+              <div className="absolute right-3.5 top-[118px] bottom-[224px] z-20 flex flex-col items-end gap-3 overflow-y-auto no-scrollbar py-1">
                 <button
                   type="button"
                   onClick={() =>
@@ -2775,6 +2879,38 @@ export function CreateView({
                 onTouchStart={(e) => handleModeSwipeStart(e.touches[0].clientX)}
                 onTouchEnd={(e) => handleModeSwipeEnd(e.changedTouches[0].clientX)}
               >
+                {/* TikTok-style Zoom Pills: 0,5x · 1x · 2x (default 1x normal, uncropped) */}
+                {mode !== 'TEXTE' && mode !== 'MODÈLES' && !filtersTrayOpen && !effectsTrayOpen && !stickersTrayOpen && (
+                  <div className="flex items-center gap-1 px-1.5 py-1 rounded-full bg-black/45 backdrop-blur-md border border-white/10">
+                    {([0.5, 1, 2] as const).map((z) => {
+                      const active =
+                        z === 0.5
+                          ? zoomLevel < 0.85
+                          : z === 1
+                            ? zoomLevel >= 0.85 && zoomLevel < 1.5
+                            : zoomLevel >= 1.5;
+                      const label = z === 0.5 ? '0,5x' : `${z}x`;
+                      const canShowUltra = z !== 0.5 || !hwZoomRange || hwZoomRange.min <= 1;
+                      if (!canShowUltra) return null;
+                      return (
+                        <button
+                          key={z}
+                          type="button"
+                          onClick={() => applyCameraZoom(z)}
+                          aria-label={`Zoom ${label}`}
+                          className={`min-w-[38px] h-7 px-2 rounded-full text-[11px] font-bold tabular-nums transition-all cursor-pointer ${
+                            active
+                              ? 'bg-white text-black shadow-sm'
+                              : 'text-white/90 hover:text-white'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
                 {/* Swipeable Duration / Mode Strip */}
                 <div className="w-full max-w-md flex items-center justify-center gap-2 overflow-x-auto no-scrollbar">
                   {CAMERA_SUB_STRIP.map((sub) => {
@@ -2802,19 +2938,14 @@ export function CreateView({
                   })}
                 </div>
 
-                {/* Shutter Row: [Left zoom/spacer] | [Big White/Red Round Shutter] | [Circular face effects right] */}
+                {/* Shutter Row: [Left zoom indicator while recording] | [Big White/Red Round Shutter] | [Circular face effects right] */}
                 <div className="w-full max-w-md grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-                  {/* Left slot: Zoom while recording, empty clean space otherwise (gallery lives in bottom black bar) */}
+                  {/* Left slot: quick live zoom indicator while recording */}
                   <div className="flex items-center justify-end pr-3">
                     {isRecording ? (
-                      <button
-                        type="button"
-                        onClick={handleCycleZoom}
-                        aria-label="Zoom caméra"
-                        className="w-11 h-11 rounded-full bg-black/55 backdrop-blur-md border border-white/30 text-white text-xs font-bold tabular-nums flex items-center justify-center cursor-pointer"
-                      >
-                        {zoomLevel}×
-                      </button>
+                      <span className="px-2.5 h-8 rounded-full bg-black/55 backdrop-blur-md border border-white/25 text-white text-[11px] font-bold tabular-nums flex items-center justify-center">
+                        {String(zoomLevel).replace('.', ',')}x
+                      </span>
                     ) : null}
                   </div>
 
